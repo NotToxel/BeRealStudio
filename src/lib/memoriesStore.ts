@@ -1,5 +1,5 @@
 import { writable, derived, get } from 'svelte/store';
-import type { ExplorerData, ExplorerMemory, ExplorerFilterState } from './types';
+import type { ExplorerData, ExplorerMemory, ExplorerFilterState, PipCorner } from './types';
 import { loadExplorerMemories, readMediaFileDataUrl, convertFileSrc, isTauri } from './tauri';
 import { lastScannedArchivePath, currentArchive } from './stores';
 
@@ -10,6 +10,10 @@ export const initialFilterState: ExplorerFilterState = {
   selectedCountry: 'all',
   selectedCity: 'all',
   selectedSuburb: 'all',
+  locationFilter: 'all',
+  btsFilter: 'all',
+  mediaFilter: 'all',
+  captionFilter: 'all',
   hasLocationOnly: false,
   hasBtsOnly: false,
   hasCaptionOnly: false,
@@ -115,25 +119,260 @@ export function toggleGlobalPerspective() {
   globalPerspective.update((p) => (p === 'primary' ? 'secondary' : 'primary'));
 }
 
-// Helper to toggle Videos and BTS as mutually exclusive
+export function isMemoryVideo(m?: ExplorerMemory | null): boolean {
+  if (!m) return false;
+  return !!(
+    m.isVideo ||
+    (m.primaryPath && (m.primaryPath.toLowerCase().endsWith('.mp4') || m.primaryPath.toLowerCase().endsWith('.mov') || m.primaryPath.toLowerCase().endsWith('.webm'))) ||
+    (m.secondaryPath && (m.secondaryPath.toLowerCase().endsWith('.mp4') || m.secondaryPath.toLowerCase().endsWith('.mov') || m.secondaryPath.toLowerCase().endsWith('.webm')))
+  );
+}
+
+export function hasMemoryLocation(m: ExplorerMemory): boolean {
+  return !!m.location || (!!m.locationName && !m.locationName.includes('°') && !/^-?\d+(\.\d+)?,\s*-?\d+/.test(m.locationName));
+}
+
+export function hasMemoryBts(m: ExplorerMemory): boolean {
+  return !!m.btsPath;
+}
+
+export function hasMemoryCaption(m: ExplorerMemory): boolean {
+  return !!m.caption && m.caption.trim().length > 0;
+}
+
+// Setters for TriFilter
+export function setLocationFilter(val: 'all' | 'include' | 'exclude') {
+  explorerFilter.update((f) => ({ ...f, locationFilter: val, hasLocationOnly: val === 'include' }));
+}
+
+export function setBtsFilter(val: 'all' | 'include' | 'exclude') {
+  explorerFilter.update((f) => ({ ...f, btsFilter: val, hasBtsOnly: val === 'include' }));
+}
+
+export function setMediaFilter(val: 'all' | 'include' | 'exclude') {
+  explorerFilter.update((f) => ({ ...f, mediaFilter: val, hasVideoOnly: val === 'include' }));
+}
+
+export function setCaptionFilter(val: 'all' | 'include' | 'exclude') {
+  explorerFilter.update((f) => ({ ...f, captionFilter: val, hasCaptionOnly: val === 'include' }));
+}
+
+// Helper to toggle Videos and BTS as mutually exclusive (legacy compatibility)
 export function toggleVideoOnlyFilter() {
-  explorerFilter.update((f) => ({
-    ...f,
-    hasVideoOnly: !f.hasVideoOnly,
-    hasBtsOnly: !f.hasVideoOnly ? false : f.hasBtsOnly,
-  }));
+  explorerFilter.update((f) => {
+    const nextVal = f.mediaFilter === 'include' ? 'all' : 'include';
+    return {
+      ...f,
+      mediaFilter: nextVal,
+      hasVideoOnly: nextVal === 'include',
+    };
+  });
 }
 
 export function toggleBtsOnlyFilter() {
-  explorerFilter.update((f) => ({
-    ...f,
-    hasBtsOnly: !f.hasBtsOnly,
-    hasVideoOnly: !f.hasBtsOnly ? false : f.hasVideoOnly,
-  }));
+  explorerFilter.update((f) => {
+    const nextVal = f.btsFilter === 'include' ? 'all' : 'include';
+    return {
+      ...f,
+      btsFilter: nextVal,
+      hasBtsOnly: nextVal === 'include',
+    };
+  });
 }
 
 // Current month viewed in the Calendar view ("YYYY-MM")
 export const calendarCurrentMonth = writable<string>('');
+
+// ─── Multi-Selection Store ───────────────────────────────────────────────────
+
+export const selectedMemoryIds = writable<Set<string>>(new Set());
+export const lastSelectedMemoryId = writable<string | null>(null);
+export const lastSelectedCalendarDate = writable<string | null>(null);
+
+export const selectedCount = derived(selectedMemoryIds, ($ids) => $ids.size);
+
+export const selectedMemories = derived(
+  [explorerData, selectedMemoryIds],
+  ([$data, $selectedIds]) => {
+    if (!$data || !$data.memories || $selectedIds.size === 0) return [];
+    return $data.memories.filter((m) => $selectedIds.has(m.id));
+  }
+);
+
+export function toggleMemorySelection(id: string) {
+  selectedMemoryIds.update((ids) => {
+    const next = new Set(ids);
+    if (next.has(id)) {
+      next.delete(id);
+    } else {
+      next.add(id);
+    }
+    return next;
+  });
+  lastSelectedMemoryId.set(id);
+}
+
+export function selectMemoryRange(targetId: string, currentList: ExplorerMemory[]) {
+  const lastId = get(lastSelectedMemoryId);
+  if (!lastId) {
+    toggleMemorySelection(targetId);
+    return;
+  }
+
+  const lastIdx = currentList.findIndex((m) => m.id === lastId);
+  const targetIdx = currentList.findIndex((m) => m.id === targetId);
+
+  if (lastIdx === -1 || targetIdx === -1) {
+    toggleMemorySelection(targetId);
+    return;
+  }
+
+  const start = Math.min(lastIdx, targetIdx);
+  const end = Math.max(lastIdx, targetIdx);
+
+  selectedMemoryIds.update((ids) => {
+    const next = new Set(ids);
+    // Shift-deselect: if ALL items in the range are already selected, deselect them!
+    let allSelected = true;
+    for (let i = start; i <= end; i++) {
+      if (!next.has(currentList[i].id)) {
+        allSelected = false;
+        break;
+      }
+    }
+    for (let i = start; i <= end; i++) {
+      if (allSelected) {
+        next.delete(currentList[i].id);
+      } else {
+        next.add(currentList[i].id);
+      }
+    }
+    return next;
+  });
+  lastSelectedMemoryId.set(targetId);
+}
+
+export function toggleMonthSelection(monthKey: string, memoriesInMonth: ExplorerMemory[]) {
+  if (memoriesInMonth.length === 0) return;
+  selectedMemoryIds.update((ids) => {
+    const next = new Set(ids);
+    const allSelected = memoriesInMonth.every((m) => next.has(m.id));
+    if (allSelected) {
+      for (const m of memoriesInMonth) next.delete(m.id);
+    } else {
+      for (const m of memoriesInMonth) next.add(m.id);
+    }
+    return next;
+  });
+}
+
+export function toggleDateSelection(dateStr: string, memoriesOnDate: ExplorerMemory[]) {
+  if (memoriesOnDate.length === 0) return;
+  selectedMemoryIds.update((ids) => {
+    const next = new Set(ids);
+    const allSelected = memoriesOnDate.every((m) => next.has(m.id));
+    if (allSelected) {
+      for (const m of memoriesOnDate) next.delete(m.id);
+    } else {
+      for (const m of memoriesOnDate) next.add(m.id);
+    }
+    return next;
+  });
+  lastSelectedCalendarDate.set(dateStr);
+  if (memoriesOnDate.length > 0) {
+    lastSelectedMemoryId.set(memoriesOnDate[0].id);
+  }
+}
+
+/**
+ * Returns all dates between two ISO date strings ("YYYY-MM-DD") inclusive.
+ */
+export function getDatesBetween(d1: string, d2: string): string[] {
+  const [start, end] = d1 <= d2 ? [d1, d2] : [d2, d1];
+  const dates: string[] = [];
+  const curr = new Date(start + 'T00:00:00Z');
+  const last = new Date(end + 'T00:00:00Z');
+
+  while (curr <= last) {
+    dates.push(curr.toISOString().slice(0, 10));
+    curr.setUTCDate(curr.getUTCDate() + 1);
+  }
+  return dates;
+}
+
+/**
+ * Selects or deselects an entire range of dates in the calendar between the anchor and target.
+ */
+export function selectCalendarDateRange(
+  targetDateStr: string,
+  memoriesByDateMap: Map<string, ExplorerMemory[]>,
+  rawMemoriesByDateMap?: Map<string, ExplorerMemory[]>
+) {
+  const lastDate = get(lastSelectedCalendarDate);
+  if (!lastDate) {
+    const posts = memoriesByDateMap.get(targetDateStr) || rawMemoriesByDateMap?.get(targetDateStr) || [];
+    toggleDateSelection(targetDateStr, posts);
+    lastSelectedCalendarDate.set(targetDateStr);
+    return;
+  }
+
+  const dateList = getDatesBetween(lastDate, targetDateStr);
+  const rangeMemories: ExplorerMemory[] = [];
+  for (const d of dateList) {
+    const posts = memoriesByDateMap.get(d) || rawMemoriesByDateMap?.get(d) || [];
+    for (const p of posts) rangeMemories.push(p);
+  }
+
+  if (rangeMemories.length === 0) {
+    lastSelectedCalendarDate.set(targetDateStr);
+    return;
+  }
+
+  selectedMemoryIds.update((ids) => {
+    const next = new Set(ids);
+    // Shift-deselect: if ALL memories across the date range are currently selected, deselect them!
+    const allSelected = rangeMemories.every((m) => next.has(m.id));
+    if (allSelected) {
+      for (const m of rangeMemories) next.delete(m.id);
+    } else {
+      for (const m of rangeMemories) next.add(m.id);
+    }
+    return next;
+  });
+
+  lastSelectedCalendarDate.set(targetDateStr);
+  if (rangeMemories.length > 0) {
+    lastSelectedMemoryId.set(rangeMemories[rangeMemories.length - 1].id);
+  }
+}
+
+export function selectAllFiltered(currentFiltered: ExplorerMemory[]) {
+  selectedMemoryIds.update((ids) => {
+    const next = new Set(ids);
+    for (const m of currentFiltered) next.add(m.id);
+    return next;
+  });
+}
+
+export function clearSelection() {
+  selectedMemoryIds.set(new Set());
+  lastSelectedMemoryId.set(null);
+  lastSelectedCalendarDate.set(null);
+}
+
+// Batch update timezone override on in-memory explorer data
+export function updateMemoriesTimezone(ids: Set<string>, timezone: string) {
+  explorerData.update((data) => {
+    if (!data) return data;
+    const memories = data.memories.map((m) => {
+      if (ids.has(m.id)) {
+        return { ...m, timezone };
+      }
+      return m;
+    });
+    return { ...data, memories };
+  });
+}
 
 // ─── Derived Filtered Memories Store ──────────────────────────────────────────
 
@@ -143,7 +382,7 @@ export const filteredMemories = derived<[typeof explorerData, typeof explorerFil
     if (!$data || !$data.memories) return [];
 
     return $data.memories.filter((m: ExplorerMemory) => {
-      // 1. Text search (caption, suburb, city, country, human-readable date)
+      // 1. Text search
       if (!matchesMemorySearch(m, $filter.searchQuery)) return false;
 
       // 2. Year filter
@@ -171,14 +410,25 @@ export const filteredMemories = derived<[typeof explorerData, typeof explorerFil
         return false;
       }
 
-      // 7. Flags
-      if ($filter.hasLocationOnly && !m.location && !m.locationName) return false;
-      if ($filter.hasBtsOnly && !m.btsPath) return false;
-      if ($filter.hasCaptionOnly && (!m.caption || m.caption.trim().length === 0)) return false;
-      if ($filter.hasVideoOnly) {
-        const isVid = m.isVideo || (m.primaryPath && (m.primaryPath.endsWith('.mp4') || m.primaryPath.endsWith('.mov'))) || (m.secondaryPath && (m.secondaryPath.endsWith('.mp4') || m.secondaryPath.endsWith('.mov')));
-        if (!isVid) return false;
-      }
+      // 7. Location filter ('all' | 'include' | 'exclude')
+      const locFilter = $filter.locationFilter ?? ($filter.hasLocationOnly ? 'include' : 'all');
+      if (locFilter === 'include' && !hasMemoryLocation(m)) return false;
+      if (locFilter === 'exclude' && hasMemoryLocation(m)) return false;
+
+      // 8. BTS filter ('all' | 'include' | 'exclude')
+      const btsFilter = $filter.btsFilter ?? ($filter.hasBtsOnly ? 'include' : 'all');
+      if (btsFilter === 'include' && !hasMemoryBts(m)) return false;
+      if (btsFilter === 'exclude' && hasMemoryBts(m)) return false;
+
+      // 9. Caption filter ('all' | 'include' | 'exclude')
+      const capFilter = $filter.captionFilter ?? ($filter.hasCaptionOnly ? 'include' : 'all');
+      if (capFilter === 'include' && !hasMemoryCaption(m)) return false;
+      if (capFilter === 'exclude' && hasMemoryCaption(m)) return false;
+
+      // 10. Media filter ('all' | 'include' = videos only | 'exclude' = photos only)
+      const medFilter = $filter.mediaFilter ?? ($filter.hasVideoOnly ? 'include' : 'all');
+      if (medFilter === 'include' && !isMemoryVideo(m)) return false;
+      if (medFilter === 'exclude' && isMemoryVideo(m)) return false;
 
       return true;
     });
@@ -193,13 +443,23 @@ function matchesFacet(m: ExplorerMemory, filter: ExplorerFilterState, ignoreDim?
   if (ignoreDim !== 'country' && filter.selectedCountry !== 'all' && m.country !== filter.selectedCountry) return false;
   if (ignoreDim !== 'city' && filter.selectedCity !== 'all' && m.city !== filter.selectedCity) return false;
   if (ignoreDim !== 'suburb' && filter.selectedSuburb !== 'all' && m.suburb !== filter.selectedSuburb) return false;
-  if (filter.hasLocationOnly && !m.location && !m.locationName) return false;
-  if (filter.hasBtsOnly && !m.btsPath) return false;
-  if (filter.hasCaptionOnly && (!m.caption || m.caption.trim().length === 0)) return false;
-  if (filter.hasVideoOnly) {
-    const isVid = m.isVideo || (m.primaryPath && (m.primaryPath.endsWith('.mp4') || m.primaryPath.endsWith('.mov'))) || (m.secondaryPath && (m.secondaryPath.endsWith('.mp4') || m.secondaryPath.endsWith('.mov')));
-    if (!isVid) return false;
-  }
+
+  const locFilter = filter.locationFilter ?? (filter.hasLocationOnly ? 'include' : 'all');
+  if (locFilter === 'include' && !hasMemoryLocation(m)) return false;
+  if (locFilter === 'exclude' && hasMemoryLocation(m)) return false;
+
+  const btsFilter = filter.btsFilter ?? (filter.hasBtsOnly ? 'include' : 'all');
+  if (btsFilter === 'include' && !hasMemoryBts(m)) return false;
+  if (btsFilter === 'exclude' && hasMemoryBts(m)) return false;
+
+  const capFilter = filter.captionFilter ?? (filter.hasCaptionOnly ? 'include' : 'all');
+  if (capFilter === 'include' && !hasMemoryCaption(m)) return false;
+  if (capFilter === 'exclude' && hasMemoryCaption(m)) return false;
+
+  const medFilter = filter.mediaFilter ?? (filter.hasVideoOnly ? 'include' : 'all');
+  if (medFilter === 'include' && !isMemoryVideo(m)) return false;
+  if (medFilter === 'exclude' && isMemoryVideo(m)) return false;
+
   return true;
 }
 
@@ -210,25 +470,37 @@ export interface ExplorerFilterCounts {
   byCountry: Map<string, number>;
   byCity: Map<string, number>;
   bySuburb: Map<string, number>;
-  locationCount: number;
+  locationWithCount: number;
+  locationWithoutCount: number;
   videoCount: number;
+  photoCount: number;
+  btsWithCount: number;
+  btsWithoutCount: number;
+  captionWithCount: number;
+  captionWithoutCount: number;
+  locationCount: number;
   btsCount: number;
-  captionCount: number;
 }
 
 export const explorerFilterCounts = derived(
-  [explorerData, explorerFilter, filteredMemories],
-  ([$data, $filter, $filtered]): ExplorerFilterCounts => {
+  [explorerData, explorerFilter],
+  ([$data, $filter]): ExplorerFilterCounts => {
     const counts: ExplorerFilterCounts = {
       byYear: new Map(),
       byMonth: new Map(),
       byCountry: new Map(),
       byCity: new Map(),
       bySuburb: new Map(),
-      locationCount: 0,
+      locationWithCount: 0,
+      locationWithoutCount: 0,
       videoCount: 0,
+      photoCount: 0,
+      btsWithCount: 0,
+      btsWithoutCount: 0,
+      captionWithCount: 0,
+      captionWithoutCount: 0,
+      locationCount: 0,
       btsCount: 0,
-      captionCount: 0,
     };
 
     if (!$data || !$data.memories) return counts;
@@ -249,15 +521,40 @@ export const explorerFilterCounts = derived(
       if (m.suburb && matchesFacet(m, $filter, 'suburb')) {
         counts.bySuburb.set(m.suburb, (counts.bySuburb.get(m.suburb) || 0) + 1);
       }
-    }
 
-    // Media counts from active filtered set
-    const source = $filtered !== undefined ? $filtered : $data.memories;
-    for (const m of source) {
-      if (m.location) counts.locationCount++;
-      if (m.isVideo) counts.videoCount++;
-      if (m.btsPath) counts.btsCount++;
-      if (m.caption) counts.captionCount++;
+      // Live counts for quick chips taking into account text search and date/region filters
+      if (!matchesMemorySearch(m, $filter.searchQuery)) continue;
+      if ($filter.selectedYear !== 'all' && m.year !== $filter.selectedYear) continue;
+      if ($filter.selectedMonth !== 'all' && m.monthKey !== $filter.selectedMonth) continue;
+      if ($filter.selectedCountry !== 'all' && m.country !== $filter.selectedCountry) continue;
+      if ($filter.selectedCity !== 'all' && m.city !== $filter.selectedCity) continue;
+      if ($filter.selectedSuburb !== 'all' && m.suburb !== $filter.selectedSuburb) continue;
+
+      if (hasMemoryLocation(m)) {
+        counts.locationWithCount++;
+        counts.locationCount++;
+      } else {
+        counts.locationWithoutCount++;
+      }
+
+      if (isMemoryVideo(m)) {
+        counts.videoCount++;
+      } else {
+        counts.photoCount++;
+      }
+
+      if (hasMemoryBts(m)) {
+        counts.btsWithCount++;
+        counts.btsCount++;
+      } else {
+        counts.btsWithoutCount++;
+      }
+
+      if (hasMemoryCaption(m)) {
+        counts.captionWithCount++;
+      } else {
+        counts.captionWithoutCount++;
+      }
     }
 
     return counts;
@@ -550,12 +847,14 @@ export interface PhotoExportPreferences {
   embedExif: boolean;
   embedGps: boolean;
   isDefaultSet: boolean;
+  pipCorner?: PipCorner;
 }
 
 export interface VideoExportPreferences {
   exportType: 'combined_pip' | 'combined_sidebyside' | 'primary_only' | 'secondary_only';
   embedGps: boolean;
   isDefaultSet: boolean;
+  pipCorner?: PipCorner;
 }
 
 export interface BtsExportPreferences {
@@ -572,12 +871,14 @@ export const defaultPhotoPreferences: PhotoExportPreferences = {
   embedExif: true,
   embedGps: true,
   isDefaultSet: false,
+  pipCorner: 'top-left',
 };
 
 export const defaultVideoPreferences: VideoExportPreferences = {
   exportType: 'combined_pip',
   embedGps: true,
   isDefaultSet: false,
+  pipCorner: 'top-left',
 };
 
 export const defaultBtsPreferences: BtsExportPreferences = {
@@ -640,29 +941,20 @@ if (typeof window !== 'undefined') {
   });
 }
 
-export function isMemoryVideo(memory?: ExplorerMemory | null): boolean {
-  if (!memory) return false;
-  return !!(
-    memory.isVideo ||
-    (memory.primaryPath &&
-      (memory.primaryPath.toLowerCase().endsWith('.mp4') ||
-        memory.primaryPath.toLowerCase().endsWith('.mov') ||
-        memory.primaryPath.toLowerCase().endsWith('.webm')))
-  );
-}
-
 export const exportModalState = writable<{
   isOpen: boolean;
   memory: ExplorerMemory | null;
+  initialCorner?: PipCorner;
 }>({
   isOpen: false,
   memory: null,
 });
 
-export function openExportModal(memory: ExplorerMemory) {
+export function openExportModal(memory: ExplorerMemory, initialCorner?: PipCorner) {
   exportModalState.set({
     isOpen: true,
     memory,
+    initialCorner,
   });
 }
 

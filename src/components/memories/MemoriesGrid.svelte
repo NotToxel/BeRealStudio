@@ -1,6 +1,21 @@
 <script lang="ts">
   import { onMount, onDestroy, tick } from 'svelte';
-  import { filteredMemories, openFeedAt, openContextMenu, memoryHeaderSettings, isFirstBeRealOfDay, showMemoryOnMap } from '$lib/memoriesStore';
+  import {
+    filteredMemories,
+    openFeedAt,
+    openContextMenu,
+    memoryHeaderSettings,
+    isFirstBeRealOfDay,
+    showMemoryOnMap,
+    selectedMemoryIds,
+    lastSelectedMemoryId,
+    selectedCount,
+    toggleMemorySelection,
+    selectMemoryRange,
+    toggleMonthSelection,
+    selectAllFiltered,
+    clearSelection,
+  } from '$lib/memoriesStore';
   import type { ExplorerMemory } from '$lib/types';
   import DualCameraFrame from './DualCameraFrame.svelte';
   import Images from 'lucide-svelte/icons/images';
@@ -9,6 +24,7 @@
   import MessageSquare from 'lucide-svelte/icons/message-square';
   import Clock from 'lucide-svelte/icons/clock';
   import Sparkles from 'lucide-svelte/icons/sparkles';
+  import Check from 'lucide-svelte/icons/check';
 
   let scrollContainer: HTMLElement | null = null;
   let scrubberTrackEl: HTMLElement | null = null;
@@ -73,8 +89,73 @@
     scheduleCalculateMonthPositions();
   }
 
-  function handleMemoryClick(memory: ExplorerMemory) {
+  let isShiftHeld = false;
+  let hoveredMemoryId: string | null = null;
+
+  $: previewRange = (() => {
+    if (!isShiftHeld || !hoveredMemoryId || !$lastSelectedMemoryId) {
+      return { memoryIds: new Set<string>(), isDeselect: false, count: 0 };
+    }
+    const list = $filteredMemories;
+    const lastIdx = list.findIndex((m) => m.id === $lastSelectedMemoryId);
+    const hoverIdx = list.findIndex((m) => m.id === hoveredMemoryId);
+    if (lastIdx === -1 || hoverIdx === -1) {
+      return { memoryIds: new Set<string>(), isDeselect: false, count: 0 };
+    }
+    const start = Math.min(lastIdx, hoverIdx);
+    const end = Math.max(lastIdx, hoverIdx);
+    const slice = list.slice(start, end + 1);
+    const idSet = new Set(slice.map((m) => m.id));
+
+    // Shift-deselect: if ALL items in this candidate range are already selected -> isDeselect is true!
+    const isDeselect = slice.length > 0 && slice.every((m) => $selectedMemoryIds.has(m.id));
+    return { memoryIds: idSet, isDeselect, count: slice.length };
+  })();
+
+  function handleCardClick(memory: ExplorerMemory, e?: MouseEvent) {
+    if (e?.ctrlKey || e?.metaKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleMemorySelection(memory.id);
+      return;
+    }
+    if (e?.shiftKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      selectMemoryRange(memory.id, $filteredMemories);
+      return;
+    }
     openFeedAt(memory);
+  }
+
+  function handleCheckboxClick(memoryId: string, e: MouseEvent) {
+    e.stopPropagation();
+    if (e.shiftKey) {
+      selectMemoryRange(memoryId, $filteredMemories);
+    } else {
+      toggleMemorySelection(memoryId);
+    }
+  }
+
+  function handleKeydown(e: KeyboardEvent) {
+    if (e.key === 'Shift') {
+      isShiftHeld = true;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+      const activeEl = document.activeElement;
+      if (activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA')) return;
+      e.preventDefault();
+      selectAllFiltered($filteredMemories);
+    } else if (e.key === 'Escape' && $selectedCount > 0) {
+      clearSelection();
+    }
+  }
+
+  function handleKeyup(e: KeyboardEvent) {
+    if (e.key === 'Shift') {
+      isShiftHeld = false;
+      hoveredMemoryId = null;
+    }
   }
 
   function calculateMonthPositions() {
@@ -323,6 +404,12 @@
   });
 </script>
 
+<svelte:window
+  on:keydown={handleKeydown}
+  on:keyup={handleKeyup}
+  on:blur={() => { isShiftHeld = false; hoveredMemoryId = null; }}
+/>
+
 <div class="memories-grid-wrapper">
   {#if $filteredMemories.length === 0}
     <div class="empty-memories-state">
@@ -344,6 +431,23 @@
             <!-- BeReal-Style Month Spacer Header -->
             <div class="month-section-header">
               <span class="month-header-title">{group.title}</span>
+              <button
+                type="button"
+                class="month-select-btn"
+                class:all-selected={group.memories.every(m => $selectedMemoryIds.has(m.id))}
+                class:some-selected={group.memories.some(m => $selectedMemoryIds.has(m.id)) && !group.memories.every(m => $selectedMemoryIds.has(m.id))}
+                on:click|stopPropagation={() => toggleMonthSelection(group.key, group.memories)}
+                title="Select all memories in {group.title}"
+              >
+                <div class="month-check-box">
+                  {#if group.memories.every(m => $selectedMemoryIds.has(m.id))}
+                    <Check size={11} strokeWidth={3} />
+                  {:else if group.memories.some(m => $selectedMemoryIds.has(m.id))}
+                    <div class="indeterminate-bar"></div>
+                  {/if}
+                </div>
+                <span>{group.memories.every(m => $selectedMemoryIds.has(m.id)) ? "Deselect Month" : "Select Month"}</span>
+              </button>
               <div class="month-header-line"></div>
               <span class="month-count-pill">{group.memories.length}</span>
             </div>
@@ -355,13 +459,42 @@
                 {@const isLateFirst = memory.isLate && isFirst}
                 <div
                   class="grid-card-wrap"
+                  class:is-selected={$selectedMemoryIds.has(memory.id)}
+                  class:is-range-preview={previewRange.memoryIds.has(memory.id) && !previewRange.isDeselect}
+                  class:is-range-deselect-preview={previewRange.memoryIds.has(memory.id) && previewRange.isDeselect}
                   role="button"
                   tabindex="0"
-                  on:click={() => handleMemoryClick(memory)}
+                  on:mouseenter={() => { hoveredMemoryId = memory.id; }}
+                  on:mouseleave={() => { if (hoveredMemoryId === memory.id) hoveredMemoryId = null; }}
+                  on:click={(e) => handleCardClick(memory, e)}
                   on:contextmenu={(e) => openContextMenu(e, memory)}
-                  on:keydown={(e) => e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ') && handleMemoryClick(memory)}
+                  on:keydown={(e) => e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ') && handleCardClick(memory, e as any)}
                   aria-label="BeReal from {memory.dateFormatted} at {memory.timeFormatted || 'unknown time'}"
                 >
+                  <!-- Selection Checkbox -->
+                  <button
+                    type="button"
+                    class="card-select-checkbox"
+                    class:is-checked={$selectedMemoryIds.has(memory.id)}
+                    class:force-visible={$selectedCount > 0 || isShiftHeld}
+                    class:is-preview-select={previewRange.memoryIds.has(memory.id) && !previewRange.isDeselect}
+                    class:is-preview-deselect={previewRange.memoryIds.has(memory.id) && previewRange.isDeselect}
+                    on:click|stopPropagation={(e) => handleCheckboxClick(memory.id, e)}
+                    title={$selectedMemoryIds.has(memory.id) ? "Deselect photo (Shift-click to range deselect)" : "Select photo (Shift-click to range select)"}
+                    aria-label={$selectedMemoryIds.has(memory.id) ? "Deselect photo" : "Select photo"}
+                  >
+                    {#if $selectedMemoryIds.has(memory.id)}
+                      <Check size={12} strokeWidth={3} />
+                    {:else if previewRange.memoryIds.has(memory.id) && !previewRange.isDeselect}
+                      <Check size={12} strokeWidth={2.5} class="preview-check" />
+                    {/if}
+                  </button>
+
+                  {#if hoveredMemoryId === memory.id && previewRange.memoryIds.size > 1 && previewRange.memoryIds.has(memory.id)}
+                    <div class="grid-range-preview-pill" class:is-deselect={previewRange.isDeselect}>
+                      <span>{previewRange.isDeselect ? '− Deselect' : '+ Select'} {previewRange.count} {previewRange.count === 1 ? 'photo' : 'photos'}</span>
+                    </div>
+                  {/if}
                   <DualCameraFrame
                     primarySrc={memory.primaryPath}
                     secondarySrc={memory.secondaryPath}
@@ -642,6 +775,179 @@
 
   .grid-card-wrap:focus-visible {
     box-shadow: 0 0 0 3px #38bdf8;
+  }
+
+  .grid-card-wrap.is-selected {
+    box-shadow: 0 0 0 2.5px #ffe600, 0 8px 24px rgba(255, 230, 0, 0.25) !important;
+  }
+
+  .grid-card-wrap.is-range-preview {
+    box-shadow: 0 0 0 2.5px #38bdf8, 0 8px 24px rgba(56, 189, 248, 0.35) !important;
+    transform: translateY(-2px) scale(1.01);
+    z-index: 8;
+  }
+
+  .grid-card-wrap.is-range-deselect-preview {
+    box-shadow: 0 0 0 2.5px #f43f5e, 0 8px 24px rgba(244, 63, 94, 0.35) !important;
+    opacity: 0.72;
+    transform: scale(0.98);
+    z-index: 8;
+  }
+
+  .card-select-checkbox {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    z-index: 25;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, 0.55);
+    border: 2px solid rgba(255, 255, 255, 0.7);
+    color: #000000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    opacity: 0;
+    transform: scale(0.85);
+    transition: opacity 0.15s ease, transform 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+    backdrop-filter: blur(4px);
+  }
+
+  .grid-card-wrap:hover .card-select-checkbox,
+  .card-select-checkbox.force-visible,
+  .card-select-checkbox.is-checked {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  .card-select-checkbox:hover {
+    border-color: #ffffff;
+    background: rgba(0, 0, 0, 0.8);
+    transform: scale(1.08);
+  }
+
+  .card-select-checkbox.is-checked {
+    background: #ffe600;
+    border-color: #ffe600;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+  }
+
+  .card-select-checkbox.is-preview-select {
+    opacity: 1 !important;
+    border-color: #38bdf8 !important;
+    background: rgba(56, 189, 248, 0.3) !important;
+    color: #ffffff !important;
+    transform: scale(1) !important;
+  }
+
+  .card-select-checkbox.is-preview-deselect {
+    opacity: 1 !important;
+    border-color: #f43f5e !important;
+    background: rgba(244, 63, 94, 0.35) !important;
+    color: #ffffff !important;
+    transform: scale(1) !important;
+  }
+
+  .grid-range-preview-pill {
+    position: absolute;
+    bottom: 34px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(14, 165, 233, 0.95);
+    color: #ffffff;
+    font-size: 10px;
+    font-weight: 700;
+    padding: 3px 8px;
+    border-radius: var(--radius-full);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.6);
+    pointer-events: none;
+    white-space: nowrap;
+    z-index: 40;
+    animation: gridRangePillFadeIn 0.15s ease-out;
+  }
+
+  .grid-range-preview-pill.is-deselect {
+    background: rgba(225, 29, 72, 0.95);
+  }
+
+  @keyframes gridRangePillFadeIn {
+    from {
+      opacity: 0;
+      transform: translateX(-50%) translateY(4px);
+    }
+    to {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+  }
+
+  .month-select-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2.5px 8px;
+    border-radius: var(--radius-full);
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    color: var(--text-muted);
+    font-size: 10.5px;
+    font-weight: 500;
+    cursor: pointer;
+    opacity: 0.55;
+    transition: all 0.15s ease;
+    margin-left: 6px;
+  }
+
+  .month-section-header:hover .month-select-btn,
+  .month-select-btn:hover {
+    opacity: 1;
+    background: rgba(255, 255, 255, 0.08);
+    border-color: rgba(255, 255, 255, 0.16);
+    color: #e4e4e7;
+  }
+
+  .month-select-btn.all-selected {
+    opacity: 0.95;
+    background: rgba(56, 189, 248, 0.1);
+    border-color: rgba(56, 189, 248, 0.45);
+    color: #38bdf8;
+  }
+
+  .month-select-btn.some-selected {
+    opacity: 0.8;
+    background: rgba(56, 189, 248, 0.05);
+    border-color: rgba(56, 189, 248, 0.25);
+    color: #38bdf8;
+  }
+
+  .month-check-box {
+    width: 13px;
+    height: 13px;
+    border-radius: 3px;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: all 0.15s ease;
+  }
+
+  .month-select-btn.all-selected .month-check-box {
+    background: #38bdf8;
+    border-color: #38bdf8;
+    color: #09090b;
+  }
+
+  .month-select-btn.some-selected .month-check-box {
+    border-color: #38bdf8;
+  }
+
+  .indeterminate-bar {
+    width: 5px;
+    height: 2px;
+    background: #38bdf8;
+    border-radius: 1px;
   }
 
   /* Sleek & High-Performance Caption Floating Overlay on Photo Hover */

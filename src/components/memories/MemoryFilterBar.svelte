@@ -6,8 +6,10 @@
     explorerFilterCounts,
     citiesByCountry,
     resetFilters,
-    toggleVideoOnlyFilter,
-    toggleBtsOnlyFilter,
+    setLocationFilter,
+    setBtsFilter,
+    setMediaFilter,
+    setCaptionFilter,
   } from '$lib/memoriesStore';
   import CountryFlag from '../common/CountryFlag.svelte';
   import Search from 'lucide-svelte/icons/search';
@@ -25,15 +27,24 @@
   import Calendar from 'lucide-svelte/icons/calendar';
 
   let showAdvanced = false;
-  let activeOpenDropdown: 'country' | 'city' | 'suburb' | 'year' | 'month' | null = null;
+  let activeOpenDropdown: 'country' | 'city' | 'suburb' | 'year' | 'month' | 'location' | 'media' | 'bts' | 'caption' | null = null;
 
-  function toggleDropdown(name: 'country' | 'city' | 'suburb' | 'year' | 'month', e?: MouseEvent) {
+  function toggleDropdown(name: 'country' | 'city' | 'suburb' | 'year' | 'month' | 'location' | 'media' | 'bts' | 'caption', e?: MouseEvent) {
     e?.stopPropagation();
     activeOpenDropdown = activeOpenDropdown === name ? null : name;
   }
 
   function closeDropdowns() {
     activeOpenDropdown = null;
+  }
+
+  function clearChipFilter(name: 'location' | 'media' | 'bts' | 'caption', e: MouseEvent) {
+    e.stopPropagation();
+    if (name === 'location') setLocationFilter('all');
+    if (name === 'media') setMediaFilter('all');
+    if (name === 'bts') setBtsFilter('all');
+    if (name === 'caption') setCaptionFilter('all');
+    if (activeOpenDropdown === name) activeOpenDropdown = null;
   }
 
   function selectCountry(val: string) {
@@ -68,10 +79,10 @@
     $explorerFilter.selectedCountry !== 'all' ||
     $explorerFilter.selectedCity !== 'all' ||
     $explorerFilter.selectedSuburb !== 'all' ||
-    $explorerFilter.hasLocationOnly ||
-    $explorerFilter.hasBtsOnly ||
-    $explorerFilter.hasCaptionOnly ||
-    $explorerFilter.hasVideoOnly;
+    $explorerFilter.locationFilter !== 'all' ||
+    $explorerFilter.btsFilter !== 'all' ||
+    $explorerFilter.mediaFilter !== 'all' ||
+    $explorerFilter.captionFilter !== 'all';
 
   $: totalMemories = $explorerData?.totalCount ?? 0;
   $: countShown = $filteredMemories.length;
@@ -105,62 +116,328 @@
     </div>
 
     <!-- Toggle Quick Filter Chips (with Live Dynamic Compound Counts) -->
+    <!-- Clearable Popover Filter Chips (Alternative 1) -->
     <div class="quick-chips-row">
-      <button
-        type="button"
-        class="filter-chip chip-location"
-        class:active={$explorerFilter.hasLocationOnly}
-        on:click={() => ($explorerFilter.hasLocationOnly = !$explorerFilter.hasLocationOnly)}
-        title="Show memories with GPS location tag ({counts.locationCount})"
-      >
-        <MapPin size={12} />
-        <span>Location</span>
-        {#if counts.locationCount > 0}
-          <span class="chip-count-badge">{counts.locationCount}</span>
-        {/if}
-      </button>
+      <!-- Location Popover Chip -->
+      <div class="popover-anchor">
+        <button
+          type="button"
+          class="filter-chip chip-location"
+          class:active={$explorerFilter.locationFilter !== 'all'}
+          class:is-exclude={$explorerFilter.locationFilter === 'exclude'}
+          on:click={(e) => toggleDropdown('location', e)}
+          title="Filter by GPS location"
+        >
+          <MapPin size={12} />
+          {#if $explorerFilter.locationFilter === 'all'}
+            <span>Location</span>
+            {#if counts.locationWithCount > 0}
+              <span class="chip-count-badge">{counts.locationWithCount}</span>
+            {/if}
+            <ChevronDown size={10} class="chip-caret" />
+          {:else if $explorerFilter.locationFilter === 'include'}
+            <span>With Location</span>
+            <span class="chip-count-badge">{counts.locationWithCount}</span>
+            <span
+              role="button"
+              tabindex="0"
+              class="chip-clear-x"
+              on:click={(e) => clearChipFilter('location', e)}
+              on:keydown={(e) => { if (e.key === 'Enter') clearChipFilter('location', e as any); }}
+              title="Clear Location filter"
+            >
+              <X size={11} />
+            </span>
+          {:else}
+            <span>No Location</span>
+            <span class="chip-count-badge">{counts.locationWithoutCount}</span>
+            <span
+              role="button"
+              tabindex="0"
+              class="chip-clear-x"
+              on:click={(e) => clearChipFilter('location', e)}
+              on:keydown={(e) => { if (e.key === 'Enter') clearChipFilter('location', e as any); }}
+              title="Clear Location filter"
+            >
+              <X size={11} />
+            </span>
+          {/if}
+        </button>
 
-      <button
-        type="button"
-        class="filter-chip chip-video"
-        class:active={$explorerFilter.hasVideoOnly}
-        on:click={toggleVideoOnlyFilter}
-        title="Show memories with video ({counts.videoCount})"
-      >
-        <Clapperboard size={12} />
-        <span>Videos</span>
-        {#if counts.videoCount > 0}
-          <span class="chip-count-badge">{counts.videoCount}</span>
+        {#if activeOpenDropdown === 'location'}
+          <div class="popover-menu" role="dialog" aria-label="Location Filter" tabindex="-1" on:click|stopPropagation on:keydown|stopPropagation>
+            <button
+              type="button"
+              class="popover-item"
+              class:selected={$explorerFilter.locationFilter === 'all'}
+              on:click={() => { setLocationFilter('all'); closeDropdowns(); }}
+            >
+              <span class="radio-circle"></span>
+              <span class="item-text">Any Location</span>
+            </button>
+            <button
+              type="button"
+              class="popover-item"
+              class:selected={$explorerFilter.locationFilter === 'include'}
+              on:click={() => { setLocationFilter('include'); closeDropdowns(); }}
+            >
+              <span class="radio-circle"></span>
+              <span class="item-text">With Location</span>
+              <span class="item-count">{counts.locationWithCount}</span>
+            </button>
+            <button
+              type="button"
+              class="popover-item"
+              class:selected={$explorerFilter.locationFilter === 'exclude'}
+              on:click={() => { setLocationFilter('exclude'); closeDropdowns(); }}
+            >
+              <span class="radio-circle"></span>
+              <span class="item-text">No Location</span>
+              <span class="item-count">{counts.locationWithoutCount}</span>
+            </button>
+          </div>
         {/if}
-      </button>
+      </div>
 
-      <button
-        type="button"
-        class="filter-chip chip-bts"
-        class:active={$explorerFilter.hasBtsOnly}
-        on:click={toggleBtsOnlyFilter}
-        title="Show memories with Behind-the-Scenes live clip ({counts.btsCount})"
-      >
-        <Film size={12} />
-        <span>BTS Clips</span>
-        {#if counts.btsCount > 0}
-          <span class="chip-count-badge">{counts.btsCount}</span>
-        {/if}
-      </button>
+      <!-- Media Popover Chip -->
+      <div class="popover-anchor">
+        <button
+          type="button"
+          class="filter-chip chip-video"
+          class:active={$explorerFilter.mediaFilter !== 'all'}
+          class:is-exclude={$explorerFilter.mediaFilter === 'exclude'}
+          on:click={(e) => toggleDropdown('media', e)}
+          title="Filter by media type (photos / videos)"
+        >
+          <Clapperboard size={12} />
+          {#if $explorerFilter.mediaFilter === 'all'}
+            <span>Media</span>
+            <ChevronDown size={10} class="chip-caret" />
+          {:else if $explorerFilter.mediaFilter === 'include'}
+            <span>Videos</span>
+            <span class="chip-count-badge">{counts.videoCount}</span>
+            <span
+              role="button"
+              tabindex="0"
+              class="chip-clear-x"
+              on:click={(e) => clearChipFilter('media', e)}
+              on:keydown={(e) => { if (e.key === 'Enter') clearChipFilter('media', e as any); }}
+              title="Clear Media filter"
+            >
+              <X size={11} />
+            </span>
+          {:else}
+            <span>Photos</span>
+            <span class="chip-count-badge">{counts.photoCount}</span>
+            <span
+              role="button"
+              tabindex="0"
+              class="chip-clear-x"
+              on:click={(e) => clearChipFilter('media', e)}
+              on:keydown={(e) => { if (e.key === 'Enter') clearChipFilter('media', e as any); }}
+              title="Clear Media filter"
+            >
+              <X size={11} />
+            </span>
+          {/if}
+        </button>
 
-      <button
-        type="button"
-        class="filter-chip chip-captions"
-        class:active={$explorerFilter.hasCaptionOnly}
-        on:click={() => ($explorerFilter.hasCaptionOnly = !$explorerFilter.hasCaptionOnly)}
-        title="Show memories with caption text ({counts.captionCount})"
-      >
-        <MessageSquare size={12} />
-        <span>Captions</span>
-        {#if counts.captionCount > 0}
-          <span class="chip-count-badge">{counts.captionCount}</span>
+        {#if activeOpenDropdown === 'media'}
+          <div class="popover-menu" role="dialog" aria-label="Media Filter" tabindex="-1" on:click|stopPropagation on:keydown|stopPropagation>
+            <button
+              type="button"
+              class="popover-item"
+              class:selected={$explorerFilter.mediaFilter === 'all'}
+              on:click={() => { setMediaFilter('all'); closeDropdowns(); }}
+            >
+              <span class="radio-circle"></span>
+              <span class="item-text">Any Media</span>
+            </button>
+            <button
+              type="button"
+              class="popover-item"
+              class:selected={$explorerFilter.mediaFilter === 'include'}
+              on:click={() => { setMediaFilter('include'); closeDropdowns(); }}
+            >
+              <span class="radio-circle"></span>
+              <span class="item-text">Videos Only</span>
+              <span class="item-count">{counts.videoCount}</span>
+            </button>
+            <button
+              type="button"
+              class="popover-item"
+              class:selected={$explorerFilter.mediaFilter === 'exclude'}
+              on:click={() => { setMediaFilter('exclude'); closeDropdowns(); }}
+            >
+              <span class="radio-circle"></span>
+              <span class="item-text">Photos Only</span>
+              <span class="item-count">{counts.photoCount}</span>
+            </button>
+          </div>
         {/if}
-      </button>
+      </div>
+
+      <!-- BTS Popover Chip -->
+      <div class="popover-anchor">
+        <button
+          type="button"
+          class="filter-chip chip-bts"
+          class:active={$explorerFilter.btsFilter !== 'all'}
+          class:is-exclude={$explorerFilter.btsFilter === 'exclude'}
+          on:click={(e) => toggleDropdown('bts', e)}
+          title="Filter by Behind-the-Scenes video clips"
+        >
+          <Film size={12} />
+          {#if $explorerFilter.btsFilter === 'all'}
+            <span>BTS Clips</span>
+            {#if counts.btsWithCount > 0}
+              <span class="chip-count-badge">{counts.btsWithCount}</span>
+            {/if}
+            <ChevronDown size={10} class="chip-caret" />
+          {:else if $explorerFilter.btsFilter === 'include'}
+            <span>With BTS</span>
+            <span class="chip-count-badge">{counts.btsWithCount}</span>
+            <span
+              role="button"
+              tabindex="0"
+              class="chip-clear-x"
+              on:click={(e) => clearChipFilter('bts', e)}
+              on:keydown={(e) => { if (e.key === 'Enter') clearChipFilter('bts', e as any); }}
+              title="Clear BTS filter"
+            >
+              <X size={11} />
+            </span>
+          {:else}
+            <span>No BTS</span>
+            <span class="chip-count-badge">{counts.btsWithoutCount}</span>
+            <span
+              role="button"
+              tabindex="0"
+              class="chip-clear-x"
+              on:click={(e) => clearChipFilter('bts', e)}
+              on:keydown={(e) => { if (e.key === 'Enter') clearChipFilter('bts', e as any); }}
+              title="Clear BTS filter"
+            >
+              <X size={11} />
+            </span>
+          {/if}
+        </button>
+
+        {#if activeOpenDropdown === 'bts'}
+          <div class="popover-menu" role="dialog" aria-label="Behind the Scenes Filter" tabindex="-1" on:click|stopPropagation on:keydown|stopPropagation>
+            <button
+              type="button"
+              class="popover-item"
+              class:selected={$explorerFilter.btsFilter === 'all'}
+              on:click={() => { setBtsFilter('all'); closeDropdowns(); }}
+            >
+              <span class="radio-circle"></span>
+              <span class="item-text">Any BTS</span>
+            </button>
+            <button
+              type="button"
+              class="popover-item"
+              class:selected={$explorerFilter.btsFilter === 'include'}
+              on:click={() => { setBtsFilter('include'); closeDropdowns(); }}
+            >
+              <span class="radio-circle"></span>
+              <span class="item-text">With BTS Clips</span>
+              <span class="item-count">{counts.btsWithCount}</span>
+            </button>
+            <button
+              type="button"
+              class="popover-item"
+              class:selected={$explorerFilter.btsFilter === 'exclude'}
+              on:click={() => { setBtsFilter('exclude'); closeDropdowns(); }}
+            >
+              <span class="radio-circle"></span>
+              <span class="item-text">Without BTS Clips</span>
+              <span class="item-count">{counts.btsWithoutCount}</span>
+            </button>
+          </div>
+        {/if}
+      </div>
+
+      <!-- Captions Popover Chip -->
+      <div class="popover-anchor">
+        <button
+          type="button"
+          class="filter-chip chip-captions"
+          class:active={$explorerFilter.captionFilter !== 'all'}
+          class:is-exclude={$explorerFilter.captionFilter === 'exclude'}
+          on:click={(e) => toggleDropdown('caption', e)}
+          title="Filter by captions"
+        >
+          <MessageSquare size={12} />
+          {#if $explorerFilter.captionFilter === 'all'}
+            <span>Captions</span>
+            {#if counts.captionWithCount > 0}
+              <span class="chip-count-badge">{counts.captionWithCount}</span>
+            {/if}
+            <ChevronDown size={10} class="chip-caret" />
+          {:else if $explorerFilter.captionFilter === 'include'}
+            <span>With Caption</span>
+            <span class="chip-count-badge">{counts.captionWithCount}</span>
+            <span
+              role="button"
+              tabindex="0"
+              class="chip-clear-x"
+              on:click={(e) => clearChipFilter('caption', e)}
+              on:keydown={(e) => { if (e.key === 'Enter') clearChipFilter('caption', e as any); }}
+              title="Clear Caption filter"
+            >
+              <X size={11} />
+            </span>
+          {:else}
+            <span>No Caption</span>
+            <span class="chip-count-badge">{counts.captionWithoutCount}</span>
+            <span
+              role="button"
+              tabindex="0"
+              class="chip-clear-x"
+              on:click={(e) => clearChipFilter('caption', e)}
+              on:keydown={(e) => { if (e.key === 'Enter') clearChipFilter('caption', e as any); }}
+              title="Clear Caption filter"
+            >
+              <X size={11} />
+            </span>
+          {/if}
+        </button>
+
+        {#if activeOpenDropdown === 'caption'}
+          <div class="popover-menu" role="dialog" aria-label="Caption Filter" tabindex="-1" on:click|stopPropagation on:keydown|stopPropagation>
+            <button
+              type="button"
+              class="popover-item"
+              class:selected={$explorerFilter.captionFilter === 'all'}
+              on:click={() => { setCaptionFilter('all'); closeDropdowns(); }}
+            >
+              <span class="radio-circle"></span>
+              <span class="item-text">Any Caption</span>
+            </button>
+            <button
+              type="button"
+              class="popover-item"
+              class:selected={$explorerFilter.captionFilter === 'include'}
+              on:click={() => { setCaptionFilter('include'); closeDropdowns(); }}
+            >
+              <span class="radio-circle"></span>
+              <span class="item-text">With Caption</span>
+              <span class="item-count">{counts.captionWithCount}</span>
+            </button>
+            <button
+              type="button"
+              class="popover-item"
+              class:selected={$explorerFilter.captionFilter === 'exclude'}
+              on:click={() => { setCaptionFilter('exclude'); closeDropdowns(); }}
+            >
+              <span class="radio-circle"></span>
+              <span class="item-text">Without Caption</span>
+              <span class="item-count">{counts.captionWithoutCount}</span>
+            </button>
+          </div>
+        {/if}
+      </div>
 
       <div class="chips-divider"></div>
 
@@ -897,5 +1174,120 @@
     height: 1px;
     background: rgba(255, 255, 255, 0.06);
     margin: 4px 0;
+  }
+
+  .popover-anchor {
+    position: relative;
+    display: inline-flex;
+  }
+
+  :global(.chip-caret) {
+    opacity: 0.6;
+    margin-left: -2px;
+  }
+
+  .chip-clear-x {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.2);
+    border: none;
+    color: inherit;
+    cursor: pointer;
+    margin-left: 3px;
+    padding: 0;
+    transition: background 0.15s ease, transform 0.15s ease;
+  }
+
+  .chip-clear-x:hover {
+    background: rgba(255, 255, 255, 0.4);
+    transform: scale(1.1);
+  }
+
+  .filter-chip.is-exclude {
+    background: rgba(245, 158, 11, 0.16) !important;
+    border-color: #f59e0b !important;
+    color: #fbbf24 !important;
+    box-shadow: 0 2px 10px rgba(245, 158, 11, 0.25) !important;
+  }
+
+  .popover-menu {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    z-index: 100;
+    min-width: 170px;
+    background: #14141e;
+    border: 1px solid var(--border-medium);
+    border-radius: 10px;
+    padding: 5px;
+    box-shadow: 0 10px 25px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.05);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .popover-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    border-radius: 6px;
+    background: transparent;
+    border: none;
+    color: var(--text-secondary);
+    font-size: 12px;
+    cursor: pointer;
+    text-align: left;
+    width: 100%;
+    transition: all 0.15s ease;
+  }
+
+  .popover-item:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: #ffffff;
+  }
+
+  .popover-item.selected {
+    background: rgba(255, 230, 0, 0.12);
+    color: #ffe600;
+    font-weight: 600;
+  }
+
+  .radio-circle {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    border: 1.5px solid var(--text-muted);
+    transition: all 0.15s ease;
+    flex-shrink: 0;
+  }
+
+  .popover-item.selected .radio-circle {
+    border-color: #ffe600;
+    background: #ffe600;
+  }
+
+  .item-text {
+    flex: 1;
+    white-space: nowrap;
+  }
+
+  .item-count {
+    font-size: 10px;
+    font-family: var(--font-mono);
+    color: var(--text-muted);
+    background: rgba(255, 255, 255, 0.06);
+    padding: 1px 5px;
+    border-radius: 10px;
+    font-weight: 600;
+  }
+
+  .popover-item.selected .item-count {
+    color: #ffe600;
+    background: rgba(255, 230, 0, 0.2);
   }
 </style>

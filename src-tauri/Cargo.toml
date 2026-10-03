@@ -1,6 +1,6 @@
 [package]
 name = "bereal-studio"
-version = "2.6.0"
+version = "2.7.0"
 description = "High-performance native backend for BeReal Studio — process and recap your BeReal GDPR data exports"
 authors = ["BeReal Studio"]
 edition = "2021"
@@ -31,6 +31,8 @@ img-parts = "0.3"
 
 # Date/time
 chrono = { version = "0.4", features = ["serde"] }
+chrono-tz = { version = "0.10", features = ["serde"] }
+tzf-rs = { version = "2.1.2", default-features = false, features = ["bundled"] }
 
 # Parallelism
 rayon = "1"

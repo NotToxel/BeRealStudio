@@ -361,6 +361,21 @@ input, select, textarea, pre, code {
   box-shadow: 0 4px 16px rgba(139, 92, 246, 0.45);
 }
 
+.btn-accent-sky,
+.btn-accent-blue {
+  background: linear-gradient(135deg, #38bdf8 0%, #0284c7 100%);
+  color: #09090b;
+  font-weight: 700;
+  box-shadow: 0 2px 14px rgba(56, 189, 248, 0.28);
+}
+
+.btn-accent-sky:hover:not(:disabled),
+.btn-accent-blue:hover:not(:disabled) {
+  opacity: 0.96;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 20px rgba(56, 189, 248, 0.42);
+}
+
 .btn-secondary {
   background: #141419;
   border-color: var(--border-medium);
@@ -427,6 +442,12 @@ input, select, textarea, pre, code {
 .btn-lg {
   padding: 12px 24px;
   font-size: 15px;
+  border-radius: var(--radius-md);
+}
+
+.btn-md {
+  padding: 9px 18px;
+  font-size: 13.5px;
   border-radius: var(--radius-md);
 }
 

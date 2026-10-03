@@ -7,6 +7,7 @@
   import MemoryContextMenu from '$components/memories/MemoryContextMenu.svelte';
   import ExportMemoryModal from '$components/memories/ExportMemoryModal.svelte';
   import MemoryFeedModal from '$components/memories/MemoryFeedModal.svelte';
+  import MemorySelectionDock from '$components/memories/MemorySelectionDock.svelte';
 </script>
 
 <svelte:window on:contextmenu={(e) => e.preventDefault()} />
@@ -23,6 +24,9 @@
 <MemoryContextMenu />
 <ExportMemoryModal />
 <MemoryFeedModal />
+{#if $currentView === 'memories'}
+  <MemorySelectionDock />
+{/if}
 
 <style>
   :global(body) {

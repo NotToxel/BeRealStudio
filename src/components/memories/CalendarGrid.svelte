@@ -13,6 +13,18 @@
     resetFilters,
     showMemoryDebugBadges,
     memoryHeaderSettings,
+    selectedMemoryIds,
+    selectedCount,
+    lastSelectedCalendarDate,
+    toggleMemorySelection,
+    selectMemoryRange,
+    selectCalendarDateRange,
+    getDatesBetween,
+    toggleMonthSelection,
+    toggleDateSelection,
+    selectAllFiltered,
+    clearSelection,
+    filteredMemories,
   } from '$lib/memoriesStore';
   import DualCameraFrame from './DualCameraFrame.svelte';
   import ChevronLeft from 'lucide-svelte/icons/chevron-left';
@@ -25,6 +37,7 @@
   import MapPin from 'lucide-svelte/icons/map-pin';
   import Clock from 'lucide-svelte/icons/clock';
   import MessageSquare from 'lucide-svelte/icons/message-square';
+  import Check from 'lucide-svelte/icons/check';
 
   const weekdays = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
   const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -172,6 +185,18 @@
     isPickerOpen = false;
   }
 
+  $: monthMemories = (() => {
+    const list: any[] = [];
+    for (let d = 1; d <= daysInMonth; d++) {
+      const dateStr = `${currentYear}-${String(currentMonthNum).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      const dayPosts = $memoriesByDate.get(dateStr) || [];
+      const rawPosts = $rawMemoriesByDate.get(dateStr) || [];
+      const posts = dayPosts.length > 0 ? dayPosts : rawPosts;
+      for (const p of posts) list.push(p);
+    }
+    return list;
+  })();
+
   function handleDayClick(dayNum: number) {
     const dateStr = `${currentYear}-${String(currentMonthNum).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
     const raw = $rawMemoriesByDate.get(dateStr);
@@ -183,10 +208,70 @@
     }
   }
 
+  let isShiftHeld = false;
+  let hoveredDateStr: string | null = null;
+
+  $: previewRange = (() => {
+    if (!isShiftHeld || !hoveredDateStr || !$lastSelectedCalendarDate) {
+      return { dates: new Set<string>(), isDeselect: false, count: 0 };
+    }
+    const dateList = getDatesBetween($lastSelectedCalendarDate, hoveredDateStr);
+    const dateSet = new Set(dateList);
+
+    // Check if all memories in this range are selected -> isDeselect preview!
+    const rangeMemories: any[] = [];
+    for (const d of dateList) {
+      const posts = $memoriesByDate.get(d) || $rawMemoriesByDate.get(d) || [];
+      for (const p of posts) rangeMemories.push(p);
+    }
+    const isDeselect = rangeMemories.length > 0 && rangeMemories.every((m) => $selectedMemoryIds.has(m.id));
+
+    return { dates: dateSet, isDeselect, count: rangeMemories.length };
+  })();
+
+  function handleDayCardClick(dayNum: number, memory: any, posts: any[], dateStr: string, e: MouseEvent) {
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleDateSelection(dateStr, posts);
+      return;
+    }
+    if (e.shiftKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      selectCalendarDateRange(dateStr, $memoriesByDate, $rawMemoriesByDate);
+      return;
+    }
+    handleDayClick(dayNum);
+  }
+
+  function handleDayCheckboxClick(dateStr: string, posts: any[], e: MouseEvent) {
+    e.stopPropagation();
+    if (e.shiftKey) {
+      selectCalendarDateRange(dateStr, $memoriesByDate, $rawMemoriesByDate);
+    } else {
+      toggleDateSelection(dateStr, posts);
+    }
+  }
+
   function handleKeydown(e: KeyboardEvent) {
+    if (e.key === 'Shift') {
+      isShiftHeld = true;
+    }
     if ($activeFeedMemory) return;
     const tag = (e.target as HTMLElement)?.tagName?.toLowerCase();
     if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+      e.preventDefault();
+      selectAllFiltered($filteredMemories);
+      return;
+    }
+    if (e.key === 'Escape' && $selectedCount > 0) {
+      e.preventDefault();
+      clearSelection();
+      return;
+    }
 
     if (e.key === 'ArrowLeft') {
       if (hasPrevMonth) {
@@ -200,9 +285,20 @@
       }
     }
   }
+
+  function handleKeyup(e: KeyboardEvent) {
+    if (e.key === 'Shift') {
+      isShiftHeld = false;
+      hoveredDateStr = null;
+    }
+  }
 </script>
 
-<svelte:window on:keydown={handleKeydown} />
+<svelte:window
+  on:keydown={handleKeydown}
+  on:keyup={handleKeyup}
+  on:blur={() => { isShiftHeld = false; hoveredDateStr = null; }}
+/>
 
 <div class="calendar-view-container" bind:this={calendarContainerEl}>
   <!-- Sticky Top Header containing BOTH Month Navigation and Weekday Headers in a solid opaque header -->
@@ -234,6 +330,26 @@
             <span class="month-title-text">{monthTitle}</span>
             <ChevronDown size={14} class="picker-chevron {isPickerOpen ? 'rotate-180' : ''}" />
           </button>
+
+          {#if monthMemories.length > 0}
+            <button
+              type="button"
+              class="cal-month-select-btn"
+              class:all-selected={monthMemories.every(m => $selectedMemoryIds.has(m.id))}
+              class:some-selected={monthMemories.some(m => $selectedMemoryIds.has(m.id)) && !monthMemories.every(m => $selectedMemoryIds.has(m.id))}
+              on:click|stopPropagation={() => toggleMonthSelection(yearMonth, monthMemories)}
+              title="Select all memories in {monthTitle}"
+            >
+              <div class="cal-month-check-box">
+                {#if monthMemories.every(m => $selectedMemoryIds.has(m.id))}
+                  <Check size={11} strokeWidth={3} />
+                {:else if monthMemories.some(m => $selectedMemoryIds.has(m.id))}
+                  <div class="indeterminate-bar"></div>
+                {/if}
+              </div>
+              <span>{monthMemories.every(m => $selectedMemoryIds.has(m.id)) ? "Deselect Month" : "Select Month"}</span>
+            </button>
+          {/if}
 
           <!-- Rich Month / Year Popover -->
           {#if isPickerOpen}
@@ -389,6 +505,9 @@
         {@const isOnTime = hasRawPost && primaryPost ? !primaryPost.isLate : false}
         {@const isLate = hasRawPost && primaryPost ? primaryPost.isLate : false}
         {@const lateTooltip = primaryPost ? (primaryPost.lateExact ? `${primaryPost.lateExact} (${primaryPost.timeFormatted})` : (primaryPost.lateDuration ? `${primaryPost.lateDuration} (${primaryPost.timeFormatted})` : 'Posted late')) : ''}
+        {@const targetPosts = hasMatchingPost ? dayPosts : rawPosts}
+        {@const isDaySelected = targetPosts.length > 0 && targetPosts.every(m => $selectedMemoryIds.has(m.id))}
+        {@const isDaySomeSelected = targetPosts.some(m => $selectedMemoryIds.has(m.id)) && !isDaySelected}
 
         <div
           id="calendar-day-{dateStr}"
@@ -398,15 +517,47 @@
           class:is-filtered-out={isFilteredOut}
           class:is-filter-match={isFilterMatch}
           class:is-focused-match={isFocusedMatch}
+          class:is-selected={targetPosts.some(m => $selectedMemoryIds.has(m.id))}
+          class:is-range-preview={hasRawPost && previewRange.dates.has(dateStr) && !previewRange.isDeselect}
+          class:is-range-deselect-preview={hasRawPost && previewRange.dates.has(dateStr) && previewRange.isDeselect}
           role="button"
           tabindex={hasRawPost ? 0 : -1}
-          on:click={() => hasRawPost && handleDayClick(dayNum)}
+          on:mouseenter={() => { if (hasRawPost) hoveredDateStr = dateStr; }}
+          on:mouseleave={() => { if (hoveredDateStr === dateStr) hoveredDateStr = null; }}
+          on:click={(e) => hasRawPost && primaryPost && handleDayCardClick(dayNum, primaryPost, targetPosts, dateStr, e)}
           on:contextmenu={(e) => hasRawPost && primaryPost && openContextMenu(e, primaryPost)}
-          on:keydown={(e) => hasRawPost && (e.key === 'Enter' || e.key === ' ') && handleDayClick(dayNum)}
+          on:keydown={(e) => hasRawPost && primaryPost && (e.key === 'Enter' || e.key === ' ') && handleDayCardClick(dayNum, primaryPost, targetPosts, dateStr, e as any)}
           aria-label={hasRawPost && primaryPost ? `BeReal from ${primaryPost.dateFormatted}, ${isOnTime ? 'On Time' : 'Late'}` : `Day ${dayNum}`}
         >
           {#if hasRawPost && primaryPost}
             <div class="active-day-card">
+              <!-- Subtle Day Select Checkbox Button -->
+              <button
+                type="button"
+                class="cal-day-select-checkbox"
+                class:is-checked={isDaySelected}
+                class:is-some-checked={isDaySomeSelected}
+                class:force-visible={$selectedCount > 0 || isShiftHeld}
+                class:is-preview-select={previewRange.dates.has(dateStr) && !previewRange.isDeselect}
+                class:is-preview-deselect={previewRange.dates.has(dateStr) && previewRange.isDeselect}
+                on:click={(e) => handleDayCheckboxClick(dateStr, targetPosts, e)}
+                title={isDaySelected ? `Deselect photos on ${dateStr} (Shift-click to range deselect)` : `Select photos on ${dateStr} (Shift-click to range select)`}
+                aria-label={isDaySelected ? `Deselect photos on ${dateStr}` : `Select photos on ${dateStr}`}
+              >
+                {#if isDaySelected}
+                  <Check size={11} strokeWidth={3} />
+                {:else if isDaySomeSelected}
+                  <div class="indeterminate-bar"></div>
+                {:else if previewRange.dates.has(dateStr) && !previewRange.isDeselect}
+                  <Check size={11} strokeWidth={2.5} class="preview-check" />
+                {/if}
+              </button>
+
+              {#if hoveredDateStr === dateStr && previewRange.dates.size > 1 && previewRange.dates.has(dateStr)}
+                <div class="calendar-range-preview-pill" class:is-deselect={previewRange.isDeselect}>
+                  <span>{previewRange.isDeselect ? '− Deselect' : '+ Select'} {previewRange.dates.size} days ({previewRange.count} {previewRange.count === 1 ? 'photo' : 'photos'})</span>
+                </div>
+              {/if}
               <DualCameraFrame
                 primarySrc={primaryPost.primaryPath}
                 secondarySrc={primaryPost.secondaryPath}
@@ -1271,6 +1422,185 @@
     border-color: #38bdf8;
     transform: translateY(-1px);
     box-shadow: 0 4px 16px rgba(56, 189, 248, 0.35);
+  }
+
+  .cal-month-select-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2.5px 8px;
+    border-radius: var(--radius-full);
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    color: var(--text-muted);
+    font-size: 10.5px;
+    font-weight: 500;
+    cursor: pointer;
+    opacity: 0.55;
+    transition: all 0.15s ease;
+    margin-left: 6px;
+  }
+
+  .month-title-group:hover .cal-month-select-btn,
+  .cal-month-select-btn:hover {
+    opacity: 1;
+    background: rgba(255, 255, 255, 0.08);
+    border-color: rgba(255, 255, 255, 0.16);
+    color: #e4e4e7;
+  }
+
+  .cal-month-select-btn.all-selected {
+    opacity: 0.95;
+    background: rgba(56, 189, 248, 0.1);
+    border-color: rgba(56, 189, 248, 0.45);
+    color: #38bdf8;
+  }
+
+  .cal-month-select-btn.some-selected {
+    opacity: 0.8;
+    background: rgba(56, 189, 248, 0.05);
+    border-color: rgba(56, 189, 248, 0.25);
+    color: #38bdf8;
+  }
+
+  .cal-month-check-box {
+    width: 13px;
+    height: 13px;
+    border-radius: 3px;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: all 0.15s ease;
+  }
+
+  .cal-month-select-btn.all-selected .cal-month-check-box {
+    background: #38bdf8;
+    border-color: #38bdf8;
+    color: #09090b;
+  }
+
+  .cal-month-select-btn.some-selected .cal-month-check-box {
+    border-color: #38bdf8;
+  }
+
+  .cal-day-select-checkbox {
+    position: absolute;
+    top: 5px;
+    left: 5px;
+    z-index: 25;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, 0.6);
+    border: 1.5px solid rgba(255, 255, 255, 0.7);
+    color: #000000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    opacity: 0;
+    transform: scale(0.85);
+    transition: opacity 0.15s ease, transform 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+    backdrop-filter: blur(4px);
+  }
+
+  .day-cell:hover .cal-day-select-checkbox,
+  .cal-day-select-checkbox.force-visible,
+  .cal-day-select-checkbox.is-checked,
+  .cal-day-select-checkbox.is-some-checked {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  .cal-day-select-checkbox:hover {
+    border-color: #ffffff;
+    background: rgba(0, 0, 0, 0.85);
+    transform: scale(1.08);
+  }
+
+  .cal-day-select-checkbox.is-checked {
+    background: #ffe600;
+    border-color: #ffe600;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+  }
+
+  .cal-day-select-checkbox.is-some-checked {
+    border-color: #ffe600;
+    background: rgba(0, 0, 0, 0.7);
+  }
+
+  .cal-day-select-checkbox.is-preview-select {
+    opacity: 1 !important;
+    border-color: #38bdf8 !important;
+    background: rgba(56, 189, 248, 0.3) !important;
+    color: #ffffff !important;
+    transform: scale(1) !important;
+  }
+
+  .cal-day-select-checkbox.is-preview-deselect {
+    opacity: 1 !important;
+    border-color: #f43f5e !important;
+    background: rgba(244, 63, 94, 0.35) !important;
+    color: #ffffff !important;
+    transform: scale(1) !important;
+  }
+
+  .indeterminate-bar {
+    width: 5px;
+    height: 2px;
+    background: #38bdf8;
+    border-radius: 1px;
+  }
+
+  .day-cell.is-selected {
+    box-shadow: 0 0 0 2px #ffe600, 0 4px 16px rgba(255, 230, 0, 0.25) !important;
+  }
+
+  .day-cell.is-range-preview {
+    box-shadow: 0 0 0 2.5px #38bdf8, 0 4px 16px rgba(56, 189, 248, 0.35) !important;
+    transform: scale(1.02);
+    z-index: 8;
+  }
+
+  .day-cell.is-range-deselect-preview {
+    box-shadow: 0 0 0 2.5px #f43f5e, 0 4px 16px rgba(244, 63, 94, 0.35) !important;
+    opacity: 0.72;
+    transform: scale(0.98);
+    z-index: 8;
+  }
+
+  .calendar-range-preview-pill {
+    position: absolute;
+    bottom: 8px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(14, 165, 233, 0.95);
+    color: #ffffff;
+    font-size: 10px;
+    font-weight: 700;
+    padding: 3px 8px;
+    border-radius: var(--radius-full);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.6);
+    pointer-events: none;
+    white-space: nowrap;
+    z-index: 40;
+    animation: rangePillFadeIn 0.15s ease-out;
+  }
+
+  .calendar-range-preview-pill.is-deselect {
+    background: rgba(225, 29, 72, 0.95);
+  }
+
+  @keyframes rangePillFadeIn {
+    from {
+      opacity: 0;
+      transform: translateX(-50%) translateY(4px);
+    }
+    to {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
   }
 
   @media (max-width: 600px) {
