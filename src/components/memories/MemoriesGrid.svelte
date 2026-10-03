@@ -128,6 +128,28 @@
     openFeedAt(memory);
   }
 
+  function handleCardContextMenu(memory: ExplorerMemory, e: MouseEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+
+    if (e.shiftKey) {
+      selectMemoryRange(memory.id, $filteredMemories);
+    } else if (e.ctrlKey || e.metaKey) {
+      toggleMemorySelection(memory.id);
+    } else {
+      if (!$selectedMemoryIds.has(memory.id)) {
+        selectedMemoryIds.update((ids) => {
+          const next = new Set(ids);
+          next.add(memory.id);
+          return next;
+        });
+        lastSelectedMemoryId.set(memory.id);
+      }
+    }
+
+    openContextMenu(e, memory);
+  }
+
   function handleCheckboxClick(memoryId: string, e: MouseEvent) {
     e.stopPropagation();
     if (e.shiftKey) {
@@ -467,7 +489,7 @@
                   on:mouseenter={() => { hoveredMemoryId = memory.id; }}
                   on:mouseleave={() => { if (hoveredMemoryId === memory.id) hoveredMemoryId = null; }}
                   on:click={(e) => handleCardClick(memory, e)}
-                  on:contextmenu={(e) => openContextMenu(e, memory)}
+                  on:contextmenu={(e) => handleCardContextMenu(memory, e)}
                   on:keydown={(e) => e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ') && handleCardClick(memory, e as any)}
                   aria-label="BeReal from {memory.dateFormatted} at {memory.timeFormatted || 'unknown time'}"
                 >

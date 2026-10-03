@@ -30,7 +30,7 @@
   import FileCode from 'lucide-svelte/icons/file-code';
   import Camera from 'lucide-svelte/icons/camera';
   import ChevronDown from 'lucide-svelte/icons/chevron-down';
-  import X from 'lucide-svelte/icons/x';
+  import X from 'lucide-svelte/icons/circle-x';
   import { isDemoExplicitlyRequested, loadDemoExplorer } from '$lib/devMode';
 
   let selectedPathInput = $lastScannedArchivePath || $toolkitConfig.inputPath || '';

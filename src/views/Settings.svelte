@@ -57,6 +57,7 @@
   import VolumeIcon from '$components/common/VolumeIcon.svelte';
   import Images from 'lucide-svelte/icons/images';
   import Calendar from 'lucide-svelte/icons/calendar';
+  import TimezonePicker from '$components/TimezonePicker.svelte';
 
   let timezones: TimezoneOption[] = [];
   import {
@@ -600,28 +601,15 @@
       {/if}
 
       <!-- Default Capture Timezone for Photos without GPS -->
-      <div class="setting-item-box" style="margin-top: 14px;">
-        <div class="setting-row">
-          <div class="setting-meta">
-            <div class="setting-title-with-icon">
-              <Globe size={16} class="text-amber-400" />
-              <span class="setting-label">Default Capture Timezone (Missing GPS)</span>
-            </div>
-            <span class="setting-description">
-              Used when photos do not contain GPS coordinates to accurately determine local capture time, Daylight Saving Time (e.g. BST vs GMT, EDT vs EST), and calendar organization.
-            </span>
-          </div>
-          <select
-            class="form-select font-mono"
-            style="min-width: 240px; padding: 7px 12px; background: #0c0c10; border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; color: #fff; cursor: pointer;"
-            bind:value={$toolkitConfig.fallbackTimezone}
-            on:change={handleManualSave}
-          >
-            {#each timezones as tz}
-              <option value={tz.value}>{tz.label}</option>
-            {/each}
-          </select>
-        </div>
+      <div style="margin-top: 14px;">
+        <TimezonePicker
+          bind:value={$toolkitConfig.fallbackTimezone}
+          {timezones}
+          label="Default Capture Timezone (Missing GPS)"
+          description="Accurately attributes local capture time & Daylight Saving Time (e.g. BST vs GMT, EDT vs EST) for memories without embedded GPS metadata."
+          variant="card"
+          onChange={() => handleManualSave()}
+        />
       </div>
     </div>
 

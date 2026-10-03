@@ -1,5 +1,17 @@
 <script lang="ts">
-  import { contextMenuState, closeContextMenu, openFeedAt, openExportModal, photoExportPreferences } from '$lib/memoriesStore';
+  import {
+    contextMenuState,
+    closeContextMenu,
+    openFeedAt,
+    openExportModal,
+    photoExportPreferences,
+    selectedMemoryIds,
+    selectedCount,
+    toggleMemorySelection,
+    clearSelection,
+    openBatchExport,
+    openBatchTimezone,
+  } from '$lib/memoriesStore';
   import { exportSingleMemory, revealInFolder, isTauri } from '$lib/tauri';
   import { save } from '@tauri-apps/plugin-dialog';
   import FolderOpen from 'lucide-svelte/icons/folder-open';
@@ -13,12 +25,39 @@
   import Layers from 'lucide-svelte/icons/layers';
   import Eye from 'lucide-svelte/icons/eye';
   import SlidersHorizontal from 'lucide-svelte/icons/sliders-horizontal';
+  import Square from 'lucide-svelte/icons/square';
+  import SquareCheck from 'lucide-svelte/icons/square-check';
+  import Globe from 'lucide-svelte/icons/globe';
+  import X from 'lucide-svelte/icons/circle-x';
 
   let copiedText = '';
   let isExporting = false;
 
   $: menuState = $contextMenuState;
   $: memory = menuState.memory;
+  $: isSelected = memory ? $selectedMemoryIds.has(memory.id) : false;
+
+  function handleToggleSelection() {
+    if (memory) {
+      toggleMemorySelection(memory.id);
+    }
+    closeContextMenu();
+  }
+
+  function handleOpenBatchExport() {
+    closeContextMenu();
+    openBatchExport(false);
+  }
+
+  function handleOpenBatchTimezone() {
+    closeContextMenu();
+    openBatchTimezone();
+  }
+
+  function handleClearSelection() {
+    closeContextMenu();
+    clearSelection();
+  }
 
   async function handleOpenExplorer() {
     closeContextMenu();
@@ -121,6 +160,36 @@
       <span class="menu-header-date">{memory.dateFormatted}</span>
       <span class="menu-header-time">{memory.timeFormatted}</span>
     </div>
+
+    <div class="menu-divider"></div>
+
+    <!-- Selection Action -->
+    <button type="button" class="menu-item" on:click={handleToggleSelection}>
+      {#if isSelected}
+        <SquareCheck size={13} class="menu-item-icon text-amber-400" />
+        <span>Deselect Photo</span>
+      {:else}
+        <Square size={13} class="menu-item-icon text-muted" />
+        <span>Select Photo</span>
+      {/if}
+    </button>
+
+    {#if $selectedCount > 1}
+      <div class="menu-divider"></div>
+      <div class="menu-section-label">BATCH SELECTION ({$selectedCount})</div>
+      <button type="button" class="menu-item" on:click={handleOpenBatchExport}>
+        <Download size={13} class="menu-item-icon text-amber-400" />
+        <span>Export Selection ({$selectedCount})...</span>
+      </button>
+      <button type="button" class="menu-item" on:click={handleOpenBatchTimezone}>
+        <Globe size={13} class="menu-item-icon text-sky-400" />
+        <span>Set Timezone ({$selectedCount})...</span>
+      </button>
+      <button type="button" class="menu-item" on:click={handleClearSelection}>
+        <X size={13} class="menu-item-icon text-rose-400" />
+        <span>Clear Selection</span>
+      </button>
+    {/if}
 
     <div class="menu-divider"></div>
 

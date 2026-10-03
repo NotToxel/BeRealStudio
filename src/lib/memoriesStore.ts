@@ -129,7 +129,10 @@ export function isMemoryVideo(m?: ExplorerMemory | null): boolean {
 }
 
 export function hasMemoryLocation(m: ExplorerMemory): boolean {
-  return !!m.location || (!!m.locationName && !m.locationName.includes('°') && !/^-?\d+(\.\d+)?,\s*-?\d+/.test(m.locationName));
+  const hasCoords = !!m.location && (m.location.latitude !== 0 || m.location.longitude !== 0);
+  const hasName = !!m.locationName && !m.locationName.includes('°') && !/^-?\d+(\.\d+)?,\s*-?\d+/.test(m.locationName);
+  const hasRegion = !!m.city || !!m.country || !!m.suburb;
+  return hasCoords || hasName || hasRegion;
 }
 
 export function hasMemoryBts(m: ExplorerMemory): boolean {
@@ -310,7 +313,7 @@ export function selectCalendarDateRange(
 ) {
   const lastDate = get(lastSelectedCalendarDate);
   if (!lastDate) {
-    const posts = memoriesByDateMap.get(targetDateStr) || rawMemoriesByDateMap?.get(targetDateStr) || [];
+    const posts = memoriesByDateMap.get(targetDateStr) || (rawMemoriesByDateMap ? rawMemoriesByDateMap.get(targetDateStr) || [] : []);
     toggleDateSelection(targetDateStr, posts);
     lastSelectedCalendarDate.set(targetDateStr);
     return;
@@ -319,7 +322,7 @@ export function selectCalendarDateRange(
   const dateList = getDatesBetween(lastDate, targetDateStr);
   const rangeMemories: ExplorerMemory[] = [];
   for (const d of dateList) {
-    const posts = memoriesByDateMap.get(d) || rawMemoriesByDateMap?.get(d) || [];
+    const posts = memoriesByDateMap.get(d) || (rawMemoriesByDateMap ? rawMemoriesByDateMap.get(d) || [] : []);
     for (const p of posts) rangeMemories.push(p);
   }
 
@@ -614,10 +617,10 @@ export const activeFilterCount = derived(explorerFilter, ($f) => {
   if ($f.selectedCountry !== 'all') count++;
   if ($f.selectedCity !== 'all') count++;
   if ($f.selectedSuburb !== 'all') count++;
-  if ($f.hasLocationOnly) count++;
-  if ($f.hasBtsOnly) count++;
-  if ($f.hasCaptionOnly) count++;
-  if ($f.hasVideoOnly) count++;
+  if (($f.locationFilter && $f.locationFilter !== 'all') || $f.hasLocationOnly) count++;
+  if (($f.btsFilter && $f.btsFilter !== 'all') || $f.hasBtsOnly) count++;
+  if (($f.captionFilter && $f.captionFilter !== 'all') || $f.hasCaptionOnly) count++;
+  if (($f.mediaFilter && $f.mediaFilter !== 'all') || $f.hasVideoOnly) count++;
   return count;
 });
 
@@ -1140,3 +1143,26 @@ export function formatMemoryTimeTag(memory: ExplorerMemory, settings: MemoryHead
 
   return baseTime;
 }
+
+// ─── Batch Modals Shared Triggers ─────────────────────────────────────────────
+export const isBatchExportModalOpen = writable<boolean>(false);
+export const isBatchZipExport = writable<boolean>(false);
+export const isBatchTimezoneModalOpen = writable<boolean>(false);
+
+export function openBatchExport(asZip: boolean = false) {
+  isBatchZipExport.set(asZip);
+  isBatchExportModalOpen.set(true);
+}
+
+export function closeBatchExport() {
+  isBatchExportModalOpen.set(false);
+}
+
+export function openBatchTimezone() {
+  isBatchTimezoneModalOpen.set(true);
+}
+
+export function closeBatchTimezone() {
+  isBatchTimezoneModalOpen.set(false);
+}
+

@@ -66,6 +66,7 @@
   import Stepper from '$components/Stepper.svelte';
   import FilePicker from '$components/FilePicker.svelte';
   import DateRangePicker from '$components/DateRangePicker.svelte';
+  import TimezonePicker from '$components/TimezonePicker.svelte';
 
   let commonTimezones: TimezoneOption[] = [];
   let scanning = false;
@@ -989,24 +990,14 @@
         />
 
         {#if $toolkitConfig.adjustTimezone}
-          <div class="tz-sub-row">
-            <div class="tz-sub-info">
-              <div class="tz-sub-title">
-                <Globe size={14} class="text-amber-400" />
-                <span>Fallback Timezone (Missing GPS)</span>
-              </div>
-              <p class="tz-sub-desc">
-                Applied to memories lacking location coordinates to calculate authentic local capture time and Daylight Saving Time (e.g. BST/EDT).
-              </p>
-            </div>
-            <select
-              class="tz-select font-mono"
+          <div style="margin-top: -6px; margin-bottom: 6px;">
+            <TimezonePicker
               bind:value={$toolkitConfig.fallbackTimezone}
-            >
-              {#each commonTimezones as tz}
-                <option value={tz.value}>{tz.label}</option>
-              {/each}
-            </select>
+              timezones={commonTimezones}
+              variant="card"
+              label="Fallback Capture Timezone (Missing GPS)"
+              description="Applied to memories lacking location coordinates to calculate authentic local capture time and Daylight Saving Time (e.g. BST vs GMT, EDT vs EST)."
+            />
           </div>
         {/if}
 
@@ -2983,71 +2974,12 @@
     font-weight: 600;
   }
 
-  .tz-sub-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    margin-top: -6px;
-    margin-bottom: 6px;
-    padding: 10px 14px;
-    background: rgba(245, 158, 11, 0.05);
-    border: 1px solid rgba(245, 158, 11, 0.18);
-    border-radius: var(--radius-md, 8px);
-  }
-
-  .tz-sub-info {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    flex: 1;
-  }
-
-  .tz-sub-title {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 12.5px;
-    font-weight: 600;
-    color: #fbbf24;
-  }
-
-  .tz-sub-desc {
-    font-size: 11px;
-    color: var(--text-secondary, #94a3b8);
-    margin: 0;
-    line-height: 1.4;
-  }
-
-  .tz-select {
-    padding: 6px 12px;
-    background: #0d0d12;
-    border: 1px solid rgba(255, 255, 255, 0.15);
-    border-radius: var(--radius-md, 6px);
-    color: #ffffff;
-    font-size: 12px;
-    min-width: 220px;
-    outline: none;
-    cursor: pointer;
-    transition: border-color var(--transition-fast, 0.15s ease);
-  }
-
-  .tz-select:focus {
-    border-color: #f59e0b;
-    box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.2);
-  }
-
   @media (max-width: 900px) {
     .main-layout {
       grid-template-columns: 1fr;
     }
     .preview-column {
       position: static;
-    }
-    .tz-sub-row {
-      flex-direction: column;
-      align-items: stretch;
-      gap: 10px;
     }
   }
 </style>

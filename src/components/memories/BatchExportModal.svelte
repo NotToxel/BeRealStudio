@@ -23,6 +23,7 @@
   import Globe from 'lucide-svelte/icons/globe';
   import Sparkles from 'lucide-svelte/icons/sparkles';
   import { currentView, recapperConfig } from '$lib/stores';
+  import TimezonePicker from '$components/TimezonePicker.svelte';
 
   export let isOpen = false;
   export let onClose: () => void;
@@ -392,14 +393,11 @@
                 <span class="hint-tag text-amber-400">Missing GPS detected</span>
               {/if}
             </div>
-            <div class="tz-select-wrap">
-              <Globe size={13} class="tz-icon" />
-              <select class="settings-select with-icon" bind:value={fallbackTimezone}>
-                {#each timezones as tz}
-                  <option value={tz.value}>{tz.label}</option>
-                {/each}
-              </select>
-            </div>
+            <TimezonePicker
+              bind:value={fallbackTimezone}
+              {timezones}
+              variant="inline"
+            />
           </div>
 
           {#if errorMessage}
@@ -731,22 +729,7 @@
     outline: none;
   }
 
-  .tz-select-wrap {
-    position: relative;
-    display: flex;
-    align-items: center;
-  }
 
-  :global(.tz-icon) {
-    position: absolute;
-    left: 10px;
-    color: var(--text-muted);
-    pointer-events: none;
-  }
-
-  .settings-select.with-icon {
-    padding-left: 30px;
-  }
 
   .quality-slider {
     width: 100%;

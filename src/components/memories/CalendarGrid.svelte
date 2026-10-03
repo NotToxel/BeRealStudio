@@ -14,6 +14,7 @@
     showMemoryDebugBadges,
     memoryHeaderSettings,
     selectedMemoryIds,
+    lastSelectedMemoryId,
     selectedCount,
     lastSelectedCalendarDate,
     toggleMemorySelection,
@@ -25,6 +26,7 @@
     selectAllFiltered,
     clearSelection,
     filteredMemories,
+    explorerFilter,
   } from '$lib/memoriesStore';
   import DualCameraFrame from './DualCameraFrame.svelte';
   import ChevronLeft from 'lucide-svelte/icons/chevron-left';
@@ -97,6 +99,22 @@
     dates.sort();
     return dates;
   })();
+
+  // When filters change and current month has 0 matches, automatically jump to the latest matching month
+  let lastFilterKey = '';
+  $: filterKey = `${$explorerFilter.searchQuery}|${$explorerFilter.selectedCountry}|${$explorerFilter.selectedCity}|${$explorerFilter.selectedSuburb}|${$explorerFilter.locationFilter}|${$explorerFilter.btsFilter}|${$explorerFilter.mediaFilter}|${$explorerFilter.captionFilter}|${$explorerFilter.selectedYear}|${$explorerFilter.selectedMonth}`;
+
+  $: if (isFiltering && filterKey !== lastFilterKey) {
+    lastFilterKey = filterKey;
+    if (allMatchingDates.length > 0) {
+      const currentMonthHasMatch = allMatchingDates.some((d) => d.startsWith(yearMonth));
+      if (!currentMonthHasMatch) {
+        const latestMatchingDate = allMatchingDates[allMatchingDates.length - 1];
+        const targetMonth = latestMatchingDate.slice(0, 7);
+        calendarCurrentMonth.set(targetMonth);
+      }
+    }
+  }
 
   let calendarContainerEl: HTMLElement | null = null;
 
@@ -221,7 +239,7 @@
     // Check if all memories in this range are selected -> isDeselect preview!
     const rangeMemories: any[] = [];
     for (const d of dateList) {
-      const posts = $memoriesByDate.get(d) || $rawMemoriesByDate.get(d) || [];
+      const posts = isFiltering ? ($memoriesByDate.get(d) || []) : ($memoriesByDate.get(d) || $rawMemoriesByDate.get(d) || []);
       for (const p of posts) rangeMemories.push(p);
     }
     const isDeselect = rangeMemories.length > 0 && rangeMemories.every((m) => $selectedMemoryIds.has(m.id));
@@ -239,7 +257,7 @@
     if (e.shiftKey) {
       e.preventDefault();
       e.stopPropagation();
-      selectCalendarDateRange(dateStr, $memoriesByDate, $rawMemoriesByDate);
+      selectCalendarDateRange(dateStr, isFiltering ? $memoriesByDate : ($memoriesByDate.size > 0 ? $memoriesByDate : $rawMemoriesByDate), isFiltering ? undefined : $rawMemoriesByDate);
       return;
     }
     handleDayClick(dayNum);
@@ -248,9 +266,43 @@
   function handleDayCheckboxClick(dateStr: string, posts: any[], e: MouseEvent) {
     e.stopPropagation();
     if (e.shiftKey) {
-      selectCalendarDateRange(dateStr, $memoriesByDate, $rawMemoriesByDate);
+      selectCalendarDateRange(dateStr, isFiltering ? $memoriesByDate : ($memoriesByDate.size > 0 ? $memoriesByDate : $rawMemoriesByDate), isFiltering ? undefined : $rawMemoriesByDate);
     } else {
       toggleDateSelection(dateStr, posts);
+    }
+  }
+
+  function handleDayContextMenu(dateStr: string, primaryPost: any, targetPosts: any[], e: MouseEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+
+    if (!targetPosts || targetPosts.length === 0) {
+      if (primaryPost) openContextMenu(e, primaryPost);
+      return;
+    }
+
+    if (e.shiftKey) {
+      selectCalendarDateRange(dateStr, isFiltering ? $memoriesByDate : ($memoriesByDate.size > 0 ? $memoriesByDate : $rawMemoriesByDate), isFiltering ? undefined : $rawMemoriesByDate);
+    } else if (e.ctrlKey || e.metaKey) {
+      toggleDateSelection(dateStr, targetPosts);
+    } else {
+      // If none of this day's posts are selected, select all target posts on this day!
+      const anySelected = targetPosts.some((m) => $selectedMemoryIds.has(m.id));
+      if (!anySelected) {
+        selectedMemoryIds.update((ids) => {
+          const next = new Set(ids);
+          for (const m of targetPosts) next.add(m.id);
+          return next;
+        });
+        lastSelectedCalendarDate.set(dateStr);
+        if (targetPosts.length > 0) {
+          lastSelectedMemoryId.set(targetPosts[0].id);
+        }
+      }
+    }
+
+    if (primaryPost) {
+      openContextMenu(e, primaryPost);
     }
   }
 
@@ -505,7 +557,7 @@
         {@const isOnTime = hasRawPost && primaryPost ? !primaryPost.isLate : false}
         {@const isLate = hasRawPost && primaryPost ? primaryPost.isLate : false}
         {@const lateTooltip = primaryPost ? (primaryPost.lateExact ? `${primaryPost.lateExact} (${primaryPost.timeFormatted})` : (primaryPost.lateDuration ? `${primaryPost.lateDuration} (${primaryPost.timeFormatted})` : 'Posted late')) : ''}
-        {@const targetPosts = hasMatchingPost ? dayPosts : rawPosts}
+        {@const targetPosts = isFiltering ? dayPosts : rawPosts}
         {@const isDaySelected = targetPosts.length > 0 && targetPosts.every(m => $selectedMemoryIds.has(m.id))}
         {@const isDaySomeSelected = targetPosts.some(m => $selectedMemoryIds.has(m.id)) && !isDaySelected}
 
@@ -525,7 +577,7 @@
           on:mouseenter={() => { if (hasRawPost) hoveredDateStr = dateStr; }}
           on:mouseleave={() => { if (hoveredDateStr === dateStr) hoveredDateStr = null; }}
           on:click={(e) => hasRawPost && primaryPost && handleDayCardClick(dayNum, primaryPost, targetPosts, dateStr, e)}
-          on:contextmenu={(e) => hasRawPost && primaryPost && openContextMenu(e, primaryPost)}
+          on:contextmenu={(e) => hasRawPost && primaryPost && handleDayContextMenu(dateStr, primaryPost, targetPosts, e)}
           on:keydown={(e) => hasRawPost && primaryPost && (e.key === 'Enter' || e.key === ' ') && handleDayCardClick(dayNum, primaryPost, targetPosts, dateStr, e as any)}
           aria-label={hasRawPost && primaryPost ? `BeReal from ${primaryPost.dateFormatted}, ${isOnTime ? 'On Time' : 'Late'}` : `Day ${dayNum}`}
         >
@@ -624,6 +676,11 @@
                     <div class="cal-hover-loc-row">
                       <MapPin size={10} class="text-rose-400 flex-shrink-0" />
                       <span class="cal-hover-loc-text">{primaryPost.city || primaryPost.locationName}</span>
+                    </div>
+                  {:else}
+                    <div class="cal-hover-loc-row no-loc">
+                      <MapPin size={10} class="text-muted opacity-40 flex-shrink-0" />
+                      <span class="cal-hover-loc-text text-muted">No GPS coordinates</span>
                     </div>
                   {/if}
 

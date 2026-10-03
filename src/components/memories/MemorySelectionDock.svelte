@@ -6,6 +6,13 @@
     filteredMemories,
     clearSelection,
     selectAllFiltered,
+    isBatchExportModalOpen,
+    isBatchZipExport,
+    isBatchTimezoneModalOpen,
+    openBatchExport,
+    closeBatchExport,
+    openBatchTimezone,
+    closeBatchTimezone,
   } from '$lib/memoriesStore';
   import { currentView, recapperConfig } from '$lib/stores';
   import BatchExportModal from '$components/memories/BatchExportModal.svelte';
@@ -19,35 +26,28 @@
   import Sparkles from 'lucide-svelte/icons/sparkles';
   import CheckCheck from 'lucide-svelte/icons/check-check';
 
-  let isExportModalOpen = false;
-  let isZipExport = false;
-  let isTimezoneModalOpen = false;
-
   $: count = $selectedCount;
   $: totalFiltered = $filteredMemories.length;
   $: isAllSelected = count > 0 && count === totalFiltered;
 
   function handleExportSelected() {
-    isZipExport = false;
-    isExportModalOpen = true;
+    openBatchExport(false);
   }
 
   function handleExportZip() {
-    isZipExport = true;
-    isExportModalOpen = true;
+    openBatchExport(true);
   }
 
   function handleSetTimezone() {
-    isTimezoneModalOpen = true;
+    openBatchTimezone();
   }
 
   function handleCreateRecap() {
-    isZipExport = false;
-    isExportModalOpen = true;
+    openBatchExport(false);
   }
 
   function handleKeydown(e: KeyboardEvent) {
-    if (e.key === 'Escape' && count > 0 && !isExportModalOpen && !isTimezoneModalOpen) {
+    if (e.key === 'Escape' && count > 0 && !$isBatchExportModalOpen && !$isBatchTimezoneModalOpen) {
       clearSelection();
     }
   }
@@ -142,14 +142,14 @@
 
 <!-- Modals mounted for Dock triggers -->
 <BatchExportModal
-  bind:isOpen={isExportModalOpen}
-  onClose={() => (isExportModalOpen = false)}
-  defaultAsZip={isZipExport}
+  isOpen={$isBatchExportModalOpen}
+  onClose={() => closeBatchExport()}
+  defaultAsZip={$isBatchZipExport}
 />
 
 <BatchTimezoneModal
-  bind:isOpen={isTimezoneModalOpen}
-  onClose={() => (isTimezoneModalOpen = false)}
+  isOpen={$isBatchTimezoneModalOpen}
+  onClose={() => closeBatchTimezone()}
 />
 
 <style>
