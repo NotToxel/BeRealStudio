@@ -1,5 +1,5 @@
 use anyhow::Result;
-use chrono::{DateTime, Datelike, Local, Utc};
+use chrono::{Datelike, Utc};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -14,9 +14,9 @@ use zip::ZipArchive;
 
 use crate::{
     pipeline::{
-        exif_writer, image_ops, motion_photo, video_ops,
+        exif_writer, image_ops, motion_photo, timezone, video_ops,
         parser::{self, parse_taken_at},
-        types::{BeRealPost, Location, LocationRule, OutputFormat, RuleCondition},
+        types::{BeRealPost, Location, LocationRule, OutputFormat, PipCorner, RuleCondition},
     },
     recapper::geocoder,
 };
@@ -49,6 +49,7 @@ pub struct ExplorerMemory {
     pub secondary_path: Option<String>,
     pub bts_path: Option<String>,
     pub is_video: bool,
+    pub timezone: Option<String>,
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub raw_json: Option<String>,
@@ -87,6 +88,8 @@ pub struct ExportSinglePostOptions {
     pub latitude: Option<f64>,
     pub longitude: Option<f64>,
     pub caption: Option<String>,
+    pub fallback_timezone: Option<String>,
+    pub pip_corner: Option<PipCorner>,
 }
 
 /// Command: Load and parse all memories for the Explorer view with parallel Rayon processing, smart media index, and offline geocoding.
@@ -287,13 +290,14 @@ fn load_explorer_memories_inner(
         .enumerate()
         .map(|(idx, (post, raw_json_str))| {
             let dt = parse_taken_at(&post.taken_at).unwrap_or_else(Utc::now);
-            let local_dt: DateTime<Local> = DateTime::from(dt);
+            let localized = timezone::localize_post_time(&dt, post.location.as_ref(), true);
+            let capture_local_dt = localized.datetime;
 
             // Use the BeReal moment cycle date (from post.date) if available to anchor the BeReal to its true calendar day
-            let cycle_dt: DateTime<Local> = post.date.as_deref()
+            let cycle_dt = post.date.as_deref()
                 .and_then(parse_taken_at)
-                .map(DateTime::from)
-                .unwrap_or(local_dt);
+                .map(|cycle_utc| timezone::localize_post_time(&cycle_utc, post.location.as_ref(), true).datetime)
+                .unwrap_or(capture_local_dt);
 
             let year = cycle_dt.year();
             let month = cycle_dt.month();
@@ -358,7 +362,7 @@ fn load_explorer_memories_inner(
 
             let date_formatted = cycle_dt.format("%d %B %Y").to_string();
             let day_number = format!("{}", day);
-            let time_formatted = local_dt.format("%H:%M").to_string();
+            let time_formatted = capture_local_dt.format("%H:%M").to_string();
 
             let retake_counter = post.retake_counter.unwrap_or(0);
             
@@ -457,6 +461,7 @@ fn load_explorer_memories_inner(
                 secondary_path,
                 bts_path,
                 is_video,
+                timezone: localized.iana_tz,
                 width: post.primary.as_ref().and_then(|p| p.width),
                 height: post.primary.as_ref().and_then(|p| p.height),
                 raw_json: Some(raw_json_str.clone()),
@@ -616,6 +621,8 @@ fn export_single_memory_inner(opts: ExportSinglePostOptions) -> Result<String> {
         })
         .unwrap_or(false);
 
+    let corner = opts.pip_corner.unwrap_or_default();
+
     if is_video {
         match opts.export_type.as_str() {
             "primary_only" => {
@@ -667,7 +674,7 @@ fn export_single_memory_inner(opts: ExportSinglePostOptions) -> Result<String> {
                 if let Some(sec_str) = &opts.secondary_path {
                     let sec_path = Path::new(sec_str);
                     if sec_path.exists() {
-                        video_ops::combine_videos_pip(prim_path, sec_path, out_dest, |_| {})?;
+                        video_ops::combine_videos_pip(prim_path, sec_path, out_dest, corner, |_| {})?;
                         let _ = video_ops::set_video_metadata(out_dest, &dt);
                     } else {
                         fs::copy(prim_path, out_dest)?;
@@ -692,7 +699,7 @@ fn export_single_memory_inner(opts: ExportSinglePostOptions) -> Result<String> {
         "primary_only" => {
             image_ops::convert_image(prim_path, out_dest, &fmt, opts.quality)?;
             if opts.embed_exif && matches!(fmt, OutputFormat::Jpeg) {
-                let _ = exif_writer::write_metadata(out_dest, &dt, location.as_ref(), opts.caption.as_deref());
+                let _ = exif_writer::write_metadata_full(out_dest, &dt, location.as_ref(), opts.caption.as_deref(), None, true, opts.fallback_timezone.as_deref());
             }
         }
         "secondary_only" => {
@@ -701,7 +708,7 @@ fn export_single_memory_inner(opts: ExportSinglePostOptions) -> Result<String> {
                 if sec_path.exists() {
                     image_ops::convert_image(sec_path, out_dest, &fmt, opts.quality)?;
                     if opts.embed_exif && matches!(fmt, OutputFormat::Jpeg) {
-                        let _ = exif_writer::write_metadata(out_dest, &dt, location.as_ref(), opts.caption.as_deref());
+                        let _ = exif_writer::write_metadata_full(out_dest, &dt, location.as_ref(), opts.caption.as_deref(), None, true, opts.fallback_timezone.as_deref());
                     }
                 } else {
                     anyhow::bail!("Secondary photo not found: {}", sec_str);
@@ -718,12 +725,12 @@ fn export_single_memory_inner(opts: ExportSinglePostOptions) -> Result<String> {
                     let rgb = combined.to_rgb8();
                     image_ops::save_rgb_image(&rgb, out_dest, &fmt, opts.quality)?;
                     if opts.embed_exif && matches!(fmt, OutputFormat::Jpeg) {
-                        let _ = exif_writer::write_metadata(out_dest, &dt, location.as_ref(), opts.caption.as_deref());
+                        let _ = exif_writer::write_metadata_full(out_dest, &dt, location.as_ref(), opts.caption.as_deref(), None, true, opts.fallback_timezone.as_deref());
                     }
                 } else {
                     image_ops::convert_image(prim_path, out_dest, &fmt, opts.quality)?;
                     if opts.embed_exif && matches!(fmt, OutputFormat::Jpeg) {
-                        let _ = exif_writer::write_metadata(out_dest, &dt, location.as_ref(), opts.caption.as_deref());
+                        let _ = exif_writer::write_metadata_full(out_dest, &dt, location.as_ref(), opts.caption.as_deref(), None, true, opts.fallback_timezone.as_deref());
                     }
                 }
             }
@@ -744,7 +751,7 @@ fn export_single_memory_inner(opts: ExportSinglePostOptions) -> Result<String> {
             if let Some(sec_str) = &opts.secondary_path {
                 let sec_path = Path::new(sec_str);
                 if sec_path.exists() {
-                    let combined = image_ops::combine_pip(prim_path, sec_path)?;
+                    let combined = image_ops::combine_pip(prim_path, sec_path, corner)?;
                     let rgb = combined.to_rgb8();
                     image_ops::save_rgb_image(&rgb, out_dest, &OutputFormat::Jpeg, opts.quality)?;
                 } else {
@@ -755,7 +762,7 @@ fn export_single_memory_inner(opts: ExportSinglePostOptions) -> Result<String> {
             }
 
             if opts.embed_exif {
-                let _ = exif_writer::write_metadata(out_dest, &dt, location.as_ref(), opts.caption.as_deref());
+                let _ = exif_writer::write_metadata_full(out_dest, &dt, location.as_ref(), opts.caption.as_deref(), None, true, opts.fallback_timezone.as_deref());
             }
 
             if let Some(bts_str) = &opts.bts_path {
@@ -775,7 +782,7 @@ fn export_single_memory_inner(opts: ExportSinglePostOptions) -> Result<String> {
             if let Some(sec_str) = &opts.secondary_path {
                 let sec_path = Path::new(sec_str);
                 if sec_path.exists() {
-                    let combined = image_ops::combine_pip(prim_path, sec_path)?;
+                    let combined = image_ops::combine_pip(prim_path, sec_path, corner)?;
                     let rgb = combined.to_rgb8();
                     image_ops::save_rgb_image(&rgb, &temp_composite, &OutputFormat::Jpeg, opts.quality)?;
                 } else {
@@ -812,22 +819,22 @@ fn export_single_memory_inner(opts: ExportSinglePostOptions) -> Result<String> {
             if let Some(sec_str) = &opts.secondary_path {
                 let sec_path = Path::new(sec_str);
                 if sec_path.exists() {
-                    let combined = image_ops::combine_pip(prim_path, sec_path)?;
+                    let combined = image_ops::combine_pip(prim_path, sec_path, corner)?;
                     let rgb = combined.to_rgb8();
                     image_ops::save_rgb_image(&rgb, out_dest, &fmt, opts.quality)?;
                     if opts.embed_exif && matches!(fmt, OutputFormat::Jpeg) {
-                        let _ = exif_writer::write_metadata(out_dest, &dt, location.as_ref(), opts.caption.as_deref());
+                        let _ = exif_writer::write_metadata_full(out_dest, &dt, location.as_ref(), opts.caption.as_deref(), None, true, opts.fallback_timezone.as_deref());
                     }
                 } else {
                     image_ops::convert_image(prim_path, out_dest, &fmt, opts.quality)?;
                     if opts.embed_exif && matches!(fmt, OutputFormat::Jpeg) {
-                        let _ = exif_writer::write_metadata(out_dest, &dt, location.as_ref(), opts.caption.as_deref());
+                        let _ = exif_writer::write_metadata_full(out_dest, &dt, location.as_ref(), opts.caption.as_deref(), None, true, opts.fallback_timezone.as_deref());
                     }
                 }
             } else {
                 image_ops::convert_image(prim_path, out_dest, &fmt, opts.quality)?;
                 if opts.embed_exif && matches!(fmt, OutputFormat::Jpeg) {
-                    let _ = exif_writer::write_metadata(out_dest, &dt, location.as_ref(), opts.caption.as_deref());
+                    let _ = exif_writer::write_metadata_full(out_dest, &dt, location.as_ref(), opts.caption.as_deref(), None, true, opts.fallback_timezone.as_deref());
                 }
             }
         }
@@ -835,6 +842,479 @@ fn export_single_memory_inner(opts: ExportSinglePostOptions) -> Result<String> {
 
     Ok(out_dest.to_string_lossy().to_string())
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchExportItem {
+    pub id: String,
+    pub primary_path: String,
+    pub secondary_path: Option<String>,
+    pub bts_path: Option<String>,
+    pub taken_at: Option<String>,
+    pub latitude: Option<f64>,
+    pub longitude: Option<f64>,
+    pub caption: Option<String>,
+    pub timezone_override: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchExportOptions {
+    pub items: Vec<BatchExportItem>,
+    pub output_dir: String,
+    pub export_type: String, // "combined_pip", "combined_sidebyside", "primary_only", "secondary_only", "bts_only", "motion_photo", "apple_live_photo"
+    pub format: String,      // "Jpeg", "WebP", "Png"
+    pub quality: u8,
+    pub embed_exif: bool,
+    pub fallback_timezone: Option<String>,
+    pub pip_corner: Option<PipCorner>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchZipExportOptions {
+    pub items: Vec<BatchExportItem>,
+    pub output_zip_path: String,
+    pub export_type: String,
+    pub format: String,
+    pub quality: u8,
+    pub embed_exif: bool,
+    pub fallback_timezone: Option<String>,
+    pub pip_corner: Option<PipCorner>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchExportResult {
+    pub total_requested: usize,
+    pub success_count: usize,
+    pub error_count: usize,
+    pub exported_paths: Vec<String>,
+    pub errors: Vec<String>,
+}
+
+fn get_unique_filepath(target_dir: &Path, base_stem: &str, ext: &str) -> PathBuf {
+    let mut candidate = target_dir.join(format!("{}.{}", base_stem, ext));
+    if !candidate.exists() {
+        return candidate;
+    }
+    let mut counter = 1;
+    loop {
+        candidate = target_dir.join(format!("{}_{}.{}", base_stem, counter, ext));
+        if !candidate.exists() {
+            return candidate;
+        }
+        counter += 1;
+    }
+}
+
+fn export_batch_item(
+    item: &BatchExportItem,
+    target_dir: &Path,
+    export_type: &str,
+    format_str: &str,
+    quality: u8,
+    embed_exif: bool,
+    default_fallback_tz: Option<&str>,
+    corner: PipCorner,
+) -> Result<Vec<PathBuf>> {
+    let prim_path = Path::new(&item.primary_path);
+    if !prim_path.exists() {
+        anyhow::bail!("Primary photo file does not exist: {}", item.primary_path);
+    }
+
+    let raw_dt = item
+        .taken_at
+        .as_deref()
+        .and_then(parse_taken_at)
+        .unwrap_or_else(Utc::now);
+
+    let location = if let (Some(lat), Some(lon)) = (item.latitude, item.longitude) {
+        Some(Location { latitude: lat, longitude: lon })
+    } else {
+        None
+    };
+
+    let fb_tz = item.timezone_override.as_deref().or(default_fallback_tz);
+    let localized = timezone::localize_post_time_with_fallback(&raw_dt, location.as_ref(), true, fb_tz);
+    let date_prefix = &localized.filename_prefix;
+
+    let is_video = prim_path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| {
+            let e = ext.to_lowercase();
+            e == "mp4" || e == "mov" || e == "webm"
+        })
+        .unwrap_or(false);
+
+    let fmt = match format_str.to_lowercase().as_str() {
+        "webp" => OutputFormat::WebP,
+        "png" => OutputFormat::Png,
+        _ => OutputFormat::Jpeg,
+    };
+    let ext = fmt.extension();
+
+    let mut out_paths = Vec::new();
+
+    if is_video {
+        let base_stem = match export_type {
+            "primary_only" => format!("{}_primary", date_prefix),
+            "secondary_only" => format!("{}_secondary", date_prefix),
+            "bts_only" => format!("{}_bts", date_prefix),
+            _ => format!("{}_combined", date_prefix),
+        };
+        let out_dest = get_unique_filepath(target_dir, &base_stem, "mp4");
+
+        match export_type {
+            "primary_only" => {
+                fs::copy(prim_path, &out_dest)?;
+                let _ = video_ops::set_video_metadata(&out_dest, &raw_dt);
+            }
+            "secondary_only" => {
+                if let Some(sec_str) = &item.secondary_path {
+                    let sec_path = Path::new(sec_str);
+                    if sec_path.exists() {
+                        fs::copy(sec_path, &out_dest)?;
+                        let _ = video_ops::set_video_metadata(&out_dest, &raw_dt);
+                    } else {
+                        anyhow::bail!("Secondary video not found: {}", sec_str);
+                    }
+                } else {
+                    anyhow::bail!("No secondary video available.");
+                }
+            }
+            "bts_only" => {
+                if let Some(bts_str) = &item.bts_path {
+                    let bts_path = Path::new(bts_str);
+                    if bts_path.exists() {
+                        fs::copy(bts_path, &out_dest)?;
+                    } else {
+                        anyhow::bail!("BTS video not found: {}", bts_str);
+                    }
+                } else {
+                    anyhow::bail!("No BTS video available.");
+                }
+            }
+            "combined_sidebyside" => {
+                if let Some(sec_str) = &item.secondary_path {
+                    let sec_path = Path::new(sec_str);
+                    if sec_path.exists() {
+                        video_ops::combine_videos_side_by_side(prim_path, sec_path, &out_dest)?;
+                        let _ = video_ops::set_video_metadata(&out_dest, &raw_dt);
+                    } else {
+                        fs::copy(prim_path, &out_dest)?;
+                        let _ = video_ops::set_video_metadata(&out_dest, &raw_dt);
+                    }
+                } else {
+                    fs::copy(prim_path, &out_dest)?;
+                    let _ = video_ops::set_video_metadata(&out_dest, &raw_dt);
+                }
+            }
+            _ => {
+                if let Some(sec_str) = &item.secondary_path {
+                    let sec_path = Path::new(sec_str);
+                    if sec_path.exists() {
+                        video_ops::combine_videos_pip(prim_path, sec_path, &out_dest, corner, |_| {})?;
+                        let _ = video_ops::set_video_metadata(&out_dest, &raw_dt);
+                    } else {
+                        fs::copy(prim_path, &out_dest)?;
+                        let _ = video_ops::set_video_metadata(&out_dest, &raw_dt);
+                    }
+                } else {
+                    fs::copy(prim_path, &out_dest)?;
+                    let _ = video_ops::set_video_metadata(&out_dest, &raw_dt);
+                }
+            }
+        }
+        out_paths.push(out_dest);
+        return Ok(out_paths);
+    }
+
+    match export_type {
+        "primary_only" => {
+            let out_dest = get_unique_filepath(target_dir, &format!("{}_primary", date_prefix), ext);
+            image_ops::convert_image(prim_path, &out_dest, &fmt, quality)?;
+            if embed_exif && matches!(fmt, OutputFormat::Jpeg) {
+                let _ = exif_writer::write_metadata_full(&out_dest, &raw_dt, location.as_ref(), item.caption.as_deref(), None, true, fb_tz);
+            }
+            out_paths.push(out_dest);
+        }
+        "secondary_only" => {
+            if let Some(sec_str) = &item.secondary_path {
+                let sec_path = Path::new(sec_str);
+                if sec_path.exists() {
+                    let out_dest = get_unique_filepath(target_dir, &format!("{}_secondary", date_prefix), ext);
+                    image_ops::convert_image(sec_path, &out_dest, &fmt, quality)?;
+                    if embed_exif && matches!(fmt, OutputFormat::Jpeg) {
+                        let _ = exif_writer::write_metadata_full(&out_dest, &raw_dt, location.as_ref(), item.caption.as_deref(), None, true, fb_tz);
+                    }
+                    out_paths.push(out_dest);
+                } else {
+                    anyhow::bail!("Secondary photo not found: {}", sec_str);
+                }
+            } else {
+                anyhow::bail!("No secondary photo available.");
+            }
+        }
+        "bts_only" => {
+            if let Some(bts_str) = &item.bts_path {
+                let bts_path = Path::new(bts_str);
+                if bts_path.exists() {
+                    let out_dest = get_unique_filepath(target_dir, &format!("{}_bts", date_prefix), "mp4");
+                    fs::copy(bts_path, &out_dest)?;
+                    out_paths.push(out_dest);
+                } else {
+                    anyhow::bail!("BTS video file not found: {}", bts_str);
+                }
+            } else {
+                anyhow::bail!("No BTS video available.");
+            }
+        }
+        "combined_sidebyside" => {
+            let out_dest = get_unique_filepath(target_dir, &format!("{}_sidebyside", date_prefix), ext);
+            if let Some(sec_str) = &item.secondary_path {
+                let sec_path = Path::new(sec_str);
+                if sec_path.exists() {
+                    let combined = image_ops::combine_side_by_side(prim_path, sec_path)?;
+                    let rgb = combined.to_rgb8();
+                    image_ops::save_rgb_image(&rgb, &out_dest, &fmt, quality)?;
+                    if embed_exif && matches!(fmt, OutputFormat::Jpeg) {
+                        let _ = exif_writer::write_metadata_full(&out_dest, &raw_dt, location.as_ref(), item.caption.as_deref(), None, true, fb_tz);
+                    }
+                } else {
+                    image_ops::convert_image(prim_path, &out_dest, &fmt, quality)?;
+                    if embed_exif && matches!(fmt, OutputFormat::Jpeg) {
+                        let _ = exif_writer::write_metadata_full(&out_dest, &raw_dt, location.as_ref(), item.caption.as_deref(), None, true, fb_tz);
+                    }
+                }
+            } else {
+                image_ops::convert_image(prim_path, &out_dest, &fmt, quality)?;
+                if embed_exif && matches!(fmt, OutputFormat::Jpeg) {
+                    let _ = exif_writer::write_metadata_full(&out_dest, &raw_dt, location.as_ref(), item.caption.as_deref(), None, true, fb_tz);
+                }
+            }
+            out_paths.push(out_dest);
+        }
+        "motion_photo" => {
+            let out_dest = get_unique_filepath(target_dir, &format!("{}_motion", date_prefix), "jpg");
+            if let Some(sec_str) = &item.secondary_path {
+                let sec_path = Path::new(sec_str);
+                if sec_path.exists() {
+                    let combined = image_ops::combine_pip(prim_path, sec_path, corner)?;
+                    let rgb = combined.to_rgb8();
+                    image_ops::save_rgb_image(&rgb, &out_dest, &OutputFormat::Jpeg, quality)?;
+                } else {
+                    image_ops::convert_image(prim_path, &out_dest, &OutputFormat::Jpeg, quality)?;
+                }
+            } else {
+                image_ops::convert_image(prim_path, &out_dest, &OutputFormat::Jpeg, quality)?;
+            }
+
+            if embed_exif {
+                let _ = exif_writer::write_metadata_full(&out_dest, &raw_dt, location.as_ref(), item.caption.as_deref(), None, true, fb_tz);
+            }
+
+            if let Some(bts_str) = &item.bts_path {
+                let bts_path = Path::new(bts_str);
+                if bts_path.exists() {
+                    let _ = motion_photo::create_motion_photo(&out_dest, bts_path);
+                }
+            }
+            out_paths.push(out_dest);
+        }
+        "apple_live_photo" | "live_photo" => {
+            let bts_path = item.bts_path.as_deref().map(Path::new)
+                .filter(|path| path.is_file())
+                .ok_or_else(|| anyhow::anyhow!("Apple Live Photo requires a BTS video clip."))?;
+            let temp_composite = target_dir.join(format!(".live_temp_{}.jpg", uuid::Uuid::new_v4()));
+            if let Some(sec_str) = &item.secondary_path {
+                let sec_path = Path::new(sec_str);
+                if sec_path.exists() {
+                    let combined = image_ops::combine_pip(prim_path, sec_path, corner)?;
+                    let rgb = combined.to_rgb8();
+                    image_ops::save_rgb_image(&rgb, &temp_composite, &OutputFormat::Jpeg, quality)?;
+                } else {
+                    image_ops::convert_image(prim_path, &temp_composite, &OutputFormat::Jpeg, quality)?;
+                }
+            } else {
+                image_ops::convert_image(prim_path, &temp_composite, &OutputFormat::Jpeg, quality)?;
+            }
+
+            let base_name = format!("{}_live", date_prefix);
+            let pair = crate::pipeline::live_photo::create_apple_live_photo_pair(
+                &temp_composite,
+                bts_path,
+                target_dir,
+                &base_name,
+                &raw_dt,
+                location.as_ref(),
+                item.caption.as_deref(),
+            );
+            let _ = fs::remove_file(&temp_composite);
+            let (jpg, mov) = pair?;
+            out_paths.push(jpg);
+            out_paths.push(mov);
+        }
+        _ => {
+            // Default: PIP combined
+            let out_dest = get_unique_filepath(target_dir, &format!("{}_combined", date_prefix), ext);
+            if let Some(sec_str) = &item.secondary_path {
+                let sec_path = Path::new(sec_str);
+                if sec_path.exists() {
+                    let combined = image_ops::combine_pip(prim_path, sec_path, corner)?;
+                    let rgb = combined.to_rgb8();
+                    image_ops::save_rgb_image(&rgb, &out_dest, &fmt, quality)?;
+                    if embed_exif && matches!(fmt, OutputFormat::Jpeg) {
+                        let _ = exif_writer::write_metadata_full(&out_dest, &raw_dt, location.as_ref(), item.caption.as_deref(), None, true, fb_tz);
+                    }
+                } else {
+                    image_ops::convert_image(prim_path, &out_dest, &fmt, quality)?;
+                    if embed_exif && matches!(fmt, OutputFormat::Jpeg) {
+                        let _ = exif_writer::write_metadata_full(&out_dest, &raw_dt, location.as_ref(), item.caption.as_deref(), None, true, fb_tz);
+                    }
+                }
+            } else {
+                image_ops::convert_image(prim_path, &out_dest, &fmt, quality)?;
+                if embed_exif && matches!(fmt, OutputFormat::Jpeg) {
+                    let _ = exif_writer::write_metadata_full(&out_dest, &raw_dt, location.as_ref(), item.caption.as_deref(), None, true, fb_tz);
+                }
+            }
+            out_paths.push(out_dest);
+        }
+    }
+
+    Ok(out_paths)
+}
+
+/// Command: Export selected memories in parallel to target directory.
+#[tauri::command]
+pub async fn export_selected_memories(
+    _app: AppHandle,
+    opts: BatchExportOptions,
+) -> Result<BatchExportResult, String> {
+    let out_dir = Path::new(&opts.output_dir);
+    fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
+
+    let total = opts.items.len();
+    let success_paths = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let errors = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let corner = opts.pip_corner.unwrap_or_default();
+
+    opts.items.par_iter().for_each(|item| {
+        match export_batch_item(
+            item,
+            out_dir,
+            &opts.export_type,
+            &opts.format,
+            opts.quality,
+            opts.embed_exif,
+            opts.fallback_timezone.as_deref(),
+            corner,
+        ) {
+            Ok(paths) => {
+                let mut guard = success_paths.lock().unwrap();
+                for p in paths {
+                    guard.push(p.to_string_lossy().to_string());
+                }
+            }
+            Err(e) => {
+                let mut guard = errors.lock().unwrap();
+                guard.push(format!("Export error for item {}: {}", item.id, e));
+            }
+        }
+    });
+
+    let exported_paths = Arc::try_unwrap(success_paths).unwrap().into_inner().unwrap();
+    let err_list = Arc::try_unwrap(errors).unwrap().into_inner().unwrap();
+    let success_count = total.saturating_sub(err_list.len());
+
+    Ok(BatchExportResult {
+        total_requested: total,
+        success_count,
+        error_count: err_list.len(),
+        exported_paths,
+        errors: err_list,
+    })
+}
+
+/// Command: Export selected memories to a single compressed ZIP archive.
+#[tauri::command]
+pub async fn export_selected_memories_zip(
+    _app: AppHandle,
+    opts: BatchZipExportOptions,
+) -> Result<BatchExportResult, String> {
+    let out_zip = Path::new(&opts.output_zip_path);
+    if let Some(parent) = out_zip.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+
+    // Temporary staging directory
+    let temp_dir = std::env::temp_dir().join(format!("bereal_zip_{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&temp_dir).map_err(|e| e.to_string())?;
+
+    let total = opts.items.len();
+    let success_paths = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let errors = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let corner = opts.pip_corner.unwrap_or_default();
+
+    opts.items.par_iter().for_each(|item| {
+        match export_batch_item(
+            item,
+            &temp_dir,
+            &opts.export_type,
+            &opts.format,
+            opts.quality,
+            opts.embed_exif,
+            opts.fallback_timezone.as_deref(),
+            corner,
+        ) {
+            Ok(paths) => {
+                let mut guard = success_paths.lock().unwrap();
+                for p in paths {
+                    guard.push(p);
+                }
+            }
+            Err(e) => {
+                let mut guard = errors.lock().unwrap();
+                guard.push(format!("Export error for item {}: {}", item.id, e));
+            }
+        }
+    });
+
+    let staged_files = Arc::try_unwrap(success_paths).unwrap().into_inner().unwrap();
+    let err_list = Arc::try_unwrap(errors).unwrap().into_inner().unwrap();
+
+    // Now write staged files into zip
+    let zip_file = File::create(out_zip).map_err(|e| e.to_string())?;
+    let mut zip_writer = zip::ZipWriter::new(zip_file);
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+
+    for path in &staged_files {
+        if let Some(file_name) = path.file_name().and_then(|n| n.to_str()) {
+            let _ = zip_writer.start_file(file_name, options);
+            if let Ok(mut f) = File::open(path) {
+                let _ = std::io::copy(&mut f, &mut zip_writer);
+            }
+        }
+    }
+    let _ = zip_writer.finish().map_err(|e| e.to_string())?;
+
+    // Cleanup temp dir
+    let _ = fs::remove_dir_all(&temp_dir);
+
+    let success_count = total.saturating_sub(err_list.len());
+
+    Ok(BatchExportResult {
+        total_requested: total,
+        success_count,
+        error_count: err_list.len(),
+        exported_paths: vec![opts.output_zip_path],
+        errors: err_list,
+    })
+}
+
 
 /// Helper: Find memories.json or posts.json in directory
 fn find_json_in_dir(dir: &Path) -> Result<PathBuf> {

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { fade } from 'svelte/transition';
   import type { ExplorerMemory } from '$lib/types';
-  import { openExportModal } from '$lib/memoriesStore';
+  import { openExportModal, photoExportPreferences } from '$lib/memoriesStore';
   import { exportSingleMemory, revealInFolder, isTauri } from '$lib/tauri';
   import { save } from '@tauri-apps/plugin-dialog';
   import MoreHorizontal from 'lucide-svelte/icons/ellipsis';
@@ -93,7 +93,8 @@
       isExporting = true;
       const isVideo = exportType === 'bts_only';
       const ext = isVideo ? 'mp4' : exportType === 'apple_live_photo_pvt' ? 'pvt' : 'jpg';
-      const defaultFilename = `${memory.takenAt.slice(0, 10)}_${exportType}.${ext}`;
+      const typeSuffix = exportType === 'combined_pip' ? 'combined' : exportType;
+      const defaultFilename = `${memory.takenAt.slice(0, 10)}_${typeSuffix}.${ext}`;
       const filters = isVideo
         ? [{ name: 'MP4 Video', extensions: ['mp4'] }]
         : exportType === 'apple_live_photo_pvt'
@@ -124,6 +125,7 @@
         latitude: memory.location?.latitude,
         longitude: memory.location?.longitude,
         caption: memory.caption,
+        pipCorner: $photoExportPreferences.pipCorner || 'top-left',
       });
 
       isExporting = false;

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { contextMenuState, closeContextMenu, openFeedAt, openExportModal } from '$lib/memoriesStore';
+  import { contextMenuState, closeContextMenu, openFeedAt, openExportModal, photoExportPreferences } from '$lib/memoriesStore';
   import { exportSingleMemory, revealInFolder, isTauri } from '$lib/tauri';
   import { save } from '@tauri-apps/plugin-dialog';
   import FolderOpen from 'lucide-svelte/icons/folder-open';
@@ -49,7 +49,8 @@
       isExporting = true;
       const isVideo = exportType === 'bts_only';
       const ext = isVideo ? 'mp4' : exportType === 'apple_live_photo_pvt' ? 'pvt' : 'jpg';
-      const defaultFilename = `${memory.takenAt.slice(0, 10)}_${exportType}.${ext}`;
+      const typeSuffix = exportType === 'combined_pip' ? 'combined' : exportType;
+      const defaultFilename = `${memory.takenAt.slice(0, 10)}_${typeSuffix}.${ext}`;
       const filters = isVideo
         ? [{ name: 'MP4 Video', extensions: ['mp4'] }]
         : exportType === 'apple_live_photo_pvt'
@@ -80,6 +81,7 @@
         latitude: memory.location ? memory.location.latitude : undefined,
         longitude: memory.location ? memory.location.longitude : undefined,
         caption: memory.caption,
+        pipCorner: $photoExportPreferences.pipCorner || 'top-left',
       });
     } catch (err) {
       console.error('Failed to export memory from context menu:', err);

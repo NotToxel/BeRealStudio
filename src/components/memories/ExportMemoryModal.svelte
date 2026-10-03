@@ -6,11 +6,13 @@
     videoExportPreferences,
     btsExportPreferences,
     isMemoryVideo,
+    getSafeImageSrc,
     type PhotoExportPreferences,
     type VideoExportPreferences,
     type BtsExportPreferences,
   } from '$lib/memoriesStore';
   import { exportSingleMemory } from '$lib/tauri';
+  import type { PipCorner } from '$lib/types';
   import { save } from '@tauri-apps/plugin-dialog';
   import X from 'lucide-svelte/icons/circle-x';
   import Download from 'lucide-svelte/icons/download';
@@ -37,13 +39,31 @@
 
   let selectedType: AnyExportType = 'combined_pip';
   let selectedFormat: 'Jpeg' | 'Png' | 'WebP' = 'Jpeg';
+  let selectedCorner: PipCorner = 'top-left';
   let imageQuality: number = 95;
   let embedExif = true;
   let embedGps = true;
   let makeDefault = false;
 
+  const cornerLabels: Record<PipCorner, string> = {
+    'top-left': 'Top-Left (Default)',
+    'top-right': 'Top-Right',
+    'bottom-left': 'Bottom-Left',
+    'bottom-right': 'Bottom-Right',
+  };
+
+  $: isPipApplicable = (selectedType === 'combined_pip' || selectedType === 'motion_photo' || selectedType === 'apple_live_photo' || selectedType === 'apple_live_photo_pvt') && !!memory?.secondaryPath;
+
   // Sync state when modal is opened for a specific memory
   $: if (state?.isOpen && memory) {
+    if (state.initialCorner) {
+      selectedCorner = state.initialCorner;
+    } else if (isVideo) {
+      selectedCorner = $videoExportPreferences.pipCorner || 'top-left';
+    } else {
+      selectedCorner = $photoExportPreferences.pipCorner || 'top-left';
+    }
+
     if (isVideo) {
       selectedType = $videoExportPreferences.exportType || 'combined_pip';
       embedGps = $videoExportPreferences.embedGps ?? true;
@@ -96,6 +116,7 @@
           exportType: selectedType as any,
           embedGps,
           isDefaultSet: makeDefault,
+          pipCorner: selectedCorner,
         });
       } else {
         photoExportPreferences.set({
@@ -105,13 +126,15 @@
           embedExif,
           embedGps,
           isDefaultSet: makeDefault,
+          pipCorner: selectedCorner,
         });
       }
 
       const datePrefix = memory.takenAt ? memory.takenAt.slice(0, 10) : 'bereal';
       const isVideoExport = isVideo || selectedType === 'bts_only';
       const ext = selectedType === 'apple_live_photo_pvt' ? 'pvt' : isVideoExport ? 'mp4' : selectedFormat.toLowerCase() === 'png' ? 'png' : selectedFormat.toLowerCase() === 'webp' ? 'webp' : 'jpg';
-      const defaultFilename = `${datePrefix}_${selectedType}.${ext}`;
+      const typeSuffix = selectedType === 'combined_pip' ? 'combined' : selectedType;
+      const defaultFilename = `${datePrefix}_${typeSuffix}.${ext}`;
 
       const filters = isVideoExport
         ? [{ name: 'MP4 Video', extensions: ['mp4'] }]
@@ -145,6 +168,7 @@
         latitude: embedGps && memory.location ? memory.location.latitude : undefined,
         longitude: embedGps && memory.location ? memory.location.longitude : undefined,
         caption: memory.caption,
+        pipCorner: selectedCorner,
       });
 
       exportSuccess = true;
@@ -379,6 +403,155 @@
               <p><strong>iPhone:</strong> Sync the imported Live Photo from Mac Photos with iCloud Photos, or AirDrop it from Mac Photos.</p>
             </div>
           </details>
+        {/if}
+
+        <!-- Secondary Camera Corner Selection (Only for PIP-based layouts) -->
+        {#if isPipApplicable}
+          <div class="corner-selection-section">
+            <div class="section-label-row">
+              <span class="section-label">SECONDARY VIEW PLACEMENT</span>
+              <span class="format-req-badge">{cornerLabels[selectedCorner]}</span>
+            </div>
+
+            <div class="corner-selector-container">
+              <!-- Interactive Visual Mini Canvas -->
+              <div class="mini-canvas-card">
+                {#if memory.primaryPath}
+                  <img src={getSafeImageSrc(memory.primaryPath)} alt="Primary view" class="mini-primary-img" />
+                {:else}
+                  <div class="mini-empty-bg"></div>
+                {/if}
+
+                <!-- Clickable Corner Quadrants -->
+                <button
+                  type="button"
+                  class="mini-corner-quadrant top-left"
+                  class:active={selectedCorner === 'top-left'}
+                  on:click={() => (selectedCorner = 'top-left')}
+                  title="Place secondary in Top-Left"
+                >
+                  {#if selectedCorner === 'top-left'}
+                    <div class="mini-pip-preview">
+                      {#if memory.secondaryPath}
+                        <img src={getSafeImageSrc(memory.secondaryPath)} alt="Secondary view" />
+                      {/if}
+                    </div>
+                  {:else}
+                    <span class="quadrant-hint">↖</span>
+                  {/if}
+                </button>
+
+                <button
+                  type="button"
+                  class="mini-corner-quadrant top-right"
+                  class:active={selectedCorner === 'top-right'}
+                  on:click={() => (selectedCorner = 'top-right')}
+                  title="Place secondary in Top-Right"
+                >
+                  {#if selectedCorner === 'top-right'}
+                    <div class="mini-pip-preview">
+                      {#if memory.secondaryPath}
+                        <img src={getSafeImageSrc(memory.secondaryPath)} alt="Secondary view" />
+                      {/if}
+                    </div>
+                  {:else}
+                    <span class="quadrant-hint">↗</span>
+                  {/if}
+                </button>
+
+                <button
+                  type="button"
+                  class="mini-corner-quadrant bottom-left"
+                  class:active={selectedCorner === 'bottom-left'}
+                  on:click={() => (selectedCorner = 'bottom-left')}
+                  title="Place secondary in Bottom-Left"
+                >
+                  {#if selectedCorner === 'bottom-left'}
+                    <div class="mini-pip-preview">
+                      {#if memory.secondaryPath}
+                        <img src={getSafeImageSrc(memory.secondaryPath)} alt="Secondary view" />
+                      {/if}
+                    </div>
+                  {:else}
+                    <span class="quadrant-hint">↙</span>
+                  {/if}
+                </button>
+
+                <button
+                  type="button"
+                  class="mini-corner-quadrant bottom-right"
+                  class:active={selectedCorner === 'bottom-right'}
+                  on:click={() => (selectedCorner = 'bottom-right')}
+                  title="Place secondary in Bottom-Right"
+                >
+                  {#if selectedCorner === 'bottom-right'}
+                    <div class="mini-pip-preview">
+                      {#if memory.secondaryPath}
+                        <img src={getSafeImageSrc(memory.secondaryPath)} alt="Secondary view" />
+                      {/if}
+                    </div>
+                  {:else}
+                    <span class="quadrant-hint">↘</span>
+                  {/if}
+                </button>
+              </div>
+
+              <!-- 2x2 Button Controls -->
+              <div class="corner-buttons-grid">
+                <button
+                  type="button"
+                  class="corner-btn"
+                  class:is-active={selectedCorner === 'top-left'}
+                  on:click={() => (selectedCorner = 'top-left')}
+                >
+                  <div class="corner-btn-header">
+                    <span class="corner-arrow">↖</span>
+                    <span class="corner-name">Top-Left</span>
+                  </div>
+                  <span class="corner-subtext">BeReal Classic</span>
+                </button>
+
+                <button
+                  type="button"
+                  class="corner-btn"
+                  class:is-active={selectedCorner === 'top-right'}
+                  on:click={() => (selectedCorner = 'top-right')}
+                >
+                  <div class="corner-btn-header">
+                    <span class="corner-arrow">↗</span>
+                    <span class="corner-name">Top-Right</span>
+                  </div>
+                  <span class="corner-subtext">Upper Opposite</span>
+                </button>
+
+                <button
+                  type="button"
+                  class="corner-btn"
+                  class:is-active={selectedCorner === 'bottom-left'}
+                  on:click={() => (selectedCorner = 'bottom-left')}
+                >
+                  <div class="corner-btn-header">
+                    <span class="corner-arrow">↙</span>
+                    <span class="corner-name">Bottom-Left</span>
+                  </div>
+                  <span class="corner-subtext">Lower Inset</span>
+                </button>
+
+                <button
+                  type="button"
+                  class="corner-btn"
+                  class:is-active={selectedCorner === 'bottom-right'}
+                  on:click={() => (selectedCorner = 'bottom-right')}
+                >
+                  <div class="corner-btn-header">
+                    <span class="corner-arrow">↘</span>
+                    <span class="corner-name">Bottom-Right</span>
+                  </div>
+                  <span class="corner-subtext">Lower Opposite</span>
+                </button>
+              </div>
+            </div>
+          </div>
         {/if}
 
         <!-- Format & Quality Section -->
@@ -840,6 +1013,159 @@
   :global(.lock-icon) {
     color: var(--text-muted);
     opacity: 0.7;
+  }
+
+  /* Corner Selection Section */
+  .corner-selection-section {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    background: rgba(14, 14, 20, 0.55);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    padding: 14px;
+    backdrop-filter: blur(8px);
+  }
+
+  .corner-selector-container {
+    display: grid;
+    grid-template-columns: 80px 1fr;
+    gap: 14px;
+    align-items: center;
+  }
+
+  .mini-canvas-card {
+    position: relative;
+    width: 80px;
+    height: 106px;
+    border-radius: 8px;
+    overflow: hidden;
+    background: #09090d;
+    border: 1.5px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: 1fr 1fr;
+  }
+
+  .mini-primary-img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    opacity: 0.65;
+    pointer-events: none;
+  }
+
+  .mini-empty-bg {
+    position: absolute;
+    inset: 0;
+    background: #181822;
+  }
+
+  .mini-corner-quadrant {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 2px;
+    background: transparent;
+    border: none;
+    cursor: pointer;
+    z-index: 2;
+    transition: background 0.15s ease;
+  }
+
+  .mini-corner-quadrant:hover:not(.active) {
+    background: rgba(56, 189, 248, 0.18);
+  }
+
+  .mini-corner-quadrant.active {
+    background: rgba(56, 189, 248, 0.08);
+  }
+
+  .quadrant-hint {
+    font-size: 11px;
+    color: rgba(255, 255, 255, 0.4);
+    transition: all 0.15s ease;
+  }
+
+  .mini-corner-quadrant:hover .quadrant-hint {
+    color: #38bdf8;
+    transform: scale(1.2);
+  }
+
+  .mini-pip-preview {
+    width: 28px;
+    height: 38px;
+    border-radius: 4px;
+    overflow: hidden;
+    border: 1.5px solid #38bdf8;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.8), 0 0 8px rgba(56, 189, 248, 0.4);
+    background: #000;
+  }
+
+  .mini-pip-preview img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .corner-buttons-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .corner-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 7px 10px;
+    border-radius: var(--radius-sm);
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-secondary);
+    cursor: pointer;
+    transition: all 0.15s ease;
+    text-align: left;
+  }
+
+  .corner-btn:hover {
+    background: rgba(255, 255, 255, 0.08);
+    border-color: rgba(255, 255, 255, 0.18);
+    color: var(--text-primary);
+  }
+
+  .corner-btn.is-active {
+    background: rgba(56, 189, 248, 0.12);
+    border-color: #38bdf8;
+    color: #ffffff;
+    box-shadow: 0 0 10px rgba(56, 189, 248, 0.18);
+  }
+
+  .corner-btn-header {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .corner-arrow {
+    font-size: 13px;
+    font-weight: 700;
+    color: #38bdf8;
+  }
+
+  .corner-name {
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .corner-subtext {
+    font-size: 10px;
+    color: var(--text-muted);
+    margin-top: 2px;
   }
 
   .quality-number-row {

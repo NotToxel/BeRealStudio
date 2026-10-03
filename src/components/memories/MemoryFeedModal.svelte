@@ -152,7 +152,8 @@
 
     try {
       const ext = prefs.exportType === 'apple_live_photo_pvt' ? 'pvt' : isVideo ? 'mp4' : (prefs as any).format?.toLowerCase() === 'png' ? 'png' : (prefs as any).format?.toLowerCase() === 'webp' ? 'webp' : 'jpg';
-      const defaultFilename = `${mem.takenAt.slice(0, 10)}_${prefs.exportType}.${ext}`;
+      const typeSuffix = prefs.exportType === 'combined_pip' ? 'combined' : prefs.exportType;
+      const defaultFilename = `${mem.takenAt.slice(0, 10)}_${typeSuffix}.${ext}`;
 
       const savePath = await save({
         defaultPath: defaultFilename,
@@ -175,6 +176,7 @@
         latitude: prefs.embedGps && mem.location ? mem.location.latitude : undefined,
         longitude: prefs.embedGps && mem.location ? mem.location.longitude : undefined,
         caption: mem.caption,
+        pipCorner: prefs.pipCorner || 'top-left',
       });
     } catch (e) {
       console.error('Quick download failed:', e);
