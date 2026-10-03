@@ -5,5 +5,6 @@ pub mod image_ops;
 pub mod live_photo;
 pub mod motion_photo;
 pub mod parser;
+pub mod timezone;
 pub mod types;
 pub mod video_ops;

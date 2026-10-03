@@ -136,8 +136,16 @@ pub struct ToolkitConfig {
     #[serde(default)]
     pub package_live_photos: bool,
     pub embed_exif: bool,
+    #[serde(default = "default_true")]
+    pub adjust_timezone: bool,
+    #[serde(default)]
+    pub fallback_timezone: Option<String>,
     pub keep_original_filename: bool,
     pub cleanup_intermediates: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for ToolkitConfig {
@@ -157,6 +165,8 @@ impl Default for ToolkitConfig {
             create_live_photos: false,
             package_live_photos: false,
             embed_exif: true,
+            adjust_timezone: true,
+            fallback_timezone: None,
             keep_original_filename: false,
             cleanup_intermediates: true,
         }
@@ -260,6 +270,21 @@ impl OutputFormat {
 pub enum CombineMode {
     PictureInPicture,
     SideBySide,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PipCorner {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+impl Default for PipCorner {
+    fn default() -> Self {
+        PipCorner::TopLeft
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

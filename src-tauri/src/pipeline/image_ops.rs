@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use image::{DynamicImage, GenericImageView, ImageFormat, Rgba};
 use std::path::Path;
 
-use crate::pipeline::types::OutputFormat;
+use crate::pipeline::types::{OutputFormat, PipCorner};
 
 /// Convert an image file from its source format to the target format.
 pub fn convert_image(
@@ -56,7 +56,11 @@ pub fn copy_image(input: &Path, output: &Path, format: &OutputFormat, quality: u
 
 /// Create a Picture-in-Picture composite: secondary camera overlaid on primary.
 /// Match the inset geometry measured from 1080x1440 native BeReal exports.
-pub fn combine_pip(primary_path: &Path, secondary_path: &Path) -> Result<DynamicImage> {
+pub fn combine_pip(
+    primary_path: &Path,
+    secondary_path: &Path,
+    corner: PipCorner,
+) -> Result<DynamicImage> {
     let primary = image::open(primary_path)
         .with_context(|| format!("Failed to open primary: {}", primary_path.display()))?;
     let secondary = image::open(secondary_path)
@@ -74,10 +78,16 @@ pub fn combine_pip(primary_path: &Path, secondary_path: &Path) -> Result<Dynamic
 
     let scale = pw as f64 / 1080.0;
     // The quarter-pixel offset reproduces the partially covered straight edges.
-    let x = 29.75 * scale;
-    let y = 29.75 * scale;
+    let margin = 29.75 * scale;
     let w = 328.0 * scale;
     let h = 436.0 * scale;
+
+    let (x, y) = match corner {
+        PipCorner::TopLeft => (margin, margin),
+        PipCorner::TopRight => (pw as f64 - w - margin, margin),
+        PipCorner::BottomLeft => (margin, ph as f64 - h - margin),
+        PipCorner::BottomRight => (pw as f64 - w - margin, ph as f64 - h - margin),
+    };
     let border = 4.0 * scale;
     let radius = 33.0 * scale;
     let inner_x = x + border;
@@ -236,7 +246,7 @@ mod tests {
             .save(&secondary_path)
             .unwrap();
 
-        let result = combine_pip(&primary_path, &secondary_path)
+        let result = combine_pip(&primary_path, &secondary_path, PipCorner::TopLeft)
             .unwrap()
             .to_rgb8();
         assert_eq!(result.dimensions(), (1080, 1440));
@@ -245,6 +255,17 @@ mod tests {
         assert_eq!(result.get_pixel(100, 100).0, [200, 100, 50]);
         assert_eq!(result.get_pixel(45, 30).0, [255, 255, 255]);
         assert_eq!(result.get_pixel(200, 466).0, [255, 255, 255]);
+
+        // Test bottom-right placement
+        let result_br = combine_pip(&primary_path, &secondary_path, PipCorner::BottomRight)
+            .unwrap()
+            .to_rgb8();
+        assert_eq!(result_br.dimensions(), (1080, 1440));
+        // Top-left is now primary white
+        assert_eq!(result_br.get_pixel(100, 100).0, [255, 255, 255]);
+        // Inset is at bottom-right (center around 1080 - 164 = 916, 1440 - 218 = 1222)
+        assert_eq!(result_br.get_pixel(916, 1222).0, [200, 100, 50]);
+
         std::fs::remove_file(primary_path).unwrap();
         std::fs::remove_file(secondary_path).unwrap();
         std::fs::remove_dir(directory).unwrap();

@@ -63,6 +63,8 @@ export interface ToolkitConfig {
   createLivePhotos?: boolean;
   packageLivePhotos?: boolean;
   embedExif: boolean;
+  adjustTimezone?: boolean;
+  fallbackTimezone?: string;
   keepOriginalFilename: boolean;
   cleanupIntermediates: boolean;
 }
@@ -189,8 +191,8 @@ export interface DownloadProgressEvent {
 }
 
 export interface GeoTierInfo {
-  id: string; // 'cities15000' | 'cities5000' | 'cities500'
-  name: string; // 'Lite' | 'Standard' | 'Ultra Detailed'
+  id: string; // 'cities500'
+  name: string; // 'Ultra Detailed'
   subtitle: string;
   minPopulation: number;
   approxCities: string;
@@ -311,6 +313,7 @@ export interface ExplorerMemory {
   secondaryPath?: string;
   btsPath?: string;
   isVideo: boolean;
+  timezone?: string;
   width?: number;
   height?: number;
   rawJson?: string;
@@ -331,6 +334,8 @@ export interface ExplorerData {
   mediaBasePath: string;
 }
 
+export type PipCorner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+
 export interface ExportSinglePostOptions {
   memoryIndex: number;
   primaryPath: string;
@@ -345,7 +350,11 @@ export interface ExportSinglePostOptions {
   latitude?: number;
   longitude?: number;
   caption?: string;
+  fallbackTimezone?: string;
+  pipCorner?: PipCorner;
 }
+
+export type TriFilter = 'all' | 'include' | 'exclude';
 
 export interface ExplorerFilterState {
   searchQuery: string;
@@ -354,10 +363,61 @@ export interface ExplorerFilterState {
   selectedCountry: string | 'all';
   selectedCity: string | 'all';
   selectedSuburb: string | 'all';
-  hasLocationOnly: boolean;
-  hasBtsOnly: boolean;
-  hasCaptionOnly: boolean;
-  hasVideoOnly: boolean;
+  locationFilter: TriFilter;
+  btsFilter: TriFilter;
+  mediaFilter: TriFilter; // 'all' = any, 'include' = videos only, 'exclude' = photos only
+  captionFilter: TriFilter;
+  hasLocationOnly?: boolean;
+  hasBtsOnly?: boolean;
+  hasCaptionOnly?: boolean;
+  hasVideoOnly?: boolean;
+}
+
+export interface TimezoneOption {
+  value: string;
+  label: string;
+}
+
+export interface BatchExportItem {
+  id: string;
+  primaryPath: string;
+  secondaryPath?: string;
+  btsPath?: string;
+  takenAt?: string;
+  latitude?: number;
+  longitude?: number;
+  caption?: string;
+  timezoneOverride?: string;
+}
+
+export interface BatchExportOptions {
+  items: BatchExportItem[];
+  outputDir: string;
+  exportType: 'combined_pip' | 'combined_sidebyside' | 'primary_only' | 'secondary_only' | 'bts_only' | 'motion_photo' | 'apple_live_photo' | 'apple_live_photo_pvt';
+  format: 'Jpeg' | 'WebP' | 'Png';
+  quality: number;
+  embedExif: boolean;
+  fallbackTimezone?: string;
+  pipCorner?: PipCorner;
+}
+
+export interface BatchZipExportOptions {
+  items: BatchExportItem[];
+  outputZipPath: string;
+  exportType: 'combined_pip' | 'combined_sidebyside' | 'primary_only' | 'secondary_only' | 'bts_only' | 'motion_photo' | 'apple_live_photo' | 'apple_live_photo_pvt';
+  format: 'Jpeg' | 'WebP' | 'Png';
+  quality: number;
+  embedExif: boolean;
+  fallbackTimezone?: string;
+  pipCorner?: PipCorner;
+}
+
+export interface BatchExportResult {
+  totalRequested: number;
+  successCount: number;
+  errorCount: number;
+  exportedPaths: string[];
+  errors: string[];
 }
 
 export interface MemoryHeaderSettings {

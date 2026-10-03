@@ -35,7 +35,6 @@
     onJobLog,
     checkOfflineGeoDb,
     downloadOfflineGeoDb,
-    setActiveGeoDbTier,
     onDownloadProgress,
     analyzeAudio,
     checkDestinationStatus,
@@ -243,53 +242,6 @@
     { id: 'Wave', name: 'Rhythm Wave', desc: 'Pulsating rhythmic speed wave' },
   ];
 
-  const DEFAULT_GEO_TIERS = [
-    {
-      id: 'cities15000',
-      name: 'Lite',
-      subtitle: 'Major Cities (>15,000 Pop)',
-      minPopulation: 15000,
-      approxCities: '25,000+ Cities',
-      approxDownloadMb: 2.5,
-      isInstalled: false,
-      isActive: false,
-      fileSizeBytes: 0,
-      cityCount: 0,
-      path: '',
-    },
-    {
-      id: 'cities5000',
-      name: 'Standard',
-      subtitle: 'Towns & Cities (>5,000 Pop)',
-      minPopulation: 5000,
-      approxCities: '55,000+ Towns',
-      approxDownloadMb: 4.5,
-      isInstalled: false,
-      isActive: false,
-      fileSizeBytes: 0,
-      cityCount: 0,
-      path: '',
-    },
-    {
-      id: 'cities500',
-      name: 'Ultra Detailed',
-      subtitle: 'Villages & Towns (>500 Pop)',
-      minPopulation: 500,
-      approxCities: '200,000+ Towns & Villages',
-      approxDownloadMb: 12.5,
-      isInstalled: false,
-      isActive: true,
-      fileSizeBytes: 0,
-      cityCount: 0,
-      path: '',
-    },
-  ];
-
-  let selectedTierId = 'cities500';
-
-  $: availableTiers = $offlineGeoDbStatus?.tiers?.length ? $offlineGeoDbStatus.tiers : DEFAULT_GEO_TIERS;
-  $: selectedTier = availableTiers.find((t) => t.id === selectedTierId) || availableTiers[2];
-
   onMount(async () => {
     if ($recapperConfig.inputFolder && (!recapperArchiveMeta || !recapperArchiveMeta.isValid)) {
       handleFolderScan($recapperConfig.inputFolder);
@@ -297,28 +249,12 @@
     try {
       const status = await checkOfflineGeoDb();
       offlineGeoDbStatus.set(status);
-      if (status.activeTier) {
-        selectedTierId = status.activeTier;
-      }
     } catch (e) {
       console.warn('Failed to check offline geodb:', e);
     }
   });
 
-  async function handleSelectTier(tierId: string) {
-    selectedTierId = tierId;
-    const tierInfo = availableTiers.find((t) => t.id === tierId);
-    if (tierInfo?.isInstalled) {
-      try {
-        const status = await setActiveGeoDbTier(tierId);
-        offlineGeoDbStatus.set(status);
-      } catch (e) {
-        console.warn('Failed to switch active tier:', e);
-      }
-    }
-  }
-
-  async function handleDownloadSelectedTier() {
+  async function handleDownloadGeoDb() {
     isDownloadingGeoDb.set(true);
     const unlisten = await onDownloadProgress((p) => {
       downloadGeoDbProgress.set(p);
@@ -333,7 +269,7 @@
     });
 
     try {
-      await downloadOfflineGeoDb(selectedTierId);
+      await downloadOfflineGeoDb('cities500');
       const status = await checkOfflineGeoDb();
       offlineGeoDbStatus.set(status);
     } catch (e: any) {
@@ -869,46 +805,13 @@
               </div>
 
               {#if $recapperConfig.geocodingMode === 'Offline'}
-                <!-- Precision Tier Selector -->
-                <div class="field-group">
-                  <div class="tier-header-row">
-                    <span class="label">Database Precision Tier</span>
-                    <span class="text-xs text-muted">Select precision level &amp; switch instantly</span>
-                  </div>
-
-                  <div class="geo-tiers-grid">
-                    {#each availableTiers as tier}
-                      <button
-                        type="button"
-                        class="geo-tier-card"
-                        class:active={selectedTierId === tier.id}
-                        class:installed={tier.isInstalled}
-                        on:click={() => handleSelectTier(tier.id)}
-                      >
-                        <div class="tier-card-top">
-                          <span class="tier-name font-semibold">{tier.name}</span>
-                          {#if tier.isInstalled}
-                            <span class="badge {tier.isActive ? 'badge-success' : 'badge-subtle'} text-xs font-mono">
-                              {#if tier.isActive}✓ Active{:else}Installed{/if}
-                            </span>
-                          {:else}
-                            <span class="badge badge-yellow text-xs font-mono">~{tier.approxDownloadMb} MB</span>
-                          {/if}
-                        </div>
-                        <span class="tier-sub text-xs text-secondary">{tier.subtitle}</span>
-                        <span class="tier-cities text-xs font-mono text-muted">{tier.approxCities}</span>
-                      </button>
-                    {/each}
-                  </div>
-                </div>
-
-                <!-- Current Selected Tier Status Card -->
+                <!-- Status & Download Card for Ultra Detailed Database -->
                 {#if $isDownloadingGeoDb}
                   <div class="geo-download-card card">
                     <div class="geo-download-head">
                       <div class="geo-download-title-row">
                         <Loader2 size={16} class="animate-spin text-amber-400" />
-                        <span class="font-bold text-white text-sm">Downloading {selectedTier?.name || 'Offline'} Dataset...</span>
+                        <span class="font-bold text-white text-sm">Downloading Ultra Detailed Offline Dataset...</span>
                       </div>
                       <span class="badge badge-yellow font-mono text-xs">
                         {$downloadGeoDbProgress ? `${$downloadGeoDbProgress.percentage.toFixed(2)}%` : 'Connecting...'}
@@ -916,7 +819,7 @@
                     </div>
 
                     <p class="text-xs text-secondary">
-                      {$downloadGeoDbProgress?.status || `Connecting to GeoNames server (~${selectedTier?.approxDownloadMb || 12.5} MB)...`}
+                      {$downloadGeoDbProgress?.status || 'Connecting to GeoNames server (~12.5 MB)...'}
                     </p>
 
                     <div class="geo-download-track">
@@ -936,7 +839,7 @@
                       {/if}
                     </div>
                   </div>
-                {:else if selectedTier?.isInstalled}
+                {:else if $offlineGeoDbStatus?.isInstalled}
                   <div class="geo-installed-card card">
                     <div class="installed-left">
                       <div class="installed-icon-circle">
@@ -944,18 +847,18 @@
                       </div>
                       <div class="installed-titles">
                         <div class="installed-title-row">
-                          <span class="font-bold text-white text-sm">{selectedTier.name} Dataset Active &amp; Ready</span>
-                          <span class="badge badge-success font-mono text-xs">{selectedTier.approxCities}</span>
+                          <span class="font-bold text-white text-sm">Ultra Detailed Offline Database Ready</span>
+                          <span class="badge badge-success font-mono text-xs">200,000+ Towns &amp; Villages</span>
                         </div>
                         <span class="text-xs text-muted font-mono">
-                          {(selectedTier.fileSizeBytes / 1048576).toFixed(1)} MB on disk &bull; Sub-millisecond lookup &bull; 100% Offline
+                          {((($offlineGeoDbStatus?.fileSizeBytes) || 0) / 1048576).toFixed(1)} MB on disk &bull; Sub-millisecond lookup &bull; 100% Offline
                         </span>
                       </div>
                     </div>
                     <button
                       type="button"
                       class="btn btn-ghost btn-xs text-muted hover:text-white"
-                      on:click={handleDownloadSelectedTier}
+                      on:click={handleDownloadGeoDb}
                       title="Update or re-download dataset"
                     >
                       <RotateCcw size={12} />
@@ -970,11 +873,11 @@
                       </div>
                       <div class="geo-prompt-titles">
                         <div class="geo-prompt-title-row">
-                          <span class="font-bold text-white text-sm">{selectedTier?.name || 'Precision'} Dataset Required</span>
-                          <span class="badge badge-yellow font-mono text-xs">~{selectedTier?.approxDownloadMb || 12.5} MB</span>
+                          <span class="font-bold text-white text-sm">Offline Database Required</span>
+                          <span class="badge badge-yellow font-mono text-xs">~12.5 MB</span>
                         </div>
                         <p class="text-xs text-secondary">
-                          Download the {selectedTier?.subtitle || 'GeoNames'} dataset ({selectedTier?.approxCities || '200,000+ towns'}) for instant reverse geocoding.
+                          Download the Ultra Detailed GeoNames dataset (200,000+ towns &amp; villages) for instant offline reverse geocoding.
                         </p>
                       </div>
                     </div>
@@ -982,10 +885,10 @@
                     <button
                       type="button"
                       class="btn btn-accent-yellow btn-sm flex-shrink-0"
-                      on:click={handleDownloadSelectedTier}
+                      on:click={handleDownloadGeoDb}
                     >
                       <Download size={14} />
-                      <span>Download {selectedTier?.name || ''} Dataset (~{selectedTier?.approxDownloadMb || 12.5} MB)</span>
+                      <span>Download Offline Database (~12.5 MB)</span>
                     </button>
                   </div>
                 {/if}
@@ -1428,72 +1331,7 @@
     margin-top: 4px;
   }
 
-  /* Offline Precision Tier Selector */
-  .tier-header-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: baseline;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
 
-  .geo-tiers-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-    gap: 10px;
-    margin-top: 4px;
-  }
-
-  .geo-tier-card {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    padding: 10px 12px;
-    background: #13131a;
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-md);
-    cursor: pointer;
-    text-align: left;
-    transition: all var(--transition-fast);
-    position: relative;
-  }
-
-  .geo-tier-card:hover {
-    background: #191924;
-    border-color: var(--border-medium);
-  }
-
-  .geo-tier-card.active {
-    background: #181826;
-    border-color: rgba(245, 158, 11, 0.6);
-    box-shadow: 0 0 14px rgba(245, 158, 11, 0.15);
-  }
-
-  .tier-card-top {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 6px;
-  }
-
-  .tier-name {
-    font-size: 13px;
-    color: var(--text-main);
-  }
-
-  .geo-tier-card.active .tier-name {
-    color: #ffe600;
-  }
-
-  .tier-sub {
-    font-size: 10.5px;
-    line-height: 1.25;
-  }
-
-  .tier-cities {
-    font-size: 10px;
-    margin-top: 2px;
-  }
 
   /* Offline Geocoding Dataset Cards */
   .geo-download-card {

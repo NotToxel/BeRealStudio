@@ -2,7 +2,14 @@
   import FolderOpen from 'lucide-svelte/icons/folder-open';
   import FileCode from 'lucide-svelte/icons/file-code';
   import AlertCircle from 'lucide-svelte/icons/alert-circle';
+  import { createEventDispatcher } from 'svelte';
   import { pickFolder, pickFile } from '$lib/tauri';
+
+  const dispatch = createEventDispatcher<{
+    change: string;
+    submit: string;
+    keydown: KeyboardEvent;
+  }>();
 
   export let label: string;
   export let value: string = '';
@@ -15,7 +22,7 @@
   export let disabled: boolean = false;
   export let isMissing: boolean = false;
   export let id: string = '';
-  export let accentColor: 'yellow' | 'purple' = 'yellow';
+  export let accentColor: 'yellow' | 'purple' | 'sky' | 'blue' = 'yellow';
 
   async function handleBrowse(folderMode: boolean = isDirectory) {
     if (disabled) return;
@@ -26,9 +33,23 @@
         : await pickFile(dialogTitle, fileExtensions);
       if (selected) {
         value = selected;
+        dispatch('change', selected);
       }
     } catch (e) {
       console.error('Failed to open file dialog', e);
+    }
+  }
+
+  function handleInput(e: Event) {
+    isMissing = false;
+    dispatch('change', value);
+  }
+
+  function handleKeyDown(e: KeyboardEvent) {
+    dispatch('keydown', e);
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      dispatch('submit', value);
     }
   }
 
@@ -59,7 +80,8 @@
       {placeholder}
       {disabled}
       on:focus={handleFocus}
-      on:input={() => (isMissing = false)}
+      on:input={handleInput}
+      on:keydown={handleKeyDown}
       spellcheck="false"
     />
     {#if allowBoth}
@@ -138,6 +160,17 @@
   .theme-purple .input-text:focus {
     border-color: rgba(168, 85, 247, 0.65) !important;
     box-shadow: 0 0 0 3px rgba(168, 85, 247, 0.15) !important;
+  }
+
+  .theme-sky .required-tag,
+  .theme-blue .required-tag {
+    color: #38bdf8;
+  }
+
+  .theme-sky .input-text:focus,
+  .theme-blue .input-text:focus {
+    border-color: rgba(56, 189, 248, 0.65) !important;
+    box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.15) !important;
   }
 
   .missing-alert-tag {

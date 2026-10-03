@@ -7,6 +7,7 @@ use zip::ZipWriter;
 use bereal_studio_lib::pipeline::{
     image_ops::{combine_pip, combine_side_by_side},
     parser::scan_archive,
+    types::PipCorner,
 };
 
 /// Helper: build a synthetic BeReal GDPR zip archive with `n` simulated posts.
@@ -128,7 +129,7 @@ fn test_benchmark_compositing_pip_throughput() {
     let start = Instant::now();
 
     for _ in 0..iterations {
-        let _composite = combine_pip(&primary_path, &secondary_path)
+        let _composite = combine_pip(&primary_path, &secondary_path, PipCorner::TopLeft)
             .expect("combine_pip failed");
     }
 

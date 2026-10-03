@@ -31,6 +31,8 @@ export const defaultToolkitConfig: ToolkitConfig = {
   createLivePhotos: false,
   packageLivePhotos: false,
   embedExif: true,
+  adjustTimezone: true,
+  fallbackTimezone: 'Europe/London',
   keepOriginalFilename: false,
   cleanupIntermediates: true,
 };

@@ -1,6 +1,7 @@
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use crate::pipeline::types::PipCorner;
 
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
@@ -46,6 +47,7 @@ pub fn combine_videos_pip(
     primary: &Path,
     secondary: &Path,
     output: &Path,
+    corner: PipCorner,
     progress_cb: impl Fn(f32),
 ) -> Result<()> {
     if let Some(parent) = output.parent() {
@@ -54,13 +56,21 @@ pub fn combine_videos_pip(
 
     let ffmpeg = detect_ffmpeg().context("FFmpeg required for video combining")?;
 
+    let overlay_coords = match corner {
+        PipCorner::TopLeft => "W*0.0378:W*0.0378".to_string(),
+        PipCorner::TopRight => "main_w-overlay_w-W*0.0378:W*0.0378".to_string(),
+        PipCorner::BottomLeft => "W*0.0378:main_h-overlay_h-W*0.0378".to_string(),
+        PipCorner::BottomRight => "main_w-overlay_w-W*0.0378:main_h-overlay_h-W*0.0378".to_string(),
+    };
+
     // Exact proportional PIP overlay matching official BeReal layout
     let filter = format!(
         "[1:v]scale=main_w*0.3047:main_w*0.3047*4/3[pip_raw];\
          [pip_raw]format=rgba,geq=\
            r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':\
            a='if(gt(hypot(X-W/2,Y-H/2),hypot(W/2,H/2)*0.95),0,255)'[pip];\
-         [0:v][pip]overlay=W*0.0378:W*0.0378[out]"
+         [0:v][pip]overlay={}[out]",
+        overlay_coords
     );
 
     let status = silent_command(&ffmpeg)

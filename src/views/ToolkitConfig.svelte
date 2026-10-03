@@ -30,6 +30,7 @@
     onJobLog,
     checkDestinationStatus,
     checkToolkitConflicts,
+    listCommonTimezones,
   } from '$lib/tauri';
   import Modal from '$components/Modal.svelte';
   import FolderArchive from 'lucide-svelte/icons/folder-archive';
@@ -57,12 +58,16 @@
   import Clapperboard from 'lucide-svelte/icons/clapperboard';
   import Film from 'lucide-svelte/icons/film';
   import Smartphone from 'lucide-svelte/icons/smartphone';
+  import HardDrive from 'lucide-svelte/icons/hard-drive';
+  import Globe from 'lucide-svelte/icons/globe';
+  import type { TimezoneOption } from '$lib/types';
   import Toggle from '$components/Toggle.svelte';
   import Slider from '$components/Slider.svelte';
   import Stepper from '$components/Stepper.svelte';
   import FilePicker from '$components/FilePicker.svelte';
   import DateRangePicker from '$components/DateRangePicker.svelte';
 
+  let commonTimezones: TimezoneOption[] = [];
   let scanning = false;
   let showMissingDetails = false;
   let showJsonViewer = false;
@@ -154,6 +159,165 @@
       return `Until ${formatDisplayDate($toolkitConfig.dateRangeEnd)}`;
     }
     return 'All Dates';
+  })();
+
+  function formatBytes(bytes: number): string {
+    if (bytes <= 0) return '0 B';
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+    if (bytes < 1024 * 1024 * 1024) {
+      const mb = bytes / (1024 * 1024);
+      return mb >= 100 ? `${mb.toFixed(0)} MB` : `${mb.toFixed(1)} MB`;
+    }
+    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  }
+
+  // ─── Reactive Estimated Output Processing Size ─────────────────────────────
+  $: outputSizeEstimate = (() => {
+    // 1. Determine number of selected memories
+    const totalEntries = $archiveMetadata?.entryCount || 100;
+    const validPosts = $archiveMetadata?.validPostCount || totalEntries;
+    const effectiveMemories = selectedMemoriesCount > 0
+      ? selectedMemoriesCount
+      : (activeTotalCount > 0 ? activeTotalCount : validPosts);
+
+    // 2. Proportion of photos vs videos vs BTS
+    const filter = $toolkitConfig.mediaFilter ?? 'All';
+    let photoMemories = effectiveMemories;
+    let videoMemories = 0;
+
+    if ($archiveMetadata && $archiveMetadata.entryCount > 0) {
+      const pCount = $archiveMetadata.primaryPhotoCount || 0;
+      const vCount = ($archiveMetadata.primaryVideoCount || 0) + ($archiveMetadata.secondaryVideoCount || 0);
+      const totalMedia = (pCount + vCount) || $archiveMetadata.entryCount;
+      const photoFraction = pCount / Math.max(1, totalMedia);
+      const videoFraction = vCount / Math.max(1, totalMedia);
+
+      if (filter === 'PhotosOnly') {
+        photoMemories = effectiveMemories;
+        videoMemories = 0;
+      } else if (filter === 'VideosOnly') {
+        photoMemories = 0;
+        videoMemories = effectiveMemories;
+      } else {
+        photoMemories = Math.round(effectiveMemories * photoFraction);
+        videoMemories = Math.round(effectiveMemories * videoFraction);
+      }
+    } else {
+      if (filter === 'VideosOnly') {
+        photoMemories = 0;
+        videoMemories = effectiveMemories;
+      }
+    }
+
+    // 3. Number of photo output files per memory
+    const isSBS = isCompositing && $toolkitConfig.combineMode === 'SideBySide';
+    let photoFilesPerMemory = 1;
+    if (!isCompositing) {
+      photoFilesPerMemory = 2; // primary/ + secondary/
+    } else if (compositePerspective === 'both') {
+      photoFilesPerMemory = 2; // combined/ + combined_reversed/
+    } else {
+      photoFilesPerMemory = 1; // combined/ or combined_reversed/
+    }
+
+    const totalPhotoFiles = photoMemories * photoFilesPerMemory;
+
+    // 4. Base photo byte size per image based on format and quality
+    const format = $toolkitConfig.convertFormat;
+    let basePhotoBytes = 1_250_000; // default 1.25 MB
+
+    if (format === 'Jpeg') {
+      const q = Math.max(50, Math.min(100, $toolkitConfig.quality || 90));
+      // Calibrated empirical libjpeg compression curve for 1500x2000 BeReal photos
+      const factor = q <= 90
+        ? Math.pow(q / 90, 2.2) * 1_250_000
+        : 1_250_000 + Math.pow((q - 90) / 10, 1.8) * 1_550_000;
+      basePhotoBytes = Math.max(260_000, factor);
+    } else if (format === 'WebP') {
+      // High-quality lossless / 90% WebP
+      basePhotoBytes = 900_000;
+    } else if (format === 'Png') {
+      // Lossless 24-bit RGB PNG
+      basePhotoBytes = 5_200_000;
+    }
+
+    // Side-by-side doubles width to 3000x2000 (~1.85x compressed byte size)
+    if (isSBS) {
+      basePhotoBytes = Math.round(basePhotoBytes * 1.85);
+    }
+
+    // EXIF metadata adds ~6 KB
+    if ($toolkitConfig.embedExif) {
+      basePhotoBytes += 6_000;
+    }
+
+    const totalPhotoBytes = totalPhotoFiles * basePhotoBytes;
+
+    // 5. Motion Photos & Live Photos
+    const btsRatio = $archiveMetadata && $archiveMetadata.entryCount > 0
+      ? ($archiveMetadata.btsCount || 0) / Math.max(1, $archiveMetadata.entryCount)
+      : 0.65;
+    const btsMemories = Math.round(photoMemories * btsRatio);
+    const avgBtsBytes = 2_400_000; // ~2.4 MB average BTS clip
+
+    let motionPhotoBytes = 0;
+    let livePhotoBytes = 0;
+    let livePhotoFiles = 0;
+
+    if ($toolkitConfig.createMotionPhotos) {
+      // Motion photos embeds BTS inside each photo
+      motionPhotoBytes = btsMemories * photoFilesPerMemory * avgBtsBytes;
+    }
+
+    if ($toolkitConfig.createLivePhotos && format === 'Jpeg') {
+      // Apple live photo writes a .mov file for each composite with BTS
+      livePhotoFiles = btsMemories * photoFilesPerMemory;
+      livePhotoBytes = livePhotoFiles * avgBtsBytes;
+      if ($toolkitConfig.packageLivePhotos) {
+        livePhotoBytes += livePhotoFiles * 4_000; // .plist metadata & folder structure
+      }
+    }
+
+    // 6. Dual Videos (if videos in archive)
+    let dualVideoBytes = 0;
+    let dualVideoFiles = 0;
+    if (videoMemories > 0) {
+      dualVideoFiles = videoMemories;
+      dualVideoBytes = dualVideoFiles * 4_500_000; // ~4.5 MB per dual-video PIP overlay MP4
+    }
+
+    // Totals
+    const totalBytes = totalPhotoBytes + motionPhotoBytes + livePhotoBytes + dualVideoBytes;
+    const totalFiles = totalPhotoFiles + livePhotoFiles + dualVideoFiles;
+
+    const resolutionText = isSBS
+      ? '3000 × 2000 px'
+      : '1500 × 2000 px';
+    const aspectRatioText = isSBS ? '3:2 Split' : '3:4 Portrait';
+
+    const motionOrLiveBytes = motionPhotoBytes + livePhotoBytes;
+
+    return {
+      totalBytes,
+      formattedTotal: formatBytes(totalBytes),
+      avgBytesPerPhoto: basePhotoBytes + (totalPhotoFiles > 0 ? Math.round(motionPhotoBytes / totalPhotoFiles) : 0),
+      formattedAvgPerPhoto: formatBytes(basePhotoBytes + (totalPhotoFiles > 0 ? Math.round(motionPhotoBytes / totalPhotoFiles) : 0)),
+      photoFileCount: totalPhotoFiles,
+      videoFileCount: livePhotoFiles + dualVideoFiles,
+      totalFileCount: totalFiles,
+      resolutionText,
+      aspectRatioText,
+      hasExtraBreakdown: motionOrLiveBytes > 0 || dualVideoBytes > 0,
+      breakdown: {
+        photosBytes: totalPhotoBytes,
+        photosFormatted: formatBytes(totalPhotoBytes),
+        motionOrLiveBytes,
+        motionOrLiveFormatted: formatBytes(motionOrLiveBytes),
+        videosBytes: dualVideoBytes,
+        videosFormatted: formatBytes(dualVideoBytes),
+      },
+    };
   })();
 
   const AVATAR_COLORS = [
@@ -248,6 +412,16 @@
   }
 
   onMount(() => {
+    listCommonTimezones()
+      .then((tzs) => {
+        commonTimezones = tzs;
+        if (!$toolkitConfig.fallbackTimezone && tzs.length > 0) {
+          const london = tzs.find((t) => t.value === 'Europe/London');
+          $toolkitConfig.fallbackTimezone = london ? london.value : tzs[0].value;
+        }
+      })
+      .catch((e) => console.error('Failed to load timezones:', e));
+
     if (isDemoExplicitlyRequested()) {
       if ($toolkitConfig.inputPath) activeScanPath = $toolkitConfig.inputPath;
       return;
@@ -775,6 +949,25 @@
           {/if}
         </div>
 
+        <!-- Live Format Footprint Preview Callout -->
+        <div class="format-size-callout">
+          <div class="callout-left">
+            <HardDrive size={13} class="text-amber-400 flex-shrink-0" />
+            <div class="callout-text">
+              <span class="text-muted">Est. Size:</span>
+              <strong class="font-mono text-amber-300">~{outputSizeEstimate.formattedAvgPerPhoto}</strong>
+              <span class="text-muted">/ photo</span>
+              <span class="callout-sep">•</span>
+              <span class="text-muted">Batch:</span>
+              <strong class="font-mono text-amber-300">~{outputSizeEstimate.formattedTotal}</strong>
+              <span class="text-muted text-xs">({outputSizeEstimate.photoFileCount} photos)</span>
+            </div>
+          </div>
+          <span class="callout-pill font-mono text-xs">
+            {outputSizeEstimate.resolutionText}
+          </span>
+        </div>
+
         <div class="divider"></div>
 
         <Toggle
@@ -785,6 +978,37 @@
           bind:checked={$toolkitConfig.embedExif}
           accentColor="emerald"
         />
+
+        <Toggle
+          label="Capture Timezone Adjustment (DST-Aware)"
+          description="Localizes timestamps and filenames using photo GPS coordinates and Daylight Saving Time"
+          tooltip="Determines the exact timezone (e.g. BST vs GMT, EDT vs EST) from the photo's GPS coordinates, ensuring your exported photos and filenames align seamlessly with other camera photos in Apple Photos, Google Photos, and Lightroom."
+          icon={Clock}
+          bind:checked={$toolkitConfig.adjustTimezone}
+          accentColor="yellow"
+        />
+
+        {#if $toolkitConfig.adjustTimezone}
+          <div class="tz-sub-row">
+            <div class="tz-sub-info">
+              <div class="tz-sub-title">
+                <Globe size={14} class="text-amber-400" />
+                <span>Fallback Timezone (Missing GPS)</span>
+              </div>
+              <p class="tz-sub-desc">
+                Applied to memories lacking location coordinates to calculate authentic local capture time and Daylight Saving Time (e.g. BST/EDT).
+              </p>
+            </div>
+            <select
+              class="tz-select font-mono"
+              bind:value={$toolkitConfig.fallbackTimezone}
+            >
+              {#each commonTimezones as tz}
+                <option value={tz.value}>{tz.label}</option>
+              {/each}
+            </select>
+          </div>
+        {/if}
 
         <Toggle
           label="Live &amp; Motion Photos (Samsung / Google)"
@@ -801,6 +1025,7 @@
           tooltip="Creates a JPEG and BTS MOV in live_photos/. For the tested Photos import path, also enable the .pvt package option. Requires JPEG output, a BTS clip, and FFmpeg."
           icon={Smartphone}
           disabled={$toolkitConfig.convertFormat !== 'Jpeg'}
+          disabledReason={$toolkitConfig.convertFormat !== 'Jpeg' ? 'Requires Target Format to be JPEG' : ''}
           bind:checked={$toolkitConfig.createLivePhotos}
           accentColor="rose"
         />
@@ -810,6 +1035,13 @@
           tooltip="Creates an uncompressed .pvt folder containing JPEG, MOV, and metadata.plist. ZIP it for transfer, extract it on Mac, then open the .pvt in Finder. To use it on iPhone, sync from Mac Photos with iCloud Photos or AirDrop the Live Photo from Mac Photos."
           icon={Smartphone}
           disabled={$toolkitConfig.convertFormat !== 'Jpeg' || !$toolkitConfig.createLivePhotos}
+          disabledReason={
+            $toolkitConfig.convertFormat !== 'Jpeg'
+              ? 'Requires Target Format to be JPEG'
+              : !$toolkitConfig.createLivePhotos
+              ? 'Requires "Apple Live Photos" to be enabled above'
+              : ''
+          }
           bind:checked={$toolkitConfig.packageLivePhotos}
           accentColor="rose"
         />
@@ -941,13 +1173,18 @@
               {isCompositing ? 'Compositing Preview' : 'Metadata Preview'}
             </span>
           </div>
-          <span class="badge badge-yellow format-badge font-mono">
-            {$toolkitConfig.convertFormat === 'Jpeg'
-              ? `JPEG ${$toolkitConfig.quality}%`
-              : $toolkitConfig.convertFormat === 'Png'
-              ? 'PNG Lossless'
-              : 'WebP Lossless'}
-          </span>
+          <div class="preview-header-badges">
+            <span class="badge badge-size-pill font-mono" title="Estimated processing output footprint on disk">
+              ~{outputSizeEstimate.formattedTotal}
+            </span>
+            <span class="badge badge-yellow format-badge font-mono">
+              {$toolkitConfig.convertFormat === 'Jpeg'
+                ? `JPEG ${$toolkitConfig.quality}%`
+                : $toolkitConfig.convertFormat === 'Png'
+                ? 'PNG Lossless'
+                : 'WebP Lossless'}
+            </span>
+          </div>
         </div>
 
         {#if isCompositing}
@@ -1015,6 +1252,13 @@
                 </div>
               </div>
             </div>
+
+            <!-- Dynamic Canvas Spec Overlay (Resolution & Aspect Ratio) -->
+            <div class="canvas-spec-overlay font-mono">
+              <span>{outputSizeEstimate.resolutionText}</span>
+              <span class="spec-dot">•</span>
+              <span>{outputSizeEstimate.aspectRatioText}</span>
+            </div>
           </div>
         {:else}
           <!-- Standalone Individual Photos Canvas (No Combination) -->
@@ -1024,6 +1268,9 @@
                 <div class="camera-tag">
                   <Camera size={12} />
                   <span>primary/</span>
+                </div>
+                <div class="canvas-spec-overlay standalone-spec font-mono">
+                  <span>{outputSizeEstimate.resolutionText}</span>
                 </div>
               </div>
               <span class="photo-card-label">Primary Photo (Main)</span>
@@ -1035,11 +1282,60 @@
                   <Camera size={12} />
                   <span>secondary/</span>
                 </div>
+                <div class="canvas-spec-overlay standalone-spec font-mono">
+                  <span>{outputSizeEstimate.resolutionText}</span>
+                </div>
               </div>
               <span class="photo-card-label">Secondary Photo (Selfie)</span>
             </div>
           </div>
         {/if}
+
+        <!-- Live Output Footprint & Processing Size Panel -->
+        <div class="output-size-panel">
+          <div class="size-panel-header">
+            <div class="size-hero">
+              <span class="size-hero-label">Estimated Output Size</span>
+              <div class="size-hero-num-row">
+                <span class="size-hero-val font-mono">~{outputSizeEstimate.formattedTotal}</span>
+                <span class="size-hero-avg font-mono text-muted">
+                  (~{outputSizeEstimate.formattedAvgPerPhoto} / photo)
+                </span>
+              </div>
+            </div>
+            <div class="size-pill-stack">
+              <div class="spec-mini-pill">
+                <span class="pill-k">Files</span>
+                <span class="pill-v font-mono">{outputSizeEstimate.totalFileCount}</span>
+              </div>
+              <div class="spec-mini-pill">
+                <span class="pill-k">Canvas</span>
+                <span class="pill-v font-mono">{outputSizeEstimate.resolutionText}</span>
+              </div>
+            </div>
+          </div>
+
+          {#if outputSizeEstimate.hasExtraBreakdown}
+            <div class="size-breakdown-bar">
+              <div class="breakdown-chip font-mono text-xs">
+                <span class="b-dot dot-yellow"></span>
+                <span>Photos: ~{outputSizeEstimate.breakdown.photosFormatted}</span>
+              </div>
+              {#if outputSizeEstimate.breakdown.motionOrLiveBytes > 0}
+                <div class="breakdown-chip font-mono text-xs">
+                  <span class="b-dot dot-cyan"></span>
+                  <span>Live / BTS: ~{outputSizeEstimate.breakdown.motionOrLiveFormatted}</span>
+                </div>
+              {/if}
+              {#if outputSizeEstimate.breakdown.videosBytes > 0}
+                <div class="breakdown-chip font-mono text-xs">
+                  <span class="b-dot dot-purple"></span>
+                  <span>Dual Videos: ~{outputSizeEstimate.breakdown.videosFormatted}</span>
+                </div>
+              {/if}
+            </div>
+          {/if}
+        </div>
 
         <!-- Structured Specifications & Active Options Box -->
         <div class="preview-info-box">
@@ -1074,7 +1370,7 @@
           </div>
 
           <!-- Rich Feature Identity Cards -->
-          {#if $toolkitConfig.embedExif || $toolkitConfig.createMotionPhotos}
+          {#if $toolkitConfig.embedExif || $toolkitConfig.createMotionPhotos || $toolkitConfig.createLivePhotos}
             <div class="active-features-cards">
               {#if $toolkitConfig.embedExif}
                 <div class="feature-status-card status-exif">
@@ -1102,6 +1398,27 @@
                       <span class="feature-status-badge">Samsung + Google</span>
                     </div>
                     <span class="feature-status-desc">SEFH / XMP micro-video muxed</span>
+                  </div>
+                </div>
+              {/if}
+
+              {#if $toolkitConfig.createLivePhotos}
+                <div class="feature-status-card status-live">
+                  <div class="feature-status-icon icon-rose">
+                    <Smartphone size={14} />
+                  </div>
+                  <div class="feature-status-body">
+                    <div class="feature-status-head">
+                      <strong class="feature-status-title">Apple Live Photos</strong>
+                      <span class="feature-status-badge badge-rose">
+                        {$toolkitConfig.packageLivePhotos ? '.pvt Package' : '.jpg + .mov'}
+                      </span>
+                    </div>
+                    <span class="feature-status-desc">
+                      {$toolkitConfig.packageLivePhotos
+                        ? 'Uncompressed .pvt packages for macOS Photos'
+                        : 'Matching asset identifier & quicktime metadata'}
+                    </span>
                   </div>
                 </div>
               {/if}
@@ -1284,6 +1601,50 @@
 
   .format-pill.active .pill-ext {
     color: rgba(255, 230, 0, 0.7);
+  }
+
+  /* ── Live Format Footprint Preview Callout in Section 2 ── */
+  .format-size-callout {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    background: rgba(255, 230, 0, 0.05);
+    border: 1px solid rgba(255, 230, 0, 0.2);
+    border-radius: var(--radius-md);
+    padding: 8px 12px;
+    margin-top: 10px;
+    font-size: 11.5px;
+  }
+
+  .callout-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .callout-text {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+    color: var(--text-secondary);
+  }
+
+  .callout-sep {
+    color: var(--border-medium);
+    margin: 0 2px;
+  }
+
+  .callout-pill {
+    background: #14141d;
+    border: 1px solid var(--border-medium);
+    padding: 2.5px 7px;
+    border-radius: var(--radius-sm);
+    color: #94a3b8;
+    flex-shrink: 0;
+    font-size: 10px;
   }
 
   .metadata-banner {
@@ -1752,6 +2113,24 @@
     flex-wrap: nowrap;
   }
 
+  .preview-header-badges {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .badge-size-pill {
+    background: rgba(16, 185, 129, 0.16);
+    color: #34d399;
+    border: 1px solid rgba(16, 185, 129, 0.35);
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: var(--radius-sm);
+    letter-spacing: 0.02em;
+  }
+
   .preview-dot {
     width: 8px;
     height: 8px;
@@ -1849,6 +2228,38 @@
 
   .mockup-frame.is-sbs {
     aspect-ratio: 4 / 3;
+  }
+
+  .canvas-spec-overlay {
+    position: absolute;
+    bottom: 8px;
+    right: 8px;
+    background: rgba(0, 0, 0, 0.78);
+    backdrop-filter: blur(8px);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: var(--radius-sm);
+    padding: 2.5px 8px;
+    font-size: 10px;
+    color: #e2e8f0;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    pointer-events: none;
+    z-index: 10;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.6);
+  }
+
+  .standalone-spec {
+    position: static;
+    margin-left: auto;
+    background: rgba(0, 0, 0, 0.65);
+    padding: 2px 6px;
+    font-size: 9.5px;
+  }
+
+  .spec-dot {
+    color: #ffe600;
+    font-size: 9px;
   }
 
   /* ── Combine Mode Segmented Cards ── */
@@ -2161,6 +2572,128 @@
     color: #d8b4fe;
   }
 
+  /* ── Live Output Processing Size Widget ── */
+  .output-size-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    background: linear-gradient(180deg, #13131c 0%, #0c0c11 100%);
+    border: 1px solid rgba(255, 230, 0, 0.22);
+    border-radius: var(--radius-md);
+    padding: 10px 12px;
+    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45);
+  }
+
+  .size-panel-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .size-hero {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+  }
+
+  .size-hero-label {
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-muted);
+  }
+
+  .size-hero-num-row {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .size-hero-val {
+    font-size: 20px;
+    font-weight: 800;
+    color: #ffe600;
+    letter-spacing: -0.02em;
+    text-shadow: 0 0 16px rgba(255, 230, 0, 0.3);
+  }
+
+  .size-hero-avg {
+    font-size: 11px;
+  }
+
+  .size-pill-stack {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+
+  .spec-mini-pill {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    padding: 2.5px 7px;
+    border-radius: var(--radius-sm);
+  }
+
+  .pill-k {
+    font-size: 9px;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    font-weight: 600;
+    line-height: 1.1;
+  }
+
+  .pill-v {
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--text-main);
+    line-height: 1.2;
+  }
+
+  .size-breakdown-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    padding-top: 7px;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+  }
+
+  .breakdown-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--text-secondary);
+    font-size: 10.5px;
+  }
+
+  .b-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+
+  .b-dot.dot-yellow {
+    background: #ffe600;
+    box-shadow: 0 0 6px rgba(255, 230, 0, 0.8);
+  }
+
+  .b-dot.dot-cyan {
+    background: #38bdf8;
+    box-shadow: 0 0 6px rgba(56, 189, 248, 0.8);
+  }
+
+  .b-dot.dot-purple {
+    background: #c084fc;
+    box-shadow: 0 0 6px rgba(192, 132, 252, 0.8);
+  }
+
   /* ── Structured Preview Info Box ── */
   .preview-info-box {
     display: flex;
@@ -2221,6 +2754,11 @@
     border: 1px solid rgba(6, 182, 212, 0.3);
   }
 
+  .status-live {
+    background: rgba(244, 63, 94, 0.08);
+    border: 1px solid rgba(244, 63, 94, 0.3);
+  }
+
   .feature-status-icon {
     width: 26px;
     height: 26px;
@@ -2243,6 +2781,13 @@
     color: #38bdf8;
     border: 1px solid rgba(6, 182, 212, 0.35);
     box-shadow: 0 0 10px rgba(6, 182, 212, 0.2);
+  }
+
+  .icon-rose {
+    background: rgba(244, 63, 94, 0.18);
+    color: #fb7185;
+    border: 1px solid rgba(244, 63, 94, 0.35);
+    box-shadow: 0 0 10px rgba(244, 63, 94, 0.2);
   }
 
   .feature-status-body {
@@ -2273,6 +2818,10 @@
     color: #38bdf8;
   }
 
+  .status-live .feature-status-title {
+    color: #fb7185;
+  }
+
   .feature-status-dot.dot-emerald {
     width: 6px;
     height: 6px;
@@ -2290,6 +2839,12 @@
     background: rgba(6, 182, 212, 0.2);
     color: #38bdf8;
     border: 1px solid rgba(6, 182, 212, 0.35);
+  }
+
+  .feature-status-badge.badge-rose {
+    background: rgba(244, 63, 94, 0.2);
+    color: #fda4af;
+    border: 1px solid rgba(244, 63, 94, 0.35);
   }
 
   .feature-status-desc {
@@ -2428,12 +2983,71 @@
     font-weight: 600;
   }
 
+  .tz-sub-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    margin-top: -6px;
+    margin-bottom: 6px;
+    padding: 10px 14px;
+    background: rgba(245, 158, 11, 0.05);
+    border: 1px solid rgba(245, 158, 11, 0.18);
+    border-radius: var(--radius-md, 8px);
+  }
+
+  .tz-sub-info {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    flex: 1;
+  }
+
+  .tz-sub-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #fbbf24;
+  }
+
+  .tz-sub-desc {
+    font-size: 11px;
+    color: var(--text-secondary, #94a3b8);
+    margin: 0;
+    line-height: 1.4;
+  }
+
+  .tz-select {
+    padding: 6px 12px;
+    background: #0d0d12;
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    border-radius: var(--radius-md, 6px);
+    color: #ffffff;
+    font-size: 12px;
+    min-width: 220px;
+    outline: none;
+    cursor: pointer;
+    transition: border-color var(--transition-fast, 0.15s ease);
+  }
+
+  .tz-select:focus {
+    border-color: #f59e0b;
+    box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.2);
+  }
+
   @media (max-width: 900px) {
     .main-layout {
       grid-template-columns: 1fr;
     }
     .preview-column {
       position: static;
+    }
+    .tz-sub-row {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 10px;
     }
   }
 </style>

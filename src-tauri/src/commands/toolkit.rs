@@ -19,6 +19,7 @@ use crate::{
         live_photo,
         motion_photo,
         parser,
+        timezone,
         types::*,
         video_ops,
     },
@@ -197,7 +198,8 @@ pub async fn check_toolkit_conflicts(config: ToolkitConfig) -> Result<Destinatio
                 Err(_) => continue,
             },
         };
-        let time_str = dt.format("%Y-%m-%dT%H-%M-%S").to_string();
+        let localized = timezone::localize_post_time_with_fallback(&dt, post.location.as_ref(), config.adjust_timezone, config.fallback_timezone.as_deref());
+        let time_str = &localized.filename_prefix;
 
         // 1. Singles
         if post.primary.is_some() {
@@ -481,7 +483,8 @@ fn run_toolkit(
                 return;
             }
         };
-        let time_str = dt.format("%Y-%m-%dT%H-%M-%S").to_string();
+        let localized = timezone::localize_post_time_with_fallback(&dt, post.location.as_ref(), config.adjust_timezone, config.fallback_timezone.as_deref());
+        let time_str = &localized.filename_prefix;
 
         let mut prim_out: Option<PathBuf> = None;
         let mut sec_out: Option<PathBuf> = None;
@@ -522,7 +525,7 @@ fn run_toolkit(
                         let ft = filetime::FileTime::from_unix_time(dt.timestamp(), 0);
                         let _ = filetime::set_file_times(&dest, ft, ft);
                         if config.embed_exif {
-                            let _ = exif_writer::write_metadata(&dest, &dt, post.location.as_ref(), post.caption.as_deref());
+                            let _ = exif_writer::write_metadata_full(&dest, &dt, post.location.as_ref(), post.caption.as_deref(), None, config.adjust_timezone, config.fallback_timezone.as_deref());
                         }
                         dest.clone()
                     })
@@ -535,7 +538,7 @@ fn run_toolkit(
                         let ft = filetime::FileTime::from_unix_time(dt.timestamp(), 0);
                         let _ = filetime::set_file_times(&dest, ft, ft);
                         if config.embed_exif && matches!(config.convert_format, OutputFormat::Jpeg) {
-                            if let Err(e) = exif_writer::write_metadata(&dest, &dt, post.location.as_ref(), post.caption.as_deref()) {
+                            if let Err(e) = exif_writer::write_metadata_full(&dest, &dt, post.location.as_ref(), post.caption.as_deref(), None, config.adjust_timezone, config.fallback_timezone.as_deref()) {
                                 emitter.warn(format!("EXIF write error for {}: {}", dest.display(), e));
                             }
                         }
@@ -611,7 +614,8 @@ fn run_toolkit(
                 return;
             }
 
-            let timestamp = dt.format("%Y-%m-%dT%H-%M-%S").to_string();
+            let localized = timezone::localize_post_time_with_fallback(dt, location.as_ref(), config.adjust_timezone, config.fallback_timezone.as_deref());
+            let timestamp = &localized.filename_prefix;
 
             if config.create_combined {
                 let ext = config.convert_format.extension();
@@ -709,7 +713,7 @@ fn run_toolkit(
                 current: done,
                 total: combo_total,
                 percentage: pct,
-                current_file: Some(timestamp),
+                current_file: Some(timestamp.clone()),
             });
         });
     }
@@ -776,7 +780,7 @@ fn combine_and_save(
 
     if p_is_video || s_is_video {
         let video_dest = dest.with_extension("mp4");
-        video_ops::combine_videos_pip(primary, secondary, &video_dest, |_| {})?;
+        video_ops::combine_videos_pip(primary, secondary, &video_dest, PipCorner::TopLeft, |_| {})?;
         let ft = filetime::FileTime::from_unix_time(dt.timestamp(), 0);
         let _ = filetime::set_file_times(&video_dest, ft, ft);
         let _ = video_ops::set_video_metadata(&video_dest, dt);
@@ -784,7 +788,7 @@ fn combine_and_save(
     }
 
     let combined = match config.combine_mode {
-        CombineMode::PictureInPicture => image_ops::combine_pip(primary, secondary)?,
+        CombineMode::PictureInPicture => image_ops::combine_pip(primary, secondary, PipCorner::TopLeft)?,
         CombineMode::SideBySide => image_ops::combine_side_by_side(primary, secondary)?,
     };
     let rgb = combined.to_rgb8();
@@ -794,7 +798,7 @@ fn combine_and_save(
     let _ = filetime::set_file_times(dest, ft, ft);
 
     if config.embed_exif && matches!(config.convert_format, OutputFormat::Jpeg) {
-        let _ = exif_writer::write_metadata(dest, dt, location, caption);
+        let _ = exif_writer::write_metadata_full(dest, dt, location, caption, None, config.adjust_timezone, config.fallback_timezone.as_deref());
     }
     Ok(dest.to_path_buf())
 }

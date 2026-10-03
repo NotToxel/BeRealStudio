@@ -28,11 +28,11 @@
     pickFile,
     checkOfflineGeoDb,
     downloadOfflineGeoDb,
-    setActiveGeoDbTier,
     deleteOfflineGeoDb,
     onDownloadProgress,
+    listCommonTimezones,
   } from '$lib/tauri';
-  import type { HardwareAccelerationInfo } from '$lib/types';
+  import type { HardwareAccelerationInfo, TimezoneOption } from '$lib/types';
   import Cpu from 'lucide-svelte/icons/cpu';
   import Sparkles from 'lucide-svelte/icons/sparkles';
   import RotateCcw from 'lucide-svelte/icons/rotate-ccw';
@@ -52,10 +52,13 @@
   import Clock from 'lucide-svelte/icons/clock';
   import MapPin from 'lucide-svelte/icons/map-pin';
   import Copy from 'lucide-svelte/icons/copy';
+  import Globe from 'lucide-svelte/icons/globe';
   import Bug from 'lucide-svelte/icons/bug';
   import VolumeIcon from '$components/common/VolumeIcon.svelte';
   import Images from 'lucide-svelte/icons/images';
   import Calendar from 'lucide-svelte/icons/calendar';
+
+  let timezones: TimezoneOption[] = [];
   import {
     memoryHeaderSettings,
     globalAudioSettings,
@@ -164,12 +167,22 @@
   }
 
   onMount(() => {
+    listCommonTimezones()
+      .then((tzs) => {
+        timezones = tzs;
+        if (!$toolkitConfig.fallbackTimezone && tzs.length > 0) {
+          const london = tzs.find((t) => t.value === 'Europe/London');
+          $toolkitConfig.fallbackTimezone = london ? london.value : tzs[0].value;
+        }
+      })
+      .catch((e) => console.warn('Failed to list timezones:', e));
+
     // Run diagnostics asynchronously without blocking component lifecycle
     Promise.allSettled([
       !$ffmpegInfo.checked ? detectFfmpeg() : Promise.resolve(null),
       !$exiftoolStore.checked ? detectExiftoolHandler() : Promise.resolve(),
       !$hwInfoStore ? detectHwInfo() : Promise.resolve(),
-      (!$offlineGeoDbStatus?.tiers?.length)
+      !$offlineGeoDbStatus
         ? checkOfflineGeoDb()
             .then((dbStatus) => offlineGeoDbStatus.set(dbStatus))
             .catch((e) => console.warn('Failed to check offline geodb:', e))
@@ -177,7 +190,7 @@
     ]);
   });
 
-  async function handleDownloadTier(tierId: string) {
+  async function handleDownloadGeoDb() {
     isDownloadingGeoDb.set(true);
     const unlisten = await onDownloadProgress((p) => {
       downloadGeoDbProgress.set(p);
@@ -193,7 +206,7 @@
     });
 
     try {
-      await downloadOfflineGeoDb(tierId);
+      await downloadOfflineGeoDb('cities500');
       const status = await checkOfflineGeoDb();
       offlineGeoDbStatus.set(status);
     } catch (e) {
@@ -203,69 +216,15 @@
     }
   }
 
-  async function handleSetActiveTier(tierId: string) {
+  async function handleDeleteGeoDb() {
     try {
-      const status = await setActiveGeoDbTier(tierId);
+      const status = await deleteOfflineGeoDb();
       offlineGeoDbStatus.set(status);
-      showToast(`Active geocoding dataset switched to ${status.activeTier}.`);
-    } catch (e) {
-      showToast(`Switch failed: ${e}`, false);
-    }
-  }
-
-  async function handleDeleteTier(tierId: string) {
-    try {
-      const status = await deleteOfflineGeoDb(tierId);
-      offlineGeoDbStatus.set(status);
-      showToast('Dataset deleted.');
+      showToast('Offline geocoding database deleted.');
     } catch (e) {
       showToast(`Delete failed: ${e}`, false);
     }
   }
-
-  const DEFAULT_SETTINGS_TIERS = [
-    {
-      id: 'cities15000',
-      name: 'Lite',
-      subtitle: 'Major Cities (>15,000 Pop)',
-      minPopulation: 15000,
-      approxCities: '25,000+ Cities',
-      approxDownloadMb: 2.5,
-      isInstalled: false,
-      isActive: false,
-      fileSizeBytes: 0,
-      cityCount: 0,
-      path: '',
-    },
-    {
-      id: 'cities5000',
-      name: 'Standard',
-      subtitle: 'Towns & Cities (>5,000 Pop)',
-      minPopulation: 5000,
-      approxCities: '55,000+ Towns',
-      approxDownloadMb: 4.5,
-      isInstalled: false,
-      isActive: false,
-      fileSizeBytes: 0,
-      cityCount: 0,
-      path: '',
-    },
-    {
-      id: 'cities500',
-      name: 'Ultra Detailed',
-      subtitle: 'Villages & Towns (>500 Pop)',
-      minPopulation: 500,
-      approxCities: '200,000+ Towns & Villages',
-      approxDownloadMb: 12.5,
-      isInstalled: false,
-      isActive: true,
-      fileSizeBytes: 0,
-      cityCount: 0,
-      path: '',
-    },
-  ];
-
-  $: settingsTiers = $offlineGeoDbStatus?.tiers?.length ? $offlineGeoDbStatus.tiers : DEFAULT_SETTINGS_TIERS;
 
   function showToast(msg: string, success = true) {
     statusMessage = msg;
@@ -536,97 +495,85 @@
       </div>
     </div>
 
-    <!-- 3. Offline Reverse Geocoding Datasets -->
+    <!-- 3. Offline Reverse Geocoding Database -->
     <div class="card section-card">
       <div class="card-head">
         <div class="head-title">
           <Database size={18} class="text-amber-400" />
-          <h2 class="title-sm">3. Offline Reverse Geocoding Datasets</h2>
+          <h2 class="title-sm">3. Offline Reverse Geocoding Database</h2>
         </div>
       </div>
 
       <p class="text-secondary text-desc">
-        Download one or multiple GeoNames datasets to enable sub-millisecond reverse geocoding with 100% offline privacy. You can switch active precision tiers at any time.
+        Download the Ultra Detailed GeoNames dataset (200,000+ towns &amp; villages) to enable sub-millisecond reverse geocoding with 100% offline privacy.
       </p>
 
       <div class="tiers-settings-list">
-        {#each settingsTiers as tier}
-          <div class="tier-setting-row card" class:active={tier.isActive}>
-            <div class="tier-setting-left">
-              <div class="tier-setting-icon" class:installed={tier.isInstalled}>
-                {#if tier.isInstalled}
-                  <CheckCircle size={16} class="text-emerald-400" />
-                {:else}
-                  <Download size={16} class="text-muted" />
-                {/if}
-              </div>
-
-              <div class="tier-setting-info">
-                <div class="tier-setting-title-row">
-                  <span class="font-bold text-white text-sm">{tier.name}</span>
-                  {#if tier.isActive}
-                    <span class="badge badge-success font-mono text-xs">Active Dataset</span>
-                  {:else if tier.isInstalled}
-                    <span class="badge badge-info font-mono text-xs">Installed</span>
-                  {/if}
-                </div>
-                <span class="text-xs text-secondary">{tier.subtitle} &bull; {tier.approxCities}</span>
-                <span class="text-xs text-muted font-mono">
-                  {#if tier.isInstalled}
-                    Disk size: {(tier.fileSizeBytes / (1024 * 1024)).toFixed(2)} MB &bull; {tier.cityCount.toLocaleString()} locations loaded
-                  {:else}
-                    Download: ~{tier.approxDownloadMb} MB (uncompressed JSON index)
-                  {/if}
-                </span>
-              </div>
-            </div>
-
-            <div class="tier-setting-actions">
-              {#if tier.isInstalled}
-                {#if !tier.isActive}
-                  <button
-                    type="button"
-                    class="btn btn-secondary btn-xs"
-                    on:click={() => handleSetActiveTier(tier.id)}
-                    disabled={$isDownloadingGeoDb}
-                  >
-                    <span>Set Active</span>
-                  </button>
-                {/if}
-                <button
-                  type="button"
-                  class="btn btn-ghost btn-xs text-muted hover:text-white"
-                  on:click={() => handleDownloadTier(tier.id)}
-                  disabled={$isDownloadingGeoDb}
-                  title="Update or re-download dataset"
-                >
-                  <RefreshCw size={11} class={$isDownloadingGeoDb ? 'animate-spin' : ''} />
-                  <span>Update</span>
-                </button>
-                <button
-                  type="button"
-                  class="btn btn-danger btn-xs"
-                  on:click={() => handleDeleteTier(tier.id)}
-                  disabled={$isDownloadingGeoDb}
-                  title="Delete dataset file from disk"
-                >
-                  <Trash2 size={11} />
-                  <span>Delete</span>
-                </button>
+        <div class="tier-setting-row card" class:active={$offlineGeoDbStatus?.isInstalled}>
+          <div class="tier-setting-left">
+            <div class="tier-setting-icon" class:installed={$offlineGeoDbStatus?.isInstalled}>
+              {#if $offlineGeoDbStatus?.isInstalled}
+                <CheckCircle size={16} class="text-emerald-400" />
               {:else}
-                <button
-                  type="button"
-                  class="btn btn-accent-yellow btn-xs"
-                  on:click={() => handleDownloadTier(tier.id)}
-                  disabled={$isDownloadingGeoDb}
-                >
-                  <Download size={11} />
-                  <span>Download (~{tier.approxDownloadMb} MB)</span>
-                </button>
+                <Download size={16} class="text-muted" />
               {/if}
             </div>
+
+            <div class="tier-setting-info">
+              <div class="tier-setting-title-row">
+                <span class="font-bold text-white text-sm">Ultra Detailed Database (GeoNames)</span>
+                {#if $offlineGeoDbStatus?.isInstalled}
+                  <span class="badge badge-success font-mono text-xs">Installed &amp; Active</span>
+                {:else}
+                  <span class="badge badge-yellow font-mono text-xs">~12.5 MB</span>
+                {/if}
+              </div>
+              <span class="text-xs text-secondary">Villages &amp; Towns (&gt;500 Pop) &bull; 200,000+ Towns &amp; Villages</span>
+              <span class="text-xs text-muted font-mono">
+                {#if $offlineGeoDbStatus?.isInstalled}
+                  Disk size: {(($offlineGeoDbStatus.fileSizeBytes || 0) / (1024 * 1024)).toFixed(2)} MB &bull; Sub-millisecond lookup &bull; 100% Offline
+                {:else}
+                  Download: ~12.5 MB (uncompressed TSV index)
+                {/if}
+              </span>
+            </div>
           </div>
-        {/each}
+
+          <div class="tier-setting-actions">
+            {#if $offlineGeoDbStatus?.isInstalled}
+              <button
+                type="button"
+                class="btn btn-ghost btn-xs text-muted hover:text-white"
+                on:click={handleDownloadGeoDb}
+                disabled={$isDownloadingGeoDb}
+                title="Update or re-download dataset"
+              >
+                <RefreshCw size={11} class={$isDownloadingGeoDb ? 'animate-spin' : ''} />
+                <span>Update</span>
+              </button>
+              <button
+                type="button"
+                class="btn btn-danger btn-xs"
+                on:click={handleDeleteGeoDb}
+                disabled={$isDownloadingGeoDb}
+                title="Delete dataset file from disk"
+              >
+                <Trash2 size={11} />
+                <span>Delete</span>
+              </button>
+            {:else}
+              <button
+                type="button"
+                class="btn btn-accent-yellow btn-xs"
+                on:click={handleDownloadGeoDb}
+                disabled={$isDownloadingGeoDb}
+              >
+                <Download size={11} />
+                <span>Download (~12.5 MB)</span>
+              </button>
+            {/if}
+          </div>
+        </div>
       </div>
 
       {#if $isDownloadingGeoDb}
@@ -634,14 +581,14 @@
           <div class="geo-download-head">
             <div class="geo-download-title-row">
               <Loader2 size={16} class="animate-spin text-amber-400" />
-              <span class="font-bold text-white text-sm">Downloading Geocoding Dataset...</span>
+              <span class="font-bold text-white text-sm">Downloading Ultra Detailed Geocoding Dataset...</span>
             </div>
             <span class="badge badge-yellow font-mono text-xs">
               {$downloadGeoDbProgress ? `${$downloadGeoDbProgress.percentage.toFixed(2)}%` : 'Streaming...'}
             </span>
           </div>
           <p class="text-xs text-secondary">
-            {$downloadGeoDbProgress?.status || 'Connecting to GeoNames server...'}
+            {$downloadGeoDbProgress?.status || 'Connecting to GeoNames server (~12.5 MB)...'}
           </p>
           <div class="geo-download-track">
             <div
@@ -651,6 +598,31 @@
           </div>
         </div>
       {/if}
+
+      <!-- Default Capture Timezone for Photos without GPS -->
+      <div class="setting-item-box" style="margin-top: 14px;">
+        <div class="setting-row">
+          <div class="setting-meta">
+            <div class="setting-title-with-icon">
+              <Globe size={16} class="text-amber-400" />
+              <span class="setting-label">Default Capture Timezone (Missing GPS)</span>
+            </div>
+            <span class="setting-description">
+              Used when photos do not contain GPS coordinates to accurately determine local capture time, Daylight Saving Time (e.g. BST vs GMT, EDT vs EST), and calendar organization.
+            </span>
+          </div>
+          <select
+            class="form-select font-mono"
+            style="min-width: 240px; padding: 7px 12px; background: #0c0c10; border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; color: #fff; cursor: pointer;"
+            bind:value={$toolkitConfig.fallbackTimezone}
+            on:change={handleManualSave}
+          >
+            {#each timezones as tz}
+              <option value={tz.value}>{tz.label}</option>
+            {/each}
+          </select>
+        </div>
+      </div>
     </div>
 
     <!-- 4. Memories & Feed Display Settings -->

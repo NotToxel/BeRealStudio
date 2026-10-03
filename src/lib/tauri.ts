@@ -20,6 +20,10 @@ import type {
   HardwareAccelerationInfo,
   ExplorerData,
   ExportSinglePostOptions,
+  BatchExportOptions,
+  BatchZipExportOptions,
+  BatchExportResult,
+  TimezoneOption,
 } from './types';
 
 export function isTauri(): boolean {
@@ -53,6 +57,18 @@ export async function readMediaFileDataUrl(filePath: string): Promise<string> {
 
 export async function exportSingleMemory(opts: ExportSinglePostOptions): Promise<string> {
   return await safeInvoke<string>('export_single_memory', { opts });
+}
+
+export async function exportSelectedMemories(opts: BatchExportOptions): Promise<BatchExportResult> {
+  return await safeInvoke<BatchExportResult>('export_selected_memories', { opts });
+}
+
+export async function exportSelectedMemoriesZip(opts: BatchZipExportOptions): Promise<BatchExportResult> {
+  return await safeInvoke<BatchExportResult>('export_selected_memories_zip', { opts });
+}
+
+export async function listCommonTimezones(): Promise<TimezoneOption[]> {
+  return await safeInvoke<TimezoneOption[]>('list_common_timezones');
 }
 
 // Processing

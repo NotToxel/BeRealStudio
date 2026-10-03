@@ -5,6 +5,7 @@
   export let label: string;
   export let description: string = '';
   export let tooltip: string = '';
+  export let disabledReason: string = '';
   export let badge: string = '';
   export let icon: any = null;
   export let checked: boolean = false;
@@ -13,15 +14,36 @@
   export let onChange: ((val: boolean) => void) | undefined = undefined;
 
   let showTooltip = false;
+  let popoverEl: HTMLElement | null = null;
 
   function toggle() {
     if (disabled) return;
     checked = !checked;
     if (onChange) onChange(checked);
   }
+
+  function handleInfoClick(e: MouseEvent) {
+    e.stopPropagation();
+    e.preventDefault();
+    showTooltip = !showTooltip;
+  }
+
+  function handleWindowClick(e: MouseEvent) {
+    if (showTooltip && popoverEl && !popoverEl.contains(e.target as Node)) {
+      showTooltip = false;
+    }
+  }
+
+  function handleKeyDown(e: KeyboardEvent) {
+    if (e.key === 'Escape' && showTooltip) {
+      showTooltip = false;
+    }
+  }
 </script>
 
-<div class="toggle-container" class:disabled>
+<svelte:window on:click={handleWindowClick} on:keydown={handleKeyDown} />
+
+<div class="toggle-container" class:disabled class:has-open-tooltip={showTooltip}>
   <div
     class="toggle-left"
     role="button"
@@ -41,14 +63,18 @@
           <span class="badge-mini badge-mini-{accentColor}">{badge}</span>
         {/if}
         {#if tooltip}
-          <div class="info-popover-wrapper">
+          <div
+            class="info-popover-wrapper"
+            bind:this={popoverEl}
+            role="group"
+            on:mouseenter={() => (showTooltip = true)}
+            on:mouseleave={() => (showTooltip = false)}
+          >
             <button
               type="button"
               class="info-btn"
               class:active={showTooltip}
-              on:click|stopPropagation|preventDefault={() => (showTooltip = !showTooltip)}
-              on:mouseenter={() => (showTooltip = true)}
-              on:mouseleave={() => (showTooltip = false)}
+              on:click={handleInfoClick}
               on:focus={() => (showTooltip = true)}
               on:blur={() => (showTooltip = false)}
               aria-label="Information about {label}"
@@ -61,6 +87,12 @@
                 <div class="tooltip-head">
                   <span class="tooltip-title">{label}</span>
                 </div>
+                {#if disabled && disabledReason}
+                  <div class="tooltip-disabled-notice">
+                    <span class="notice-icon">⚠️</span>
+                    <span>{disabledReason}</span>
+                  </div>
+                {/if}
                 <p class="tooltip-desc">{tooltip}</p>
                 <div class="tooltip-arrow"></div>
               </div>
@@ -99,8 +131,25 @@
     position: relative;
   }
 
-  .toggle-container.disabled {
-    opacity: 0.4;
+  .toggle-container.has-open-tooltip {
+    z-index: 400;
+  }
+
+  /* Disabled state: dim individual interactive/text elements rather than container,
+     ensuring the rich-tooltip remains completely opaque, crisp and above other elements */
+  .toggle-container.disabled .toggle-icon-wrap,
+  .toggle-container.disabled .label-text,
+  .toggle-container.disabled .badge-mini,
+  .toggle-container.disabled .desc-text {
+    opacity: 0.45;
+  }
+
+  .toggle-container.disabled .toggle-left {
+    cursor: not-allowed;
+  }
+
+  .toggle-container.disabled .switch-btn {
+    opacity: 0.35;
     cursor: not-allowed;
   }
 
@@ -216,6 +265,8 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    cursor: default;
+    z-index: 10;
   }
 
   .info-btn {
@@ -224,17 +275,25 @@
     justify-content: center;
     background: transparent;
     border: none;
-    cursor: pointer;
+    cursor: pointer !important;
     color: var(--text-muted);
     padding: 2px 4px;
     border-radius: 4px;
     transition: all var(--transition-fast);
+    opacity: 0.85;
+    pointer-events: auto !important;
   }
 
   .info-btn:hover,
   .info-btn.active {
     color: #ffffff;
-    background: rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.14);
+    opacity: 1;
+  }
+
+  .toggle-container.disabled .info-btn {
+    cursor: pointer !important;
+    pointer-events: auto !important;
   }
 
   .rich-tooltip {
@@ -242,13 +301,15 @@
     bottom: calc(100% + 8px);
     left: 50%;
     transform: translateX(-50%);
-    width: 260px;
+    width: 290px;
+    max-width: calc(100vw - 32px);
     background: #14141c;
     border: 1px solid var(--border-medium);
-    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.7);
+    box-shadow: 0 14px 40px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(255, 255, 255, 0.06);
     border-radius: var(--radius-md);
     padding: 10px 12px;
-    z-index: 300;
+    z-index: 1000;
+    opacity: 1 !important;
     pointer-events: auto;
     animation: tooltipFade 0.15s ease-out;
   }
@@ -263,6 +324,27 @@
     font-size: 12px;
     font-weight: 700;
     color: #ffffff;
+  }
+
+  .tooltip-disabled-notice {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    background: rgba(245, 158, 11, 0.14);
+    border: 1px solid rgba(245, 158, 11, 0.4);
+    border-radius: 4px;
+    padding: 5px 8px;
+    margin-bottom: 7px;
+    font-size: 11px;
+    font-weight: 500;
+    color: #fcd34d;
+    line-height: 1.35;
+  }
+
+  .tooltip-disabled-notice .notice-icon {
+    font-size: 11px;
+    line-height: 1.35;
+    flex-shrink: 0;
   }
 
   .tooltip-desc {

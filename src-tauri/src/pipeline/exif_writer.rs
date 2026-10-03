@@ -160,9 +160,34 @@ pub fn write_metadata_exiftool(
     is_video: bool,
     apple_asset_id: Option<&str>,
 ) -> Result<()> {
-    let date_str = datetime.format("%Y:%m:%d %H:%M:%S").to_string();
-    let date_sub_str = datetime.format("%Y:%m:%d %H:%M:%S%.3f").to_string();
-    let tz_str = datetime.format("%:z").to_string();
+    write_metadata_exiftool_with_options(
+        exiftool_path,
+        path,
+        datetime,
+        location,
+        caption,
+        is_video,
+        apple_asset_id,
+        true,
+        None,
+    )
+}
+
+pub fn write_metadata_exiftool_with_options(
+    exiftool_path: &Path,
+    path: &Path,
+    datetime: &DateTime<Utc>,
+    location: Option<&Location>,
+    caption: Option<&str>,
+    is_video: bool,
+    apple_asset_id: Option<&str>,
+    adjust_timezone: bool,
+    fallback_timezone: Option<&str>,
+) -> Result<()> {
+    let localized = crate::pipeline::timezone::localize_post_time_with_fallback(datetime, location, adjust_timezone, fallback_timezone);
+    let date_str = &localized.exif_date_str;
+    let date_sub_str = &localized.exif_date_sub_str;
+    let tz_str = &localized.offset_str;
 
     let mut cmd = silent_command(exiftool_path);
     cmd.arg("-overwrite_original")
@@ -246,7 +271,7 @@ pub fn write_metadata(
     location: Option<&Location>,
     caption: Option<&str>,
 ) -> Result<()> {
-    write_metadata_with_apple_id(path, datetime, location, caption, None)
+    write_metadata_full(path, datetime, location, caption, None, true, None)
 }
 
 /// Write combined EXIF (with optional Apple MakerNote asset identifier) and IPTC metadata in-place.
@@ -257,6 +282,19 @@ pub fn write_metadata_with_apple_id(
     caption: Option<&str>,
     apple_asset_id: Option<&str>,
 ) -> Result<()> {
+    write_metadata_full(path, datetime, location, caption, apple_asset_id, true, None)
+}
+
+/// Write full metadata with explicit adjust_timezone parameter and optional fallback timezone.
+pub fn write_metadata_full(
+    path: &Path,
+    datetime: &DateTime<Utc>,
+    location: Option<&Location>,
+    caption: Option<&str>,
+    apple_asset_id: Option<&str>,
+    adjust_timezone: bool,
+    fallback_timezone: Option<&str>,
+) -> Result<()> {
     let is_video = path
         .extension()
         .map(|e| e.eq_ignore_ascii_case("mp4") || e.eq_ignore_ascii_case("mov"))
@@ -265,7 +303,7 @@ pub fn write_metadata_with_apple_id(
     // ExifTool cannot create an Apple MakerNote in a normal JPEG.
     if apple_asset_id.is_none() {
         if let Some(exiftool) = detect_exiftool() {
-            return write_metadata_exiftool(&exiftool, path, datetime, location, caption, is_video, None);
+            return write_metadata_exiftool_with_options(&exiftool, path, datetime, location, caption, is_video, None, adjust_timezone, fallback_timezone);
         }
     }
 
@@ -282,7 +320,7 @@ pub fn write_metadata_with_apple_id(
 
     // 1. Build and set EXIF APP1 (with Apple MakerNote if asset ID provided)
     let dimensions = image::image_dimensions(path).ok();
-    let exif_bytes = build_exif_bytes_with_dimensions(datetime, location, caption, apple_asset_id, dimensions);
+    let exif_bytes = build_exif_bytes_with_dimensions(datetime, location, caption, apple_asset_id, dimensions, adjust_timezone, fallback_timezone);
     jpeg.set_exif(Some(exif_bytes.into()));
 
     // 2. Build and inject IPTC APP13
@@ -671,7 +709,7 @@ fn build_exif_bytes_with_apple_id(
     description: Option<&str>,
     apple_asset_id: Option<&str>,
 ) -> Vec<u8> {
-    build_exif_bytes_with_dimensions(datetime, location, description, apple_asset_id, None)
+    build_exif_bytes_with_dimensions(datetime, location, description, apple_asset_id, None, true, None)
 }
 
 fn build_exif_bytes_with_dimensions(
@@ -680,14 +718,22 @@ fn build_exif_bytes_with_dimensions(
     description: Option<&str>,
     apple_asset_id: Option<&str>,
     dimensions: Option<(u32, u32)>,
+    adjust_timezone: bool,
+    fallback_timezone: Option<&str>,
 ) -> Vec<u8> {
     let mut writer = ExifWriter::new();
-    let date_str = datetime.format("%Y:%m:%d %H:%M:%S").to_string();
+    let localized = crate::pipeline::timezone::localize_post_time_with_fallback(datetime, location, adjust_timezone, fallback_timezone);
+    let date_str = &localized.exif_date_str;
+    let offset_str = &localized.offset_str;
 
-    // Standard EXIF Date Tags
-    writer.add_ascii_ifd0(0x0132, &date_str); // DateTime
-    writer.add_ascii_exif(0x9003, &date_str); // DateTimeOriginal
-    writer.add_ascii_exif(0x9004, &date_str); // CreateDate
+    // Standard EXIF Date Tags (written with local capture time)
+    writer.add_ascii_ifd0(0x0132, date_str); // DateTime
+    writer.add_ascii_exif(0x9003, date_str); // DateTimeOriginal
+    writer.add_ascii_exif(0x9004, date_str); // CreateDate
+    // Standard EXIF 2.31 Timezone Offset Tags
+    writer.add_ascii_exif(0x9010, offset_str); // OffsetTime
+    writer.add_ascii_exif(0x9011, offset_str); // OffsetTimeOriginal
+    writer.add_ascii_exif(0x9012, offset_str); // OffsetTimeDigitized
     writer.add_resolution();
     writer.add_undefined_exif(0x9000, b"0232"); // ExifVersion
     writer.add_undefined_exif(0x9101, &[1, 2, 3, 0]); // ComponentsConfiguration
@@ -742,6 +788,17 @@ mod tests {
         let bytes = build_exif_bytes(&dt, Some(&loc), Some("Sunset in Paris"));
         assert!(bytes.starts_with(b"II*\0"));
         assert!(bytes.len() > 100);
+    }
+
+    #[test]
+    fn test_build_exif_includes_bst_timezone_offset_tags() {
+        // London during summer: June 18, 2024 at 12:00:00 UTC -> 13:00:00 BST (+01:00)
+        let dt = Utc.with_ymd_and_hms(2024, 6, 18, 12, 0, 0).unwrap();
+        let loc = Location { latitude: 51.5074, longitude: -0.1278 };
+        let bytes = build_exif_bytes(&dt, Some(&loc), Some("London summer"));
+        let bytes_str = String::from_utf8_lossy(&bytes);
+        assert!(bytes_str.contains("2024:06:18 13:00:00"), "DateTimeOriginal should be 13:00 BST");
+        assert!(bytes_str.contains("+01:00"), "OffsetTime should be +01:00 for BST");
     }
 
     #[test]

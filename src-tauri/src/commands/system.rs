@@ -56,6 +56,13 @@ pub async fn list_system_fonts() -> Result<Vec<FontInfo>, String> {
     Ok(get_system_fonts())
 }
 
+pub use crate::pipeline::timezone::TimezoneOption;
+
+#[tauri::command]
+pub fn list_common_timezones() -> Vec<TimezoneOption> {
+    crate::pipeline::timezone::get_common_timezones()
+}
+
 #[tauri::command]
 pub async fn cancel_job(job_id: String, state: State<'_, AppState>) -> Result<bool, String> {
     Ok(state.cancel_job(&job_id))
@@ -273,3 +280,4 @@ pub async fn cleanup_cancelled_output(path: String) -> Result<(), String> {
     }
     Ok(())
 }
+

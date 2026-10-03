@@ -278,38 +278,14 @@ pub fn get_geodata_path(app: &AppHandle, tier: &str) -> Result<PathBuf> {
     Ok(dir.join(filename))
 }
 
-pub fn get_active_tier(app: &AppHandle) -> String {
-    if let Ok(dir) = get_geodata_dir(app) {
-        let active_file = dir.join("active_tier.txt");
-        if active_file.exists() {
-            if let Ok(content) = std::fs::read_to_string(&active_file) {
-                let trimmed = content.trim();
-                if ["cities15000", "cities5000", "cities500"].contains(&trimmed) {
-                    return trimmed.to_string();
-                }
-            }
-        }
-        // Fallback: pick largest installed tier on disk
-        for candidate in ["cities500", "cities5000", "cities15000"] {
-            if let Ok(p) = get_geodata_path(app, candidate) {
-                if p.exists() {
-                    return candidate.to_string();
-                }
-            }
-        }
-    }
+pub fn get_active_tier(_app: &AppHandle) -> String {
     "cities500".to_string()
 }
 
-pub fn set_active_tier_file(app: &AppHandle, tier: &str) -> Result<()> {
-    let dir = get_geodata_dir(app)?;
-    let active_file = dir.join("active_tier.txt");
-    std::fs::write(&active_file, tier)?;
-    
-    // Switch in-memory grid
-    let target_path = get_geodata_path(app, tier)?;
+pub fn set_active_tier_file(app: &AppHandle, _tier: &str) -> Result<()> {
+    let target_path = get_geodata_path(app, "cities500")?;
     if target_path.exists() {
-        load_spatial_grid(app, Some(tier))?;
+        load_spatial_grid(app, Some("cities500"))?;
     } else if let Ok(mut g) = spatial_grid_store().lock() {
         *g = None;
     }
@@ -320,22 +296,6 @@ pub fn set_active_tier_file(app: &AppHandle, tier: &str) -> Result<()> {
 pub fn check_offline_geodb_status(app: &AppHandle) -> OfflineGeoDbStatus {
     let active_tier = get_active_tier(app);
     let tier_defs = [
-        (
-            "cities15000",
-            "Lite",
-            "Major Cities (>15,000 Pop)",
-            15_000,
-            "25,000+ Cities",
-            2.5f32,
-        ),
-        (
-            "cities5000",
-            "Standard",
-            "Towns & Cities (>5,000 Pop)",
-            5_000,
-            "55,000+ Towns",
-            4.5f32,
-        ),
         (
             "cities500",
             "Ultra Detailed",
@@ -416,32 +376,19 @@ pub fn delete_offline_geodb_file(app: &AppHandle, tier: Option<String>) -> Resul
     if let Some(t) = tier {
         let path = get_geodata_path(app, &t)?;
         if path.exists() {
-            std::fs::remove_file(&path)?;
+            let _ = std::fs::remove_file(&path);
         }
-        let active = get_active_tier(app);
-        if active == t {
-            // Find another installed tier
-            for candidate in ["cities500", "cities5000", "cities15000"] {
-                if let Ok(p) = get_geodata_path(app, candidate) {
-                    if p.exists() {
-                        let _ = set_active_tier_file(app, candidate);
-                        break;
-                    }
-                }
+    }
+    // Delete all database files
+    for candidate in ["cities500", "cities5000", "cities15000"] {
+        if let Ok(p) = get_geodata_path(app, candidate) {
+            if p.exists() {
+                let _ = std::fs::remove_file(&p);
             }
         }
-    } else {
-        // Delete all
-        for candidate in ["cities500", "cities5000", "cities15000"] {
-            if let Ok(p) = get_geodata_path(app, candidate) {
-                if p.exists() {
-                    let _ = std::fs::remove_file(&p);
-                }
-            }
-        }
-        if let Ok(mut g) = spatial_grid_store().lock() {
-            *g = None;
-        }
+    }
+    if let Ok(mut g) = spatial_grid_store().lock() {
+        *g = None;
     }
     clear_cache();
     Ok(())
@@ -499,27 +446,15 @@ pub fn load_spatial_grid(app: &AppHandle, tier: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-pub async fn download_offline_geodb_stream(app: AppHandle, tier: Option<String>) -> Result<()> {
-    let target_tier = tier.unwrap_or_else(|| get_active_tier(&app));
-    let (url, txt_filename, approx_bytes) = match target_tier.as_str() {
-        "cities15000" => (
-            "https://download.geonames.org/export/dump/cities15000.zip",
-            "cities15000.txt",
-            2_600_000u64,
-        ),
-        "cities5000" => (
-            "https://download.geonames.org/export/dump/cities5000.zip",
-            "cities5000.txt",
-            4_700_000u64,
-        ),
-        _ => (
-            "https://download.geonames.org/export/dump/cities500.zip",
-            "cities500.txt",
-            12_800_000u64,
-        ),
-    };
+pub async fn download_offline_geodb_stream(app: AppHandle, _tier: Option<String>) -> Result<()> {
+    let target_tier = "cities500";
+    let (url, txt_filename, approx_bytes) = (
+        "https://download.geonames.org/export/dump/cities500.zip",
+        "cities500.txt",
+        12_800_000u64,
+    );
 
-    let target_txt_path = get_geodata_path(&app, &target_tier)?;
+    let target_txt_path = get_geodata_path(&app, target_tier)?;
     let temp_zip_path = target_txt_path.with_extension("zip.tmp");
 
     let client = reqwest::Client::builder()
@@ -539,7 +474,7 @@ pub async fn download_offline_geodb_stream(app: AppHandle, tier: Option<String>)
             total_bytes: total_size,
             percentage: 95.0,
             speed_mbps: 0.0,
-            status: format!("Extracting & indexing {} dataset...", target_tier),
+            status: "Extracting & indexing Ultra Detailed offline dataset...".to_string(),
         },
     );
 
