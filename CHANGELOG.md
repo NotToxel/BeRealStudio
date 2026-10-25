@@ -2,6 +2,30 @@
 
 This page highlights changes people will notice when using BeReal Studio. For the full story behind a release, see its [release notes](docs/releases/).
 
+## 2.7.1 — Multi-selection, parallel batch export & local timezone attribution
+
+### Select and export memories in bulk
+
+- **Multi-Selection Dock:** Select multiple memories across your gallery or calendar. A floating dock at the bottom displays selected counts with instant actions to Export Selection, Export as ZIP, Adjust Timezones, or create recaps.
+- **Visual Shift-Range Selection:** Hold Shift and hover over photo cards or calendar dates to see real-time range previews with blue selection or rose deselection highlights and count badges (`+ Select X photos` / `- Deselect X photos`).
+- **Parallel Batch Export Engine:** Multi-threaded parallel processing powered by Rayon. Batch export selected memories in Picture-in-Picture, Side-by-Side, Primary only, Secondary only, BTS clip, Motion Photo, or Apple Live Photo formats directly to a destination directory or compressed ZIP archive.
+- **Customizable Picture-in-Picture Corner:** In individual and batch exports, choose which corner the secondary camera inset appears in (Top-Left, Top-Right, Bottom-Left, or Bottom-Right). Bulk archive processing in Toolkit remains faithfully locked to native BeReal Top-Left positioning.
+- **Clean File Naming:** Saved Picture-in-Picture images and videos now default to `YYYY-MM-DD_combined.<ext>` without redundant suffixes.
+
+### Authentic capture times and timezone attribution
+
+- **Location-Based Timezone Attribution:** High-performance offline reverse geocoding matches GPS coordinates to exact IANA timezones and local Daylight Saving Time rules (e.g. BST vs GMT, EDT vs EST). Capture dates and times accurately reflect the local wall-clock time where the BeReal was taken.
+- **EXIF Timezone Metadata:** Automatically embeds `OffsetTime`, `OffsetTimeOriginal`, and `OffsetTimeDigitized` tags into exported JPEGs.
+- **Unified TimezonePicker:** A reusable, searchable dropdown component with quick-selection pills for popular international hubs (London, New York, Tokyo, Paris, Sydney, Los Angeles, UTC). Integrated into Settings, ToolkitConfig fallback, and Batch Export modals.
+
+### Smarter filtering and navigation
+
+- **Inverted Filter Toggles:** Quickly find photos lacking specific attributes (*No Location*, *No BTS*, *No Caption*, or *Photos Only*) directly in the filter bar without clearing other search parameters.
+- **Calendar & Grid Selection Parity:** Selecting or deselecting a date on the calendar selects or deselects all matching posts for that day. When filters match memories in another month, the calendar automatically jumps to the latest matching month.
+- **Context Menu Actions:** Right-click any memory card or calendar day to toggle its selection, export the current batch, or update timezones.
+
+[Read the complete v2.7.1 release notes](docs/releases/v2.7.1.md) · [See all changes since v2.6.0](https://github.com/NotToxel/BeRealStudio/compare/v2.6.0...v2.7.1)
+
 ## 2.6.0 — Memories across the map
 
 ### Find memories by place
