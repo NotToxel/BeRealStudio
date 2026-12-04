@@ -230,6 +230,10 @@ export function loadDemoActiveJobs() {
   activeJobs.set(mockJobs);
 }
 
+function demoPortrait(photo: string, width: number): string {
+  return `https://images.unsplash.com/${photo}?w=${width}&h=${width * 4 / 3}&auto=format&fit=crop&q=80`;
+}
+
 export function loadDemoExplorer() {
   const demoMemories: ExplorerMemory[] = [
     {
@@ -251,9 +255,11 @@ export function loadDemoExplorer() {
       locationName: 'London, United Kingdom',
       city: 'London',
       country: 'United Kingdom',
-      primaryPath: 'https://images.unsplash.com/photo-1517694712202-14dd9538aa97?w=600&auto=format&fit=crop&q=80',
-      secondaryPath: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=300&auto=format&fit=crop&q=80',
+      primaryPath: demoPortrait('photo-1517694712202-14dd9538aa97', 600),
+      secondaryPath: demoPortrait('photo-1534528741775-53994a69daeb', 300),
       btsPath: undefined,
+      width: 600,
+      height: 800,
       isVideo: false,
     },
     {
@@ -275,9 +281,11 @@ export function loadDemoExplorer() {
       locationName: 'Tower Bridge, United Kingdom',
       city: 'London',
       country: 'United Kingdom',
-      primaryPath: 'https://images.unsplash.com/photo-1513635269975-59663e0ac1ad?w=600&auto=format&fit=crop&q=80',
-      secondaryPath: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=300&auto=format&fit=crop&q=80',
+      primaryPath: demoPortrait('photo-1513635269975-59663e0ac1ad', 600),
+      secondaryPath: demoPortrait('photo-1507003211169-0a1dd7228f2d', 300),
       btsPath: undefined,
+      width: 600,
+      height: 800,
       isVideo: false,
     },
     {
@@ -299,9 +307,11 @@ export function loadDemoExplorer() {
       locationName: 'Paris, France',
       city: 'Paris',
       country: 'France',
-      primaryPath: 'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?w=600&auto=format&fit=crop&q=80',
-      secondaryPath: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=300&auto=format&fit=crop&q=80',
+      primaryPath: demoPortrait('photo-1555396273-367ea4eb4db5', 600),
+      secondaryPath: demoPortrait('photo-1500648767791-00dcc994a43e', 300),
       btsPath: undefined,
+      width: 600,
+      height: 800,
       isVideo: false,
     },
     {
@@ -323,9 +333,11 @@ export function loadDemoExplorer() {
       locationName: 'Central Park, New York, United States',
       city: 'New York',
       country: 'United States',
-      primaryPath: 'https://images.unsplash.com/photo-1470240731273-7821a6eeb6bd?w=600&auto=format&fit=crop&q=80',
-      secondaryPath: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=300&auto=format&fit=crop&q=80',
+      primaryPath: demoPortrait('photo-1470240731273-7821a6eeb6bd', 600),
+      secondaryPath: demoPortrait('photo-1534528741775-53994a69daeb', 300),
       btsPath: undefined,
+      width: 600,
+      height: 800,
       isVideo: false,
     },
     {
@@ -347,9 +359,11 @@ export function loadDemoExplorer() {
       locationName: 'Carcavelos, Portugal',
       city: 'Carcavelos',
       country: 'Portugal',
-      primaryPath: 'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=600&auto=format&fit=crop&q=80',
-      secondaryPath: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=300&auto=format&fit=crop&q=80',
+      primaryPath: demoPortrait('photo-1507525428034-b723cf961d3e', 600),
+      secondaryPath: demoPortrait('photo-1507003211169-0a1dd7228f2d', 300),
       btsPath: undefined,
+      width: 600,
+      height: 800,
       isVideo: false,
     },
   ];

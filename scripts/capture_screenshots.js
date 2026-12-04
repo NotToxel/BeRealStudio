@@ -53,6 +53,11 @@ async function isServerRunning(url) {
 }
 
 async function main() {
+  const requested = process.argv.slice(2);
+  const views = requested.length ? VIEWS.filter((view) => requested.includes(view.name)) : VIEWS;
+  if (requested.some((name) => !VIEWS.some((view) => view.name === name))) {
+    throw new Error('Unknown showcase screenshot filename.');
+  }
   console.log('\n📸 [BeReal Studio] Launching Automated Screenshot Capture Suite...\n');
 
   if (!fs.existsSync(SCREENSHOT_DIR)) {
@@ -102,12 +107,12 @@ async function main() {
   page.on('pageerror', (err) => console.log('   [PAGE ERROR]:', err.message));
   let captured = 0;
 
-  for (let i = 0; i < VIEWS.length; i++) {
-    const item = VIEWS[i];
+  for (let i = 0; i < views.length; i++) {
+    const item = views[i];
     const outPath = path.resolve(SCREENSHOT_DIR, item.name);
     const targetUrl = `${baseUrl}?demo=1&view=${item.view}`;
 
-    console.log(`[${i + 1}/${VIEWS.length}] Capturing ${item.label} (${item.name})...`);
+    console.log(`[${i + 1}/${views.length}] Capturing ${item.label} (${item.name})...`);
 
     try {
       await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
@@ -129,11 +134,30 @@ async function main() {
         if (!clicked) throw new Error(`Could not find ${item.tab} tab`);
         await page.waitForSelector('.explorer-view-stage.is-active .day-cell.has-memory', { timeout: 8000 });
       }
-      await page.waitForFunction(() => [...document.images]
-        .filter((img) => img.getBoundingClientRect().width > 0)
-        .every((img) => img.complete && img.naturalWidth > 0), { timeout: 15000 }).catch(() => {});
       if (item.tab === 'Calendar') {
-        await page.evaluate(() => document.getElementById('calendar-day-2024-08-22')?.scrollIntoView({ block: 'center' }));
+        await page.evaluate(() => {
+          const calendar = document.querySelector('.explorer-view-stage.is-active .calendar-view-container');
+          const firstMemory = calendar?.querySelector('.day-cell.has-memory');
+          const header = calendar?.querySelector('.calendar-sticky-topbar');
+          if (!calendar || !firstMemory || !header) throw new Error('Could not frame the populated calendar weeks.');
+          calendar.scrollTop += firstMemory.getBoundingClientRect().top - header.getBoundingClientRect().bottom - 12;
+        });
+      }
+      if (item.view === 'memories') {
+        await page.waitForFunction(() => {
+          const frames = [...document.querySelectorAll('.explorer-view-stage.is-active .bereal-frame-container')];
+          return frames.length === 5 && frames.every((frame) => {
+            const preview = frame.querySelector('.photo-preview');
+            const photo = preview?.querySelector('img');
+            const { width, height } = frame.getBoundingClientRect();
+            return preview?.getAttribute('aria-busy') === 'false' && photo?.complete &&
+              photo.naturalWidth > 0 && Math.abs(width / height - 0.75) < 0.02;
+          });
+        }, { timeout: 30000 });
+      } else {
+        await page.waitForFunction(() => [...document.images]
+          .filter((img) => img.getBoundingClientRect().width > 0)
+          .every((img) => img.complete && img.naturalWidth > 0), { timeout: 15000 }).catch(() => {});
       }
       await new Promise((res) => setTimeout(res, 1200));
 
@@ -158,8 +182,8 @@ async function main() {
     }
   }
 
-  if (captured !== VIEWS.length) throw new Error(`Captured ${captured} of ${VIEWS.length} showcase screenshots.`);
-  console.log(`\n🎉 All ${VIEWS.length} showcase screenshots successfully captured into docs/screenshots/!\n`);
+  if (captured !== views.length) throw new Error(`Captured ${captured} of ${views.length} showcase screenshots.`);
+  console.log(`\n🎉 All ${views.length} showcase screenshots successfully captured into docs/screenshots/!\n`);
 }
 
 main().catch((error) => { console.error(error); process.exitCode = 1; });

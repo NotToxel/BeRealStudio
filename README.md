@@ -60,7 +60,7 @@ BeReal Studio is engineered with native Rust algorithms to minimize dependencies
 
 | 📍 Photo pins on the map | 🖼️ Gallery for a busy place |
 |:---:|:---:|
-| ![Memories map with photo pins](docs/screenshots/07_memories_map_detail.png) | ![Map gallery for a busy location](docs/screenshots/08_memories_map_dense_gallery.png) |
+| ![Detailed London map with a photo pin](docs/screenshots/07_memories_map_detail.png) | ![Map gallery for a busy location](docs/screenshots/08_memories_map_dense_gallery.png) |
 
 ![Memories map density](docs/screenshots/09_memories_map_density.png)
 

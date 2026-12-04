@@ -10,7 +10,7 @@ This page highlights changes people will notice when using BeReal Studio. For th
 - Follow running jobs on Home and find completed outputs and warnings in Activity. Choose whether to keep generated files when cancelling a Photo Toolkit job.
 - Recap font sizes, timezone choices, and Memories selection controls are easier to use.
 
-[Read the complete v2.8.0 release notes](docs/releases/v2.8.0.md) · [See all changes since v2.6.0](https://github.com/NotToxel/BeRealStudio/compare/v2.6.0...v2.8.0)
+[Read the complete v2.8.0 release notes](docs/releases/v2.8.0.md) · [See all changes since v2.7.1](https://github.com/NotToxel/BeRealStudio/compare/v2.7.1...v2.8.0)
 
 ## 2.7.1 — Multi-selection, parallel batch export & local timezone attribution
 

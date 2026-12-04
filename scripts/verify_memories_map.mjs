@@ -10,23 +10,30 @@ const browserPath = [
 
 if (!browserPath) throw new Error('Edge or Chrome is required for the map smoke check.');
 
+// Optional. Supply the key through the capture runner's environment.
+const mapTilerKey = process.env.MAPTILER_API_KEY?.trim();
+const redactKey = (text) => mapTilerKey
+  ? text.replaceAll(mapTilerKey, '[redacted]').replaceAll(encodeURIComponent(mapTilerKey), '[redacted]')
+  : text;
+
 const browser = await puppeteer.launch({ executablePath: browserPath, headless: true, args: ['--no-sandbox'] });
 try {
   const baseUrl = process.env.MAP_VERIFY_BASE_URL || 'http://127.0.0.1:1420';
   const page = await browser.newPage();
+  page.setDefaultTimeout(60000);
   await page.setViewport({ width: 1280, height: 840, deviceScaleFactor: 2 });
   const errors = [];
-  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('pageerror', (error) => errors.push(redactKey(error.message)));
   page.on('console', (message) => {
     const text = message.text();
     // The browser demo has no native timezone command.
     if (message.type() === 'error' && !text.includes("[Tauri Mock] Command 'list_common_timezones' called outside Tauri runtime.")) {
-      errors.push(text);
+      errors.push(redactKey(text));
     }
   });
   page.on('requestfailed', (request) => { if (request.url().includes('world-countries')) errors.push(`World data request failed: ${request.failure()?.errorText}`); });
-  await page.goto(`${baseUrl}/?demo=1&view=memories`, { waitUntil: 'networkidle2' });
-  await page.waitForSelector('.segment-btn', { timeout: 10000 });
+  await page.goto(`${baseUrl}/?demo=1&view=memories`, { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('.segment-btn');
   const clickedMap = await page.evaluate(() => {
     const button = [...document.querySelectorAll('button.segment-btn')].find((element) => element.textContent?.trim() === 'Map');
     button?.click();
@@ -118,7 +125,8 @@ try {
   await page.evaluate(() => document.querySelector('.group-gallery .gallery-card')?.click());
   const feedOpened = await page.evaluate(() => Boolean(document.querySelector('.feed-modal-backdrop')));
   if (!feedOpened) throw new Error('Selected map memory did not open the feed.');
-  await page.goto(`${baseUrl}/?demo=1&view=memories`, { waitUntil: 'networkidle2' });
+  await page.goto(`${baseUrl}/?demo=1&view=memories`, { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('.segment-btn');
   await page.evaluate(() => [...document.querySelectorAll('button.segment-btn')].find((element) => element.textContent?.trim() === 'Map')?.click());
   await page.waitForSelector('.memory-map-cluster');
   await page.evaluate(() => document.querySelector('.memory-map-cluster')?.click());
@@ -133,8 +141,9 @@ try {
     wheelSamples.push(await page.evaluate(() => ({ pins: document.querySelectorAll('.memory-map-pin').length, clusters: document.querySelectorAll('.memory-map-cluster').length })));
   }
   if (!wheelSamples.every((sample) => sample.clusters >= 1)) throw new Error(`Photo cluster disappeared while scrolling: ${JSON.stringify(wheelSamples)}`);
-  await page.goto(`${baseUrl}/?demo=1&view=memories`, { waitUntil: 'networkidle2' });
+  await page.goto(`${baseUrl}/?demo=1&view=memories`, { waitUntil: 'domcontentloaded' });
   const countriesLoaded = page.waitForResponse((response) => response.url().endsWith('/world-countries.geojson') && (response.ok() || response.status() === 304));
+  await page.waitForSelector('.segment-btn');
   await page.evaluate(() => [...document.querySelectorAll('button.segment-btn')].find((element) => element.textContent?.trim() === 'Map')?.click());
   await (await countriesLoaded).buffer();
   await page.waitForSelector('.maplibregl-canvas');
@@ -203,6 +212,32 @@ try {
   await page.screenshot({ path: denseScreenshot });
   await page.evaluate(() => document.querySelector('.show-more')?.click());
   if (await page.evaluate(() => document.querySelectorAll('.group-gallery .gallery-card').length) !== 80) throw new Error('Dense gallery pagination failed.');
+  if (mapTilerKey) {
+    await page.goto(`${baseUrl}/?demo=1&view=memories`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.segment-btn');
+    await page.evaluate(() => [...document.querySelectorAll('button.segment-btn')].find((button) => button.textContent?.trim() === 'Map')?.click());
+    await page.waitForSelector('.memory-map-cluster');
+    await page.click('button[title="Map detail settings"]');
+    await page.type('#maptiler-key', mapTilerKey);
+    await page.evaluate(() => [...document.querySelectorAll('.settings-buttons button')]
+      .find((button) => button.textContent?.trim() === 'Use detailed map')?.click());
+    await page.waitForFunction(() => document.querySelector('button[title="Map detail settings"]')
+      ?.textContent?.includes('Detailed map') &&
+      document.querySelector('.maplibregl-ctrl-attrib-inner')?.textContent?.includes('MapTiler'));
+    const streetTile = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      const tile = url.pathname.match(/^\/tiles\/[^/]+\/(\d+)\/\d+\/\d+(?:\.[a-z]+)?$/);
+      return response.ok() && url.hostname === 'api.maptiler.com' && Number(tile?.[1]) >= 14;
+    });
+    await page.click('.map-results .result-row');
+    await streetTile;
+    await page.waitForNetworkIdle({ idleTime: 1000 });
+    await page.waitForSelector('.memory-map-pin.is-focused');
+    await page.evaluate(() => {
+      document.querySelector('.maplibregl-ctrl-attrib:not(.maplibregl-compact-show) .maplibregl-ctrl-attrib-button')?.click();
+    });
+    await page.screenshot({ path: detailScreenshot });
+  }
   console.log(JSON.stringify({ result, thumbnailLayout, transitionSamples, wheelSamples, expanded, mapPinLayout, markerBeforePan, markerAfterPan, selected, feedOpened, clusterGalleryCount, countries, cities, suburbs, denseGallery, screenshot, detailScreenshot, denseScreenshot, densityScreenshot, errors }, null, 2));
 } finally {
   await browser.close();
