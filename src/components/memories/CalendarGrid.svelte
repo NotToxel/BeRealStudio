@@ -617,6 +617,7 @@
               <DualCameraFrame
                 primarySrc={primaryPost.primaryPath}
                 secondarySrc={primaryPost.secondaryPath}
+                primaryAspect={primaryPost.width && primaryPost.height ? primaryPost.width / primaryPost.height : undefined}
                 btsSrc={primaryPost.btsPath}
                 isVideo={primaryPost.isVideo}
                 alt="BeReal {primaryPost.dateFormatted}"

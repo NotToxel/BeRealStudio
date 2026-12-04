@@ -297,11 +297,22 @@ BeRealStudio/
 
 **BeReal Studio** is authored and maintained by **[NotToxel](https://github.com/NotToxel)** ([GitHub Repository](https://github.com/NotToxel/BeRealStudio)).
 
-It unifies, rewrites, and modernizes the core capabilities of three pioneer open-source projects into a single, high-performance desktop application:
+### Projects that shaped BeReal Studio
 
-- **[BeReel](https://github.com/theOneAndOnlyOne/BeReel)** *(by [@theOneAndOnlyOne](https://github.com/theOneAndOnlyOne))* — Creator of the music-synchronized BeReal recap video generator.
-- **[BeReal-GDPR-Photo-Toolkit](https://github.com/hatobi/bereal-gdpr-photo-toolkit)** *(by [@hatobi](https://github.com/hatobi))* — Pioneer of BeReal GDPR archive extraction, EXIF metadata restoration, and Picture-in-Picture photo compositing.
-- **[makelive (Make Live)](https://github.com/RhetTbull/makelive)** *(by [@RhetTbull](https://github.com/RhetTbull))* — Reference implementation for pairing still photos and videos using matching Apple content identifiers.
+- **[BeReel](https://github.com/theOneAndOnlyOne/BeReel)** by theOneAndOnlyOne inspired the music-synced recap workflow.
+- **[BeReal GDPR Photo Toolkit](https://github.com/hatobi/bereal-gdpr-photo-toolkit)** by hatobi informed archive processing, metadata restoration, and picture-in-picture compositing.
+- **[makelive](https://github.com/RhetTbull/makelive)** by RhetTbull served as a reference for pairing still photos and videos in Apple Live Photos.
+
+### Maps and location data
+
+- **[Natural Earth](https://www.naturalearthdata.com/about/)** — Country outlines for the offline map.
+- **[MapLibre GL JS](https://maplibre.org/maplibre-gl-js/docs/)** — Renders the interactive Memories map.
+- **[MapTiler](https://www.maptiler.com/)** — Optional online street maps and place labels.
+- **[Nominatim](https://nominatim.org/)** uses data from [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright) for optional online location labels in recaps.
+
+### Photo orientation
+
+Local photo orientation uses [Duarte Barbosa’s EfficientNetV2 model](https://github.com/duartebarbosadev/deep-image-orientation-detection), with ONNX Runtime and ort. See the [orientation model and runtime notices](src/lib/licenses/orientation-model.txt).
 
 ---
 

@@ -10,9 +10,10 @@
     type PhotoExportPreferences,
     type VideoExportPreferences,
     type BtsExportPreferences,
+    getFormattedExportFilename,
   } from '$lib/memoriesStore';
   import { exportSingleMemory } from '$lib/tauri';
-  import type { PipCorner } from '$lib/types';
+  import type { PhotoEdits, PipCorner } from '$lib/types';
   import { save } from '@tauri-apps/plugin-dialog';
   import X from 'lucide-svelte/icons/circle-x';
   import Download from 'lucide-svelte/icons/download';
@@ -26,6 +27,8 @@
   import Loader2 from 'lucide-svelte/icons/loader-circle';
   import Lock from 'lucide-svelte/icons/lock';
   import CircleHelp from 'lucide-svelte/icons/circle-help';
+  import PhotoPreview from './PhotoPreview.svelte';
+  import { defaultPhotoEdits, getPhotoEdits, getSavedPhotoEdit, openOrientationEditor, savedPhotoEdits } from '$lib/photoEdits';
 
   let isExporting = false;
   let exportSuccess = false;
@@ -40,10 +43,13 @@
   let selectedType: AnyExportType = 'combined_pip';
   let selectedFormat: 'Jpeg' | 'Png' | 'WebP' = 'Jpeg';
   let selectedCorner: PipCorner = 'top-left';
+  let frameOverride: PhotoEdits['frame'] | null = null;
+  let previewAspect = 3 / 4;
   let imageQuality: number = 95;
   let embedExif = true;
   let embedGps = true;
   let makeDefault = false;
+  let initializedState: object | null = null;
 
   const cornerLabels: Record<PipCorner, string> = {
     'top-left': 'Top-Left (Default)',
@@ -53,10 +59,23 @@
   };
 
   $: isPipApplicable = (selectedType === 'combined_pip' || selectedType === 'motion_photo' || selectedType === 'apple_live_photo' || selectedType === 'apple_live_photo_pvt') && !!memory?.secondaryPath;
+  $: isEditablePhoto = !isVideo && ['combined_pip', 'combined_sidebyside', 'primary_only', 'secondary_only'].includes(selectedType);
+  $: photoEdits = $savedPhotoEdits && memory ? getPhotoEdits(memory.primaryPath || '') : { ...defaultPhotoEdits };
+  $: effectivePhotoEdits = { ...photoEdits, frame: frameOverride ?? photoEdits.frame, pipCorner: selectedCorner };
+  $: if (state?.isOpen && memory && $savedPhotoEdits) {
+    const savedCorner = getSavedPhotoEdit(memory.primaryPath || '')?.edits.pipCorner;
+    if (!isVideo && savedCorner) selectedCorner = savedCorner;
+  }
 
   // Sync state when modal is opened for a specific memory
-  $: if (state?.isOpen && memory) {
-    if (state.initialCorner) {
+  $: if (!state?.isOpen) initializedState = null;
+  $: if (state?.isOpen && memory && initializedState !== state) {
+    initializedState = state;
+    frameOverride = null;
+    const savedCorner = getSavedPhotoEdit(memory.primaryPath || '')?.edits.pipCorner;
+    if (!isVideo && savedCorner) {
+      selectedCorner = savedCorner;
+    } else if (state.initialCorner) {
       selectedCorner = state.initialCorner;
     } else if (isVideo) {
       selectedCorner = $videoExportPreferences.pipCorner || 'top-left';
@@ -99,6 +118,7 @@
 
   async function handleConfirmExport() {
     if (!memory || !memory.primaryPath) return;
+    const editsSnapshot = { ...effectivePhotoEdits };
 
     try {
       isExporting = true;
@@ -130,11 +150,9 @@
         });
       }
 
-      const datePrefix = memory.takenAt ? memory.takenAt.slice(0, 10) : 'bereal';
       const isVideoExport = isVideo || selectedType === 'bts_only';
       const ext = selectedType === 'apple_live_photo_pvt' ? 'pvt' : isVideoExport ? 'mp4' : selectedFormat.toLowerCase() === 'png' ? 'png' : selectedFormat.toLowerCase() === 'webp' ? 'webp' : 'jpg';
-      const typeSuffix = selectedType === 'combined_pip' ? 'combined' : selectedType;
-      const defaultFilename = `${datePrefix}_${typeSuffix}.${ext}`;
+      const defaultFilename = getFormattedExportFilename(memory, selectedType, ext);
 
       const filters = isVideoExport
         ? [{ name: 'MP4 Video', extensions: ['mp4'] }]
@@ -169,6 +187,7 @@
         longitude: embedGps && memory.location ? memory.location.longitude : undefined,
         caption: memory.caption,
         pipCorner: selectedCorner,
+        photoEdits: editsSnapshot,
       });
 
       exportSuccess = true;
@@ -406,8 +425,19 @@
         {/if}
 
         <!-- Secondary Camera Corner Selection (Only for PIP-based layouts) -->
+        {#if isEditablePhoto && memory.primaryPath}
+          <div class="orientation-export-preview">
+            <PhotoPreview primaryPath={memory.primaryPath} secondaryPath={memory.secondaryPath} kind={selectedType} edits={effectivePhotoEdits} on:dimensions={(event) => previewAspect = event.detail.width / event.detail.height} />
+            <div class="export-frame-picker" role="group" aria-label="Export frame"><span>Frame</span>{#each ['auto', 'portrait', 'landscape'] as frame}<button type="button" class:chosen={effectivePhotoEdits.frame === frame} on:click={() => frameOverride = frame as PhotoEdits['frame']}>{frame === 'auto' ? 'Auto' : frame === 'portrait' ? 'Portrait' : 'Landscape'}</button>{/each}</div>
+            {#if previewAspect > 1 && effectivePhotoEdits.frame === 'auto' && selectedType !== 'combined_sidebyside'}<p class="export-landscape-hint">This BeReal may suit a landscape frame. <button type="button" on:click={() => frameOverride = 'landscape'}>Preview landscape</button></p>{/if}
+            <button type="button" class="orientation-edit-link" on:click={() => openOrientationEditor(memory)}>Adjust orientation & layout</button>
+            <p>Saved camera rotations apply to this photo export.</p>
+          </div>
+        {:else if !isVideo && (photoEdits.primaryRotation || photoEdits.secondaryRotation || photoEdits.frame !== 'auto')}
+          <p class="orientation-export-note">Photo orientation adjustments apply to still-photo exports. Motion and Live Photos keep their original layout to match the video.</p>
+        {/if}
         {#if isPipApplicable}
-          <div class="corner-selection-section">
+          <div class="corner-selection-section" class:photo-corners={isEditablePhoto}>
             <div class="section-label-row">
               <span class="section-label">SECONDARY VIEW PLACEMENT</span>
               <span class="format-req-badge">{cornerLabels[selectedCorner]}</span>
@@ -715,6 +745,14 @@
 {/if}
 
 <style>
+  .orientation-export-preview { max-width: 330px; margin: 20px auto; text-align: center; }
+  .orientation-edit-link { margin-top: 10px; color: var(--status-info); font-size: 12px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+  .orientation-export-preview p, .orientation-export-note { color: var(--text-secondary); font-size: 11px; line-height: 1.6; margin-top: 8px; }
+  .export-frame-picker { display: flex; flex-wrap: wrap; gap: 4px; justify-content: center; align-items: center; margin-top: 12px; font-size: 11px; color: var(--text-secondary); }
+  .export-frame-picker button { padding: 5px 8px; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); color: var(--text-secondary); cursor: pointer; }
+  .export-frame-picker button.chosen { color: var(--text-main); border-color: var(--border-focus); background: var(--bg-card-hover); }
+  .export-landscape-hint button { color: var(--status-info); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+  .photo-corners .mini-canvas-card { display: none; }
   .modal-backdrop {
     position: fixed;
     inset: 0;

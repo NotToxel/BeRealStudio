@@ -49,6 +49,7 @@ export interface LocationRule {
 }
 
 export interface ToolkitConfig {
+  photoEdits?: Record<string, PhotoEdits>;
   inputPath: string;
   outputPath: string;
   dateRangeStart?: string;
@@ -272,6 +273,7 @@ export interface ExplorerMemory {
   id: string;
   index: number;
   takenAt: string;
+  filenamePrefix?: string;
   dateFormatted: string;
   dayNumber: string;
   monthKey: string; // "YYYY-MM"
@@ -320,7 +322,40 @@ export interface ExplorerData {
 
 export type PipCorner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
 
+export interface PhotoEdits {
+  primaryRotation: number;
+  secondaryRotation: number;
+  pipCorner?: PipCorner;
+  frame: 'auto' | 'portrait' | 'landscape';
+}
+
+export interface PhotoInspection {
+  path: string;
+  width: number;
+  height: number;
+  exifOrientation: number;
+  error?: string;
+  content?: ContentOrientation;
+  contentError?: string;
+}
+
+export interface ContentOrientation {
+  rotation: number;
+  score: number;
+  confident: boolean;
+  candidate: boolean;
+  reason?: string;
+  modelVersion: string;
+}
+
+export interface OrientationModelStatus {
+  installed: boolean;
+  bytes: number;
+  version: string;
+}
+
 export interface ExportSinglePostOptions {
+  photoEdits?: PhotoEdits;
   memoryIndex: number;
   primaryPath: string;
   secondaryPath?: string;
@@ -363,6 +398,7 @@ export interface TimezoneOption {
 }
 
 export interface BatchExportItem {
+  photoEdits?: PhotoEdits;
   id: string;
   primaryPath: string;
   secondaryPath?: string;

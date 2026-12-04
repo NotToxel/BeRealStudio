@@ -5,6 +5,7 @@
   import type { ExplorerMemory } from '$lib/types';
   import {
     activeFeedMemory,
+    activeFeedIndex,
     closeFeed,
     filteredMemories,
     explorerData,
@@ -18,6 +19,7 @@
     formatMemoryLocation,
     formatMemoryTimeTag,
     showMemoryOnMap,
+    getFormattedExportFilename,
   } from '$lib/memoriesStore';
   import { exportSingleMemory } from '$lib/tauri';
   import { save } from '@tauri-apps/plugin-dialog';
@@ -104,6 +106,8 @@
 
   function scrollToIndex(idx: number) {
     if (idx < 0 || idx >= $filteredMemories.length || !scrollContainer) return;
+    activeFeedMemory.set($filteredMemories[idx]);
+    activeFeedIndex.set($filteredMemories[idx].index);
     activeIndex = idx;
     const targetMem = $filteredMemories[idx];
     if (targetMem) {
@@ -125,6 +129,7 @@
 
   function handleKeydown(e: KeyboardEvent) {
     if (!$activeFeedMemory) return;
+    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || (e.target as HTMLElement)?.closest('input, textarea, select, [contenteditable="true"]')) return;
     if (e.key === 'Escape') {
       handleClose();
     } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft' || e.key === 'k') {
@@ -152,8 +157,7 @@
 
     try {
       const ext = prefs.exportType === 'apple_live_photo_pvt' ? 'pvt' : isVideo ? 'mp4' : (prefs as any).format?.toLowerCase() === 'png' ? 'png' : (prefs as any).format?.toLowerCase() === 'webp' ? 'webp' : 'jpg';
-      const typeSuffix = prefs.exportType === 'combined_pip' ? 'combined' : prefs.exportType;
-      const defaultFilename = `${mem.takenAt.slice(0, 10)}_${typeSuffix}.${ext}`;
+      const defaultFilename = getFormattedExportFilename(mem, prefs.exportType, ext);
 
       const savePath = await save({
         defaultPath: defaultFilename,
@@ -188,6 +192,8 @@
     lastJumpedId = null;
     closeFeed();
   }
+
+  $: if (!$activeFeedMemory) lastJumpedId = null;
 
   function handleShowOnMap(memory: ExplorerMemory) {
     handleClose();
@@ -251,6 +257,7 @@
       <!-- High-Performance Windowed Infinite Scroll Viewport -->
       <div
         bind:this={scrollContainer}
+        data-navigation-scroll="memory-feed"
         class="feed-scroll-viewport custom-thick-scrollbar"
         on:scroll={handleScroll}
       >
@@ -754,7 +761,7 @@
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 4px 12px;
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     font-size: 10.5px;
   }
 
@@ -792,7 +799,7 @@
     border: 1px solid var(--border-subtle);
     max-height: 180px;
     overflow-y: auto;
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     font-size: 10px;
     color: #cbd5e1;
     white-space: pre-wrap;

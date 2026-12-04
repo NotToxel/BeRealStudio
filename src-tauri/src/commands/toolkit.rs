@@ -1,3 +1,4 @@
+use crate::pipeline::photo_edits::{self, PhotoEdits, PhotoFrame};
 use std::{
     fs::File,
     path::{Path, PathBuf},
@@ -455,10 +456,13 @@ fn run_toolkit(
     let live_photos_created = Arc::new(AtomicUsize::new(0));
     let files_skipped = Arc::new(AtomicUsize::new(0));
     // Collect pairs for combination phase
-    let pairs: Arc<std::sync::Mutex<Vec<(PathBuf, PathBuf, DateTime<chrono::Utc>, Option<Location>, Option<String>, Option<PathBuf>)>>> =
+    let pairs: Arc<std::sync::Mutex<Vec<(PathBuf, PathBuf, DateTime<chrono::Utc>, Option<Location>, Option<String>, Option<PathBuf>, PhotoEdits)>>> =
         Arc::new(std::sync::Mutex::new(Vec::new()));
 
     emitter.info("Processing individual files...");
+    if !config.photo_edits.is_empty() && (config.create_motion_photos || config.create_live_photos) {
+        emitter.warn("Saved photo adjustments are not applied while creating Motion or Live Photos, to keep stills aligned with the original video. Turn off Motion/Live Photos to export adjusted stills.");
+    }
     emitter.emit_progress(&ProgressEvent {
         job_id: None,
         stage: ProcessingStage::Converting,
@@ -486,6 +490,10 @@ fn run_toolkit(
         let localized = timezone::localize_post_time_with_fallback(&dt, post.location.as_ref(), config.adjust_timezone, config.fallback_timezone.as_deref());
         let time_str = &localized.filename_prefix;
 
+        let edit_key = post.primary.as_ref().and_then(|p| Path::new(&p.path).file_name()).and_then(|n| n.to_str()).unwrap_or("");
+        let edits = config.photo_edits.get(edit_key).copied().unwrap_or_default();
+        // Motion/Live Photo stills must keep matching the unedited moving clip.
+        let edits = if config.create_motion_photos || config.create_live_photos { PhotoEdits::default() } else { edits };
         let mut prim_out: Option<PathBuf> = None;
         let mut sec_out: Option<PathBuf> = None;
         let mut bts_out: Option<PathBuf> = None;
@@ -533,7 +541,8 @@ fn run_toolkit(
             } else {
                 let ext = config.convert_format.extension();
                 let dest = dir_singles.join(format!("{}.{}", filename_base, ext));
-                image_ops::convert_image(&src, &dest, &config.convert_format, config.quality)
+                photo_edits::open_edited(&src, if role == "primary" { edits.primary_rotation } else if role == "secondary" { edits.secondary_rotation } else { 0 }, PhotoFrame::Auto)
+                    .and_then(|image| image_ops::save_rgb_image(&image.to_rgb8(), &dest, &config.convert_format, config.quality))
                     .map(|_| {
                         let ft = filetime::FileTime::from_unix_time(dt.timestamp(), 0);
                         let _ = filetime::set_file_times(&dest, ft, ft);
@@ -568,7 +577,7 @@ fn run_toolkit(
         // Collect pairs for combination phase
         if let (Some(p), Some(s)) = (prim_out, sec_out) {
             if let Ok(mut pairs_lock) = pairs.lock() {
-                pairs_lock.push((p, s, dt, post.location.clone(), post.caption.clone(), bts_out));
+                pairs_lock.push((p, s, dt, post.location.clone(), post.caption.clone(), bts_out, PhotoEdits { primary_rotation: 0, secondary_rotation: 0, ..edits }));
             }
         }
 
@@ -609,7 +618,7 @@ fn run_toolkit(
             current_file: None,
         });
 
-        pairs_vec.par_iter().for_each(|(prim_path, sec_path, dt, location, caption, bts_path)| {
+        pairs_vec.par_iter().for_each(|(prim_path, sec_path, dt, location, caption, bts_path, edits)| {
             if emitter.is_aborted() {
                 return;
             }
@@ -620,7 +629,7 @@ fn run_toolkit(
             if config.create_combined {
                 let ext = config.convert_format.extension();
                 let dest = dir_combined.join(format!("{}_combined.{}", timestamp, ext));
-                match combine_and_save(prim_path, sec_path, &dest, &config, dt, location.as_ref(), caption.as_deref()) {
+                match combine_and_save(prim_path, sec_path, &dest, &config, dt, location.as_ref(), caption.as_deref(), *edits) {
                     Ok(actual_dest) => {
                         combined_created.fetch_add(1, Ordering::Relaxed);
                         // Samsung/Google Motion photo
@@ -670,7 +679,7 @@ fn run_toolkit(
             if config.create_reversed {
                 let ext = config.convert_format.extension();
                 let dest = dir_reversed.join(format!("{}_combined_reversed.{}", timestamp, ext));
-                match combine_and_save(sec_path, prim_path, &dest, &config, dt, location.as_ref(), caption.as_deref()) {
+                match combine_and_save(sec_path, prim_path, &dest, &config, dt, location.as_ref(), caption.as_deref(), *edits) {
                     Ok(actual_dest) => {
                         reversed_created.fetch_add(1, Ordering::Relaxed);
                         // Apple Live Photos for reversed composite
@@ -774,6 +783,7 @@ fn combine_and_save(
     dt: &DateTime<chrono::Utc>,
     location: Option<&Location>,
     caption: Option<&str>,
+    edits: PhotoEdits,
 ) -> anyhow::Result<PathBuf> {
     let p_is_video = primary.extension().map(|e| e.eq_ignore_ascii_case("mp4") || e.eq_ignore_ascii_case("mov")).unwrap_or(false);
     let s_is_video = secondary.extension().map(|e| e.eq_ignore_ascii_case("mp4") || e.eq_ignore_ascii_case("mov")).unwrap_or(false);
@@ -788,8 +798,8 @@ fn combine_and_save(
     }
 
     let combined = match config.combine_mode {
-        CombineMode::PictureInPicture => image_ops::combine_pip(primary, secondary, PipCorner::TopLeft)?,
-        CombineMode::SideBySide => image_ops::combine_side_by_side(primary, secondary)?,
+        CombineMode::PictureInPicture => image_ops::render_photo(primary, Some(secondary), "combined_pip", edits, PipCorner::TopLeft, None)?,
+        CombineMode::SideBySide => image_ops::render_photo(primary, Some(secondary), "combined_sidebyside", edits, PipCorner::TopLeft, None)?,
     };
     let rgb = combined.to_rgb8();
     image_ops::save_rgb_image(&rgb, dest, &config.convert_format, config.quality)?;

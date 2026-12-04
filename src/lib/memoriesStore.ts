@@ -1083,3 +1083,81 @@ export function closeBatchTimezone() {
   isBatchTimezoneModalOpen.set(false);
 }
 
+// ─── Export Filename Helpers ──────────────────────────────────────────────────
+/**
+ * Resolves the localized timestamp prefix for a memory (e.g. "2024-08-25T17-05-00").
+ * Respects the memory's location-based timezone or any manual timezone override.
+ */
+export function getMemoryFilenamePrefix(memory: ExplorerMemory): string {
+  // If memory has an explicit timezone override or custom timezone set, localize using Intl
+  if (memory.timezone) {
+    try {
+      const d = new Date(memory.takenAt);
+      if (!isNaN(d.getTime())) {
+        const formatter = new Intl.DateTimeFormat('en-CA', {
+          timeZone: memory.timezone,
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+          hour12: false,
+        });
+        const parts = formatter.formatToParts(d);
+        const getPart = (type: string) => parts.find((p) => p.type === type)?.value || '00';
+        const year = getPart('year');
+        const month = getPart('month');
+        const day = getPart('day');
+        let hour = getPart('hour');
+        if (hour === '24') hour = '00';
+        const minute = getPart('minute');
+        const second = getPart('second');
+        return `${year}-${month}-${day}T${hour}-${minute}-${second}`;
+      }
+    } catch {
+      // Fall through to fallback
+    }
+  }
+
+  if (memory.filenamePrefix) {
+    return memory.filenamePrefix;
+  }
+
+  // Fallback if takenAt is ISO
+  if (memory.takenAt) {
+    const clean = memory.takenAt.replace(/[:]/g, '-').replace(/\.\d+Z?$/, '').replace(/Z$/, '');
+    if (clean.includes('T')) {
+      return clean;
+    }
+    const time = (memory.timeFormatted || '12:00').replace(':', '-');
+    return `${clean}T${time}-00`;
+  }
+
+  const y = memory.year || 2024;
+  const m = String(memory.month || 1).padStart(2, '0');
+  const d = String(memory.day || 1).padStart(2, '0');
+  const time = (memory.timeFormatted || '12:00').replace(':', '-');
+  return `${y}-${m}-${d}T${time}-00`;
+}
+
+/**
+ * Returns the standardized output filename for single or quick exports.
+ * Preserves the full timezone-adjusted capture timestamp and maps 'combined_pip' to 'combined'.
+ */
+export function getFormattedExportFilename(
+  memory: ExplorerMemory,
+  exportType: string = 'combined_pip',
+  ext: string = 'jpg'
+): string {
+  const prefix = getMemoryFilenamePrefix(memory);
+  const typeSuffix = exportType === 'combined_pip' ? 'combined' : exportType;
+  const extension = exportType === 'apple_live_photo_pvt'
+    ? 'pvt'
+    : exportType === 'bts_only'
+    ? 'mp4'
+    : ext.replace(/^\./, '');
+
+  return `${prefix}_${typeSuffix}.${extension}`;
+}
+

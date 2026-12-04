@@ -6,13 +6,17 @@
   import Repeat from 'lucide-svelte/icons/repeat';
   import Film from 'lucide-svelte/icons/film';
   import Move from 'lucide-svelte/icons/move';
+  import PictureInPicture from 'lucide-svelte/icons/picture-in-picture';
   import Camera from 'lucide-svelte/icons/camera';
   import User from 'lucide-svelte/icons/circle-user';
   import Plus from 'lucide-svelte/icons/plus';
   import Minus from 'lucide-svelte/icons/minus';
   import RotateCcw from 'lucide-svelte/icons/rotate-ccw';
   import VolumeIcon from '../common/VolumeIcon.svelte';
+  import PhotoPreview from './PhotoPreview.svelte';
+  import { getPhotoEdits, savedPhotoEdits, activePhotoArchive } from '$lib/photoEdits';
 
+  export let primaryAspect: number | undefined = undefined;
   export let primarySrc: string | undefined = undefined;
   export let secondarySrc: string | undefined = undefined;
   export let btsSrc: string | undefined = undefined;
@@ -56,6 +60,26 @@
   // PIP position: 4 corner presets or free percentage (x, y in %)
   type PipCorner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
   let pipCorner: PipCorner = 'top-left';
+  let measuredAspect: number | undefined;
+  $: edits = $savedPhotoEdits && $activePhotoArchive && primarySrc ? getPhotoEdits(primarySrc) : { primaryRotation: 0, secondaryRotation: 0, frame: 'auto' as const };
+  $: if (primarySrc && $savedPhotoEdits) pipCorner = getPhotoEdits(primarySrc).pipCorner || 'top-left';
+  $: photoMode = !isBaseVideo && !isPipVideo && !isPlayingBts;
+  $: photoSwapped = swapped && !!secondarySrc;
+  $: displayEdits = photoSwapped ? { ...edits, primaryRotation: edits.secondaryRotation, secondaryRotation: edits.primaryRotation, pipCorner } : { ...edits, pipCorner };
+  $: sourceAspect = photoSwapped ? undefined : primaryAspect;
+  $: expectedPhotoAspect = displayEdits.frame === 'portrait' ? 3 / 4
+    : displayEdits.frame === 'landscape' ? 4 / 3
+    : sourceAspect && (displayEdits.primaryRotation % 180 ? 1 / sourceAspect : sourceAspect);
+  $: {
+    // A new source or framing needs its own measured ratio.
+    primarySrc;
+    secondarySrc;
+    photoSwapped;
+    displayEdits.primaryRotation;
+    displayEdits.frame;
+    measuredAspect = undefined;
+  }
+  $: photoAspect = measuredAspect ?? expectedPhotoAspect ?? 3 / 4;
   let isDragging = false;
   let dragStartX = 0;
   let dragStartY = 0;
@@ -283,6 +307,7 @@
   }
 
   function handleCanvasClick(e: MouseEvent) {
+    if (size === 'lg' && e.detail === 1) firstCanvasClick = e.timeStamp;
     if (hasVideoContent && size === 'lg' && zoomLevel <= 1.01 && !wasDragged) {
       togglePlayPause(e);
     }
@@ -424,14 +449,21 @@
   let panStartY = 0;
   let panRafId: number | null = null;
   let canvasWrapEl: HTMLElement | null = null;
+  let firstCanvasClick = -Infinity;
+  let animateZoom = false;
 
   // Reset zoom on media or perspective switch
-  $: if (primarySrc || secondarySrc || forceSwapped !== undefined) {
+  $: {
+    primarySrc;
+    secondarySrc;
+    swapped;
     resetZoom();
   }
 
   function resetZoom(e?: Event) {
     e?.stopPropagation();
+    firstCanvasClick = -Infinity;
+    animateZoom = false;
     zoomLevel = 1.0;
     panX = 0;
     panY = 0;
@@ -463,9 +495,8 @@
     }
     const el = canvasWrapEl || containerEl;
     if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const baseW = rect.width / zoomLevel;
-    const baseH = rect.height / zoomLevel;
+    const baseW = el.clientWidth;
+    const baseH = el.clientHeight;
     const maxPanX = (baseW * (zoomLevel - 1)) / 2;
     const maxPanY = (baseH * (zoomLevel - 1)) / 2;
     panX = Math.max(-maxPanX, Math.min(maxPanX, panX));
@@ -473,10 +504,12 @@
   }
 
   function handleWheelZoom(e: WheelEvent) {
+    if (size !== 'lg') return;
     // Trackpad pinch gesture (e.ctrlKey) or Ctrl + Mouse Wheel
     if (e.ctrlKey || e.metaKey) {
       e.preventDefault();
       e.stopPropagation();
+      animateZoom = false;
 
       const zoomFactor = -e.deltaY * 0.008;
       const nextZoom = Math.min(4.0, Math.max(1.0, Math.round((zoomLevel + zoomFactor) * 100) / 100));
@@ -491,6 +524,7 @@
       // 2-finger trackpad panning / mouse wheel scroll when zoomed
       e.preventDefault();
       e.stopPropagation();
+      animateZoom = false;
       panX -= e.deltaX;
       panY -= e.deltaY;
       clampPan();
@@ -498,24 +532,26 @@
   }
 
   function handleDoubleClickZoom(e: MouseEvent) {
+    if (size !== 'lg' || (e.target instanceof Element && e.target.closest('button'))) return;
+    if (e.timeStamp - firstCanvasClick > 300) return;
+    firstCanvasClick = -Infinity;
     e.stopPropagation();
 
     if (zoomLevel > 1.05) {
       resetZoom();
     } else {
       const el = canvasWrapEl || containerEl;
+      zoomLevel = 1.8;
       if (el) {
         const rect = el.getBoundingClientRect();
         const clickX = e.clientX - rect.left - rect.width / 2;
         const clickY = e.clientY - rect.top - rect.height / 2;
-        zoomLevel = 2.5;
-        panX = -clickX * 0.6;
-        panY = -clickY * 0.6;
+        panX = -clickX * (zoomLevel - 1);
+        panY = -clickY * (zoomLevel - 1);
         clampPan();
-      } else {
-        zoomLevel = 2.5;
       }
     }
+    animateZoom = true;
   }
 
   let isDraggingCanvas = false;
@@ -525,9 +561,10 @@
   let initialPanY = 0;
 
   function handlePanPointerDown(e: PointerEvent) {
-    if (zoomLevel <= 1.01 || e.button !== 0) return;
+    if (zoomLevel <= 1.01 || e.button !== 0 || (e.target instanceof Element && e.target.closest('button'))) return;
     e.preventDefault();
     e.stopPropagation();
+    animateZoom = false;
     isPanning = true;
     isDraggingCanvas = true;
     panDragStartX = e.clientX;
@@ -568,6 +605,7 @@
   class="bereal-frame-container size-{size}"
   class:interactive
   class:is-hovered={isHovered}
+  style={photoMode ? `aspect-ratio: ${photoAspect};` : ''}
   on:mouseenter={handleMouseEnter}
   on:mouseleave={handleMouseLeave}
   role="region"
@@ -580,6 +618,7 @@
     class:canvas-flipped={swapped}
     class:is-zoomed={zoomLevel > 1.01}
     class:is-panning={isPanning}
+    class:animate-zoom={animateZoom}
     role="presentation"
     style={zoomLevel > 1.01 ? `transform: translate3d(${panX}px, ${panY}px, 0) scale(${zoomLevel}); transform-origin: center center; will-change: transform; cursor: ${isPanning ? 'grabbing' : 'grab'};` : ''}
     on:wheel={handleWheelZoom}
@@ -625,6 +664,8 @@
       >
         <track kind="captions" />
       </video>
+    {:else if photoMode && primarySrc}
+      <PhotoPreview primaryPath={(photoSwapped ? secondarySrc : primarySrc) || primarySrc} secondaryPath={secondarySrc ? (photoSwapped ? primarySrc : secondarySrc) : undefined} edits={displayEdits} native={false} maxSize={size === 'lg' ? 900 : size === 'md' ? 400 : 200} {alt} expectedAspect={expectedPhotoAspect} onInsetClick={interactive || allowPreviewSwap ? toggleSwap : undefined} onInsetMove={interactive ? (corner) => pipCorner = corner : undefined} on:dimensions={(event) => measuredAspect = event.detail.width / event.detail.height} />
     {:else if largeImage}
       <img
         src={largeImage}
@@ -739,7 +780,7 @@
               {isLate ? '⚠️ Late Submission' : '✓ On-Time Delivery'}
             </span>
             {#if takenAt}
-              <span class="popover-time font-mono">{takenAt.slice(11, 19)} UTC</span>
+              <span class="popover-time tabular-nums">{takenAt.slice(11, 19)} UTC</span>
             {/if}
           </div>
 
@@ -760,7 +801,7 @@
     {/if}
 
     <!-- Small Inset PIP (Selfie / Secondary camera) - Hidden during BTS playback -->
-    {#if smallPipImage && !isPlayingBts}
+    {#if smallPipImage && !isPlayingBts && !photoMode}
       <div
         class="pip-frame-wrapper corner-{pipCorner}"
         class:is-custom-pos={hasMovedCustom}
@@ -826,40 +867,34 @@
       </div>
     {/if}
 
-    <!-- BTS Micro-Video Play Trigger & Audio Toggle (Only shown in interactive modes) -->
-    {#if btsSrc && interactive}
+    {#if btsSrc && interactive && size !== 'lg'}
       <div
         class="bts-controls-cluster"
         class:pos-left={pipCorner === 'bottom-right' && !hasMovedCustom}
       >
-        <button
-          type="button"
-          class="bts-trigger-pill"
-          class:active={isPlayingBts}
-          on:click={toggleBts}
-          title="Play BTS micro-video"
-          aria-label="Play BTS micro-video"
-        >
-          {#if isPlayingBts}
-            <Pause size={12} />
-            <span>BTS Playing</span>
-          {:else}
-            <Film size={12} />
-            <span>BTS</span>
-          {/if}
-        </button>
+        {@render btsControls()}
+      </div>
+    {/if}
 
-        {#if isPlayingBts}
+    {#if interactive && size === 'lg' && (btsSrc || (photoMode && secondarySrc))}
+      <div
+        class="frame-actions"
+        class:above-playback={hasVideoContent}
+        class:above-zoom={zoomLevel > 1.01}
+      >
+        {#if photoMode && secondarySrc}
           <button
             type="button"
-            class="bts-audio-pill"
-            class:is-muted={isBtsMuted}
-            on:click|stopPropagation={() => (isBtsMuted = !isBtsMuted)}
-            title={isBtsMuted ? 'Unmute BTS Audio' : 'Mute BTS Audio'}
-            aria-label="Toggle BTS audio"
+            class="photo-corner-control"
+            on:click={cycleCorner}
+            title="Move inset to next corner"
+            aria-label="Move inset to next corner"
           >
-            <VolumeIcon muted={isBtsMuted} size={12} />
+            <PictureInPicture size={16} />
           </button>
+        {/if}
+        {#if btsSrc}
+          {@render btsControls()}
         {/if}
       </div>
     {/if}
@@ -979,7 +1014,86 @@
     {/if}
 </div>
 
+{#snippet btsControls()}
+    <button
+      type="button"
+      class="bts-trigger-pill"
+      class:active={isPlayingBts}
+      on:click={toggleBts}
+      title={isPlayingBts ? 'Pause BTS micro-video' : 'Play BTS micro-video'}
+      aria-label={isPlayingBts ? 'Pause BTS micro-video' : 'Play BTS micro-video'}
+    >
+      {#if isPlayingBts}
+        <Pause size={12} />
+        <span>BTS Playing</span>
+      {:else}
+        <Film size={12} />
+        <span>BTS</span>
+      {/if}
+    </button>
+
+    {#if isPlayingBts}
+      <button
+        type="button"
+        class="bts-audio-pill"
+        class:is-muted={isBtsMuted}
+        on:click|stopPropagation={() => (isBtsMuted = !isBtsMuted)}
+        title={isBtsMuted ? 'Unmute BTS Audio' : 'Mute BTS Audio'}
+        aria-label="Toggle BTS audio"
+      >
+        <VolumeIcon muted={isBtsMuted} size={12} />
+      </button>
+    {/if}
+{/snippet}
+
 <style>
+  .frame-actions {
+    position: absolute;
+    bottom: 12px;
+    right: 12px;
+    z-index: 30;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    max-width: calc(100% - 24px);
+  }
+
+  .frame-actions.above-playback {
+    bottom: 48px;
+  }
+
+  .frame-actions.above-zoom {
+    bottom: 84px;
+  }
+
+  .photo-corner-control {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: 1px solid var(--border-medium);
+    border-radius: var(--radius-full);
+    background: rgba(0, 0, 0, 0.75);
+    color: #fff;
+    cursor: pointer;
+  }
+
+  .photo-corner-control:hover {
+    border-color: var(--border-focus);
+  }
+
+  .frame-actions .bts-trigger-pill,
+  .frame-actions .bts-audio-pill {
+    min-height: 32px;
+  }
+
+  .frame-actions .bts-audio-pill {
+    width: 32px;
+  }
+
   .bereal-frame-container {
     position: relative;
     container-type: inline-size;
@@ -1012,7 +1126,13 @@
     width: 100%;
     height: 100%;
     overflow: hidden;
-    transition: transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
+    transform-origin: center;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .large-canvas-wrap.animate-zoom {
+      transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
   }
 
   .media-layer {
@@ -1221,7 +1341,7 @@
   }
 
   .debug-time {
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     font-size: 8.5px;
     opacity: 0.85;
     padding-left: 2px;
@@ -1313,7 +1433,7 @@
   }
 
   .raw-json-text {
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     font-size: 9.5px;
     color: #94a3b8;
     margin: 0;
@@ -1715,14 +1835,13 @@
   .playback-time-text {
     font-size: 10px;
     font-weight: 600;
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     color: #a1a1aa;
     white-space: nowrap;
     flex-shrink: 0;
   }
 
   .large-canvas-wrap.is-zoomed {
-    transition: none !important;
     user-select: none;
     touch-action: none;
   }
@@ -1785,7 +1904,7 @@
     padding: 2px 7px;
     font-size: 10px;
     font-weight: 700;
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     color: #ffffff;
     background: transparent;
     border: none;

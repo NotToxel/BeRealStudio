@@ -3,6 +3,7 @@ use image::{DynamicImage, GenericImageView, ImageFormat, Rgba};
 use std::path::Path;
 
 use crate::pipeline::types::{OutputFormat, PipCorner};
+use crate::pipeline::photo_edits::{self, PhotoEdits, PhotoFrame};
 
 /// Convert an image file from its source format to the target format.
 pub fn convert_image(
@@ -11,8 +12,7 @@ pub fn convert_image(
     format: &OutputFormat,
     quality: u8,
 ) -> Result<()> {
-    let img =
-        image::open(input).with_context(|| format!("Failed to open image: {}", input.display()))?;
+    let img = photo_edits::open_upright(input)?;
     let rgb = img.to_rgb8();
     save_rgb_image(&rgb, output, format, quality)?;
     Ok(())
@@ -61,10 +61,10 @@ pub fn combine_pip(
     secondary_path: &Path,
     corner: PipCorner,
 ) -> Result<DynamicImage> {
-    let primary = image::open(primary_path)
-        .with_context(|| format!("Failed to open primary: {}", primary_path.display()))?;
-    let secondary = image::open(secondary_path)
-        .with_context(|| format!("Failed to open secondary: {}", secondary_path.display()))?;
+    compose_pip(photo_edits::open_upright(primary_path)?, photo_edits::open_upright(secondary_path)?, corner)
+}
+
+pub fn compose_pip(primary: DynamicImage, secondary: DynamicImage, corner: PipCorner) -> Result<DynamicImage> {
 
     let (pw, ph) = primary.dimensions();
     let (sw, sh) = secondary.dimensions();
@@ -76,11 +76,15 @@ pub fn combine_pip(
         anyhow::bail!("Secondary image has invalid zero dimensions: {}x{}", sw, sh);
     }
 
-    let scale = pw as f64 / 1080.0;
+    let scale = pw.min(ph) as f64 / 1080.0;
     // The quarter-pixel offset reproduces the partially covered straight edges.
     let margin = 29.75 * scale;
-    let w = 328.0 * scale;
-    let h = 436.0 * scale;
+    // Keep the secondary's aspect ratio. The familiar portrait inset has an
+    // inner long edge of 428px and an 8px total border at the reference scale.
+    let inner_long = 428.0 * scale;
+    let ratio_scale = inner_long / sw.max(sh) as f64;
+    let w = sw as f64 * ratio_scale + 8.0 * scale;
+    let h = sh as f64 * ratio_scale + 8.0 * scale;
 
     let (x, y) = match corner {
         PipCorner::TopLeft => (margin, margin),
@@ -142,10 +146,10 @@ pub fn combine_pip(
 
 /// Create a side-by-side composite: both images placed horizontally at equal height.
 pub fn combine_side_by_side(primary_path: &Path, secondary_path: &Path) -> Result<DynamicImage> {
-    let primary = image::open(primary_path)
-        .with_context(|| format!("Failed to open primary: {}", primary_path.display()))?;
-    let secondary = image::open(secondary_path)
-        .with_context(|| format!("Failed to open secondary: {}", secondary_path.display()))?;
+    compose_side_by_side(photo_edits::open_upright(primary_path)?, photo_edits::open_upright(secondary_path)?)
+}
+
+pub fn compose_side_by_side(primary: DynamicImage, secondary: DynamicImage) -> Result<DynamicImage> {
 
     let (pw, ph) = primary.dimensions();
     let target_h = ph;
@@ -174,6 +178,30 @@ pub fn combine_side_by_side(primary_path: &Path, secondary_path: &Path) -> Resul
     Ok(DynamicImage::ImageRgb8(canvas))
 }
 
+/// Shared by previews and every still-photo export. Camera edits always precede
+/// framing/composition; swapping display roles never changes camera identity.
+pub fn render_photo(primary_path: &Path, secondary_path: Option<&Path>, kind: &str, edits: PhotoEdits, corner: PipCorner, preview_limit: Option<u32>) -> Result<DynamicImage> {
+    let load = |path: &Path, rotation| -> Result<DynamicImage> {
+        if let Some(limit) = preview_limit {
+            return photo_edits::rotate(photo_edits::preview_source(path, limit)?, rotation);
+        }
+        photo_edits::open_edited(path, rotation, PhotoFrame::Auto)
+    };
+    if kind == "secondary_only" {
+        let secondary = secondary_path.ok_or_else(|| anyhow::anyhow!("No secondary photo available"))?;
+        return Ok(photo_edits::fit_frame(load(secondary, edits.secondary_rotation)?, edits.frame));
+    }
+    let primary = load(primary_path, edits.primary_rotation)?;
+    if kind == "primary_only" || secondary_path.is_none() {
+        return Ok(photo_edits::fit_frame(primary, edits.frame));
+    }
+    let secondary = load(secondary_path.unwrap(), edits.secondary_rotation)?;
+    if kind == "combined_sidebyside" {
+        return Ok(photo_edits::fit_frame(compose_side_by_side(primary, secondary)?, edits.frame));
+    }
+    compose_pip(photo_edits::fit_frame(primary, edits.frame), secondary, edits.pip_corner.unwrap_or(corner))
+}
+
 /// One-pixel anti-aliasing around a rounded rectangle's signed-distance edge.
 fn rounded_rect_coverage(px: f64, py: f64, x: f64, y: f64, w: f64, h: f64, r: f64) -> f64 {
     let r = r.min(w / 2.0).min(h / 2.0);
@@ -186,6 +214,54 @@ fn rounded_rect_coverage(px: f64, py: f64, x: f64, y: f64, w: f64, h: f64, r: f6
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn landscape_and_portrait_insets_keep_proportions_in_every_corner() {
+        for (pw, ph) in [(1080, 1440), (1440, 1080)] {
+            for (sw, sh) in [(320, 428), (428, 320)] {
+                for corner in [PipCorner::TopLeft, PipCorner::TopRight, PipCorner::BottomLeft, PipCorner::BottomRight] {
+                    let primary = DynamicImage::ImageRgb8(image::RgbImage::from_pixel(pw, ph, image::Rgb([255, 255, 255])));
+                    let secondary = DynamicImage::ImageRgb8(image::RgbImage::from_pixel(sw, sh, image::Rgb([255, 0, 0])));
+                    let result = compose_pip(primary, secondary, corner).unwrap().to_rgb8();
+                    let mut min_x = pw; let mut max_x = 0; let mut min_y = ph; let mut max_y = 0;
+                    for (x, y, pixel) in result.enumerate_pixels() {
+                        if pixel.0 == [255, 0, 0] { min_x = min_x.min(x); max_x = max_x.max(x); min_y = min_y.min(y); max_y = max_y.max(y); }
+                    }
+                    assert!(((max_x - min_x + 1) as f64 / (max_y - min_y + 1) as f64 - sw as f64 / sh as f64).abs() < 0.01);
+                    let left = matches!(corner, PipCorner::TopLeft | PipCorner::BottomLeft);
+                    let top = matches!(corner, PipCorner::TopLeft | PipCorner::TopRight);
+                    assert_eq!(min_x < pw / 2, left);
+                    assert_eq!(min_y < ph / 2, top);
+                    assert_eq!(if left { min_x } else { pw - 1 - max_x }, 34);
+                    assert_eq!(if top { min_y } else { ph - 1 - max_y }, 34);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rendering_rotates_cameras_independently_before_composition() {
+        let dir = std::env::temp_dir().join(format!("bereal_camera_edits_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("primary.png"); let s = dir.join("secondary.png");
+        let primary = image::RgbImage::from_fn(108, 144, |x, y| image::Rgb([x as u8, y as u8, 0]));
+        let secondary = image::RgbImage::from_fn(32, 44, |x, y| image::Rgb([0, x as u8, y as u8]));
+        primary.save(&p).unwrap(); secondary.save(&s).unwrap();
+        for pr in [0, 90, 180, 270] {
+            for sr in [0, 90, 180, 270] {
+                let edits = PhotoEdits { primary_rotation: pr, secondary_rotation: sr, ..Default::default() };
+                let large = render_photo(&p, Some(&s), "primary_only", edits, PipCorner::TopLeft, None).unwrap().to_rgb8();
+                let small = render_photo(&p, Some(&s), "secondary_only", edits, PipCorner::TopLeft, None).unwrap().to_rgb8();
+                assert_eq!(large, photo_edits::rotate(DynamicImage::ImageRgb8(primary.clone()), pr).unwrap().to_rgb8());
+                assert_eq!(small, photo_edits::rotate(DynamicImage::ImageRgb8(secondary.clone()), sr).unwrap().to_rgb8());
+                let combined = render_photo(&p, Some(&s), "combined_pip", edits, PipCorner::BottomRight, None).unwrap().to_rgb8();
+                assert_eq!(combined.dimensions(), large.dimensions());
+                assert_eq!(combined.get_pixel(0, 0), large.get_pixel(0, 0));
+            }
+        }
+        assert!(render_photo(&p, None, "secondary_only", PhotoEdits::default(), PipCorner::TopLeft, None).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn rounded_border_matches_native_reference_coordinates() {

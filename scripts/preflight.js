@@ -130,6 +130,7 @@ async function main() {
   log('2/5', 'Running Svelte type check (svelte-check)...');
   try {
     run('bun run check');
+    run('bun test scripts/orientation-suggestions.test.ts scripts/photo-edits.test.ts scripts/navigation.test.ts');
     success('Frontend diagnostics passed (0 errors)');
   } catch {
     fail('Frontend diagnostics failed');

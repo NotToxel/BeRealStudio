@@ -1,7 +1,9 @@
-import { invoke, convertFileSrc } from '@tauri-apps/api/core';
+import { invoke, convertFileSrc, Channel } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { openPath, openUrl } from '@tauri-apps/plugin-opener';
+import { activePhotoArchive, getPhotoEdits, photoEditsForArchive } from './photoEdits';
+import type { PhotoEdits, PhotoInspection, PipCorner, OrientationModelStatus } from './types';
 export { openPath, openUrl, convertFileSrc };
 import type {
   ArchiveInfo,
@@ -48,6 +50,7 @@ export async function extractZip(zipPath: string, destDir: string): Promise<stri
 
 // Memories Explorer
 export async function loadExplorerMemories(archivePath: string): Promise<ExplorerData> {
+  activePhotoArchive.set(archivePath);
   return await safeInvoke<ExplorerData>('load_explorer_memories', { archivePath });
 }
 
@@ -56,15 +59,70 @@ export async function readMediaFileDataUrl(filePath: string): Promise<string> {
 }
 
 export async function exportSingleMemory(opts: ExportSinglePostOptions): Promise<string> {
-  return await safeInvoke<string>('export_single_memory', { opts });
+  const snapshot = { ...opts, photoEdits: opts.photoEdits ?? getPhotoEdits(opts.primaryPath) };
+  return await safeInvoke<string>('export_single_memory', { opts: snapshot });
 }
 
 export async function exportSelectedMemories(opts: BatchExportOptions): Promise<BatchExportResult> {
-  return await safeInvoke<BatchExportResult>('export_selected_memories', { opts });
+  const snapshot = { ...opts, items: opts.items.map(item => ({ ...item, photoEdits: item.photoEdits ?? getPhotoEdits(item.primaryPath) })) };
+  return await safeInvoke<BatchExportResult>('export_selected_memories', { opts: snapshot });
 }
 
 export async function exportSelectedMemoriesZip(opts: BatchZipExportOptions): Promise<BatchExportResult> {
-  return await safeInvoke<BatchExportResult>('export_selected_memories_zip', { opts });
+  const snapshot = { ...opts, items: opts.items.map(item => ({ ...item, photoEdits: item.photoEdits ?? getPhotoEdits(item.primaryPath) })) };
+  return await safeInvoke<BatchExportResult>('export_selected_memories_zip', { opts: snapshot });
+}
+
+export function inspectPhotoPaths(paths: string[], includeContent = false): Promise<PhotoInspection[]> {
+  return safeInvoke('inspect_photo_paths', { paths, includeContent });
+}
+
+export interface OrientationScanProgress {
+  phase: 'waiting' | 'metadata' | 'content';
+  completed: number;
+  total: number;
+  cached: number;
+  results: PhotoInspection[];
+}
+export interface OrientationScanSummary { completed: number; cached: number; stopped: boolean; elapsedMs: number }
+export async function scanPhotoOrientations(paths: string[], includeContent: boolean, scanId: string, onProgress: (progress: OrientationScanProgress) => void, shouldContinue: () => boolean = () => true): Promise<OrientationScanSummary> {
+  const channel = new Channel<OrientationScanProgress>();
+  channel.onmessage = onProgress;
+  const deadline = Date.now() + 10_000;
+  let waiting = false;
+  while (shouldContinue()) {
+    try {
+      return await safeInvoke('scan_photo_orientations', { paths, includeContent, scanId, onProgress: channel });
+    } catch (error) {
+      if (!String(error).includes('ORIENTATION_SCAN_BUSY:')) throw error;
+      if (Date.now() >= deadline) throw new Error('The previous scan is taking longer to stop. Try scanning again shortly.');
+      if (!waiting) {
+        waiting = true;
+        onProgress({ phase: 'waiting', completed: 0, total: paths.length, cached: 0, results: [] });
+      }
+      await new Promise(resolve => setTimeout(resolve, 125));
+    }
+  }
+  return { completed: 0, cached: 0, stopped: true, elapsedMs: 0 };
+}
+export function cancelOrientationScan(scanId?: string): Promise<void> {
+  return safeInvoke('cancel_orientation_scan', { scanId: scanId ?? null });
+}
+
+export function getOrientationModelStatus(): Promise<OrientationModelStatus> {
+  return safeInvoke('orientation_model_status');
+}
+
+export function downloadOrientationModel(force = false): Promise<OrientationModelStatus> {
+  return safeInvoke('download_orientation_model', { force });
+}
+
+export function onOrientationModelProgress(callback: (progress: { downloaded: number; total: number }) => void): Promise<UnlistenFn> {
+  return listen('orientation-model-progress', event => callback(event.payload as { downloaded: number; total: number }));
+}
+
+export function renderPhotoPreview(primaryPath: string, secondaryPath: string | undefined, kind: string, edits: PhotoEdits, corner: PipCorner = 'top-left'): Promise<{ dataUrl: string; width: number; height: number }> {
+  return safeInvoke('render_photo_preview', { primaryPath, secondaryPath, kind, edits, corner });
 }
 
 export async function listCommonTimezones(): Promise<TimezoneOption[]> {
@@ -73,7 +131,7 @@ export async function listCommonTimezones(): Promise<TimezoneOption[]> {
 
 // Processing
 export async function startToolkit(config: ToolkitConfig, jobId?: string): Promise<ProcessingResult> {
-  return await safeInvoke<ProcessingResult>('start_toolkit', { config, jobId });
+  return await safeInvoke<ProcessingResult>('start_toolkit', { config: { ...config, photoEdits: photoEditsForArchive(config.inputPath) }, jobId });
 }
 
 export async function checkToolkitConflicts(config: ToolkitConfig): Promise<DestinationStatus> {

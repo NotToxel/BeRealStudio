@@ -29,6 +29,7 @@
   import ExportMemoryModal from '$components/memories/ExportMemoryModal.svelte';
   import MemoryFeedModal from '$components/memories/MemoryFeedModal.svelte';
   import MemorySelectionDock from '$components/memories/MemorySelectionDock.svelte';
+  import { orientationReviewOpen } from '$lib/photoEdits';
 </script>
 
 <svelte:window on:contextmenu={(e) => e.preventDefault()} />
@@ -45,6 +46,11 @@
 <MemoryContextMenu />
 <ExportMemoryModal />
 <MemoryFeedModal />
+{#if $orientationReviewOpen}
+  {#await import('$components/memories/OrientationReview.svelte') then view}
+    <svelte:component this={view.default} />
+  {/await}
+{/if}
 {#if $currentView === 'memories'}
   <MemorySelectionDock />
 {/if}

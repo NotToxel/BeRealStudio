@@ -1,3 +1,4 @@
+use crate::pipeline::photo_edits::PhotoEdits;
 use anyhow::Result;
 use chrono::{Datelike, Utc};
 use rayon::prelude::*;
@@ -27,6 +28,7 @@ pub struct ExplorerMemory {
     pub id: String,
     pub index: usize,
     pub taken_at: String,
+    pub filename_prefix: String,
     pub date_formatted: String,
     pub day_number: String,
     pub month_key: String,
@@ -75,6 +77,8 @@ pub struct ExplorerData {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportSinglePostOptions {
+    #[serde(default)]
+    pub photo_edits: PhotoEdits,
     pub memory_index: usize,
     pub primary_path: String,
     pub secondary_path: Option<String>,
@@ -373,6 +377,7 @@ fn load_explorer_memories_inner(
                 id: format!("bereal-{}", idx),
                 index: idx,
                 taken_at: post.taken_at.clone(),
+                filename_prefix: localized.filename_prefix,
                 date_formatted,
                 day_number,
                 month_key,
@@ -685,6 +690,15 @@ fn export_single_memory_inner(opts: ExportSinglePostOptions) -> Result<String> {
         _ => OutputFormat::Jpeg,
     };
 
+    if matches!(opts.export_type.as_str(), "combined_pip" | "combined_sidebyside" | "primary_only" | "secondary_only") {
+        let image = image_ops::render_photo(prim_path, opts.secondary_path.as_deref().map(Path::new), &opts.export_type, opts.photo_edits, corner, None)?;
+        image_ops::save_rgb_image(&image.to_rgb8(), out_dest, &fmt, opts.quality)?;
+        if opts.embed_exif && matches!(fmt, OutputFormat::Jpeg) {
+            exif_writer::write_metadata_full(out_dest, &dt, location.as_ref(), opts.caption.as_deref(), None, true, opts.fallback_timezone.as_deref())?;
+        }
+        return Ok(out_dest.to_string_lossy().to_string());
+    }
+
     match opts.export_type.as_str() {
         "primary_only" => {
             image_ops::convert_image(prim_path, out_dest, &fmt, opts.quality)?;
@@ -836,6 +850,8 @@ fn export_single_memory_inner(opts: ExportSinglePostOptions) -> Result<String> {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BatchExportItem {
+    #[serde(default)]
+    pub photo_edits: PhotoEdits,
     pub id: String,
     pub primary_path: String,
     pub secondary_path: Option<String>,
@@ -1019,6 +1035,17 @@ fn export_batch_item(
         }
         out_paths.push(out_dest);
         return Ok(out_paths);
+    }
+
+    if matches!(export_type, "combined_pip" | "combined_sidebyside" | "primary_only" | "secondary_only") {
+        let suffix = match export_type { "primary_only" => "primary", "secondary_only" => "secondary", "combined_sidebyside" => "sidebyside", _ => "combined" };
+        let out_dest = get_unique_filepath(target_dir, &format!("{}_{}", date_prefix, suffix), ext);
+        let image = image_ops::render_photo(prim_path, item.secondary_path.as_deref().map(Path::new), export_type, item.photo_edits, corner, None)?;
+        image_ops::save_rgb_image(&image.to_rgb8(), &out_dest, &fmt, quality)?;
+        if embed_exif && matches!(fmt, OutputFormat::Jpeg) {
+            exif_writer::write_metadata_full(&out_dest, &raw_dt, location.as_ref(), item.caption.as_deref(), None, true, fb_tz)?;
+        }
+        return Ok(vec![out_dest]);
     }
 
     match export_type {
@@ -1504,5 +1531,43 @@ mod explorer_cache_tests {
         })();
         let _ = fs::remove_dir_all(dir);
         result
+    }
+}
+
+#[cfg(test)]
+mod photo_export_tests {
+    use super::*;
+    use crate::pipeline::photo_edits::PhotoFrame;
+
+    #[test]
+    fn individual_and_batch_exports_use_the_same_camera_edits_and_layout() {
+        let dir = std::env::temp_dir().join(format!("bereal_photo_export_{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let primary = dir.join("primary.png"); let secondary = dir.join("secondary.png");
+        let p = image::RgbImage::from_fn(108, 144, |x, y| image::Rgb([x as u8, y as u8, 0]));
+        let s = image::RgbImage::from_fn(32, 44, |x, y| image::Rgb([0, x as u8, y as u8]));
+        p.save(&primary).unwrap(); s.save(&secondary).unwrap();
+        let edits = PhotoEdits { primary_rotation: 90, secondary_rotation: 180, pip_corner: Some(PipCorner::BottomRight), frame: PhotoFrame::Landscape };
+        for kind in ["combined_pip", "combined_sidebyside", "primary_only", "secondary_only"] {
+            let out = dir.join(format!("single-{kind}.png"));
+            let opts: ExportSinglePostOptions = serde_json::from_value(serde_json::json!({
+                "memoryIndex": 0, "primaryPath": primary, "secondaryPath": secondary,
+                "outputPath": out, "exportType": kind, "format": "Png", "quality": 95,
+                "embedExif": false, "takenAt": "2024-08-25T12:00:00Z", "photoEdits": edits
+            })).unwrap();
+            export_single_memory_inner(opts).unwrap();
+            let item: BatchExportItem = serde_json::from_value(serde_json::json!({
+                "id": "stable-media-id", "primaryPath": primary, "secondaryPath": secondary,
+                "takenAt": "2024-08-25T12:00:00Z", "photoEdits": edits
+            })).unwrap();
+            let outputs = export_batch_item(&item, &dir, kind, "Png", 95, false, Some("UTC"), PipCorner::TopLeft).unwrap();
+            let expected = image_ops::render_photo(&primary, Some(&secondary), kind, edits, PipCorner::TopLeft, None).unwrap().to_rgb8();
+            assert_eq!(image::open(out).unwrap().to_rgb8(), expected, "individual {kind}");
+            assert_eq!(image::open(&outputs[0]).unwrap().to_rgb8(), expected, "batch/ZIP item {kind}");
+        }
+        // Source pixels were never overwritten by rotation or composition.
+        assert_eq!(image::open(primary).unwrap().to_rgb8(), p);
+        assert_eq!(image::open(secondary).unwrap().to_rgb8(), s);
+        fs::remove_dir_all(dir).unwrap();
     }
 }

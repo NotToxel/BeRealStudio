@@ -25,6 +25,12 @@ pub fn run() {
         .plugin(tauri_plugin_store::Builder::default().build())
         .manage(AppState::new())
         .invoke_handler(tauri::generate_handler![
+            commands::photos::inspect_photo_paths,
+            commands::photos::scan_photo_orientations,
+            commands::photos::cancel_orientation_scan,
+            commands::photos::orientation_model_status,
+            commands::photos::download_orientation_model,
+            commands::photos::render_photo_preview,
             commands::archive::scan_archive,
             commands::archive::extract_zip,
             commands::explorer::load_explorer_memories,

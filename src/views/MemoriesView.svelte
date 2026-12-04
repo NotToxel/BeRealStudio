@@ -33,6 +33,10 @@
   import ChevronDown from 'lucide-svelte/icons/chevron-down';
   import X from 'lucide-svelte/icons/circle-x';
   import { isDemoExplicitlyRequested, loadDemoExplorer } from '$lib/devMode';
+  import { activePhotoArchive, orientationReviewOpen, orientationEditor } from '$lib/photoEdits';
+  import Scan from 'lucide-svelte/icons/scan';
+
+  $: activePhotoArchive.set($lastScannedArchivePath || 'demo');
 
   let selectedPathInput = $lastScannedArchivePath || $toolkitConfig.inputPath || '';
   let MemoriesMapComponent: typeof import('$components/memories/MemoriesMap.svelte').default | null = null;
@@ -161,6 +165,9 @@
 
       <div class="header-right">
         {#if $explorerData}
+          <button type="button" class="header-action-btn" on:click={() => { orientationEditor.set(null); orientationReviewOpen.set(true); }} title="Review photo orientation and landscape layouts">
+            <Scan size={13} /><span>Orientation</span>
+          </button>
           <!-- Process Photos Shortcut -->
           <button
             type="button"

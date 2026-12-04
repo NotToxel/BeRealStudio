@@ -1023,6 +1023,9 @@
           bind:checked={$toolkitConfig.createMotionPhotos}
           accentColor="cyan"
         />
+        {#if $toolkitConfig.createMotionPhotos || $toolkitConfig.createLivePhotos}
+          <p class="orientation-motion-note">Saved orientation adjustments are paused for this run so stills match their moving clips. Turn off Motion and Live Photos to export adjusted still photos.</p>
+        {/if}
 
         <Toggle
           label="Apple Live Photos"
@@ -1478,6 +1481,7 @@
 </Modal>
 
 <style>
+  .orientation-motion-note { color: var(--text-secondary); font-size: 12px; line-height: 1.6; margin: 10px 0; }
   .config-view {
     display: flex;
     flex-direction: column;

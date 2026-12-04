@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { openOrientationEditor } from "$lib/photoEdits";
+  import { isMemoryVideo } from "$lib/memoriesStore";
+  import RotateCw from "lucide-svelte/icons/rotate-cw";
   import {
     contextMenuState,
     closeContextMenu,
@@ -11,6 +14,7 @@
     clearSelection,
     openBatchExport,
     openBatchTimezone,
+    getFormattedExportFilename,
   } from '$lib/memoriesStore';
   import { exportSingleMemory, revealInFolder, isTauri } from '$lib/tauri';
   import { save } from '@tauri-apps/plugin-dialog';
@@ -88,8 +92,7 @@
       isExporting = true;
       const isVideo = exportType === 'bts_only';
       const ext = isVideo ? 'mp4' : exportType === 'apple_live_photo_pvt' ? 'pvt' : 'jpg';
-      const typeSuffix = exportType === 'combined_pip' ? 'combined' : exportType;
-      const defaultFilename = `${memory.takenAt.slice(0, 10)}_${typeSuffix}.${ext}`;
+      const defaultFilename = getFormattedExportFilename(memory, exportType, ext);
       const filters = isVideo
         ? [{ name: 'MP4 Video', extensions: ['mp4'] }]
         : exportType === 'apple_live_photo_pvt'
@@ -163,6 +166,9 @@
 
     <div class="menu-divider"></div>
 
+    {#if memory && !isMemoryVideo(memory)}
+      <button type="button" class="menu-item" on:click={() => { closeContextMenu(); openOrientationEditor(memory); }}><RotateCw size={13} /><span>Adjust orientation…</span></button>
+    {/if}
     <!-- Selection Action -->
     <button type="button" class="menu-item" on:click={handleToggleSelection}>
       {#if isSelected}

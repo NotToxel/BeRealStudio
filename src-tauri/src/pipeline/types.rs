@@ -119,6 +119,8 @@ pub struct DestinationStatus {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolkitConfig {
+    #[serde(default, skip_serializing)]
+    pub photo_edits: HashMap<String, super::photo_edits::PhotoEdits>,
     pub input_path: String,
     pub output_path: String,
     pub date_range_start: Option<String>, // ISO 8601 date, e.g. "2024-01-01"
@@ -151,6 +153,7 @@ fn default_true() -> bool {
 impl Default for ToolkitConfig {
     fn default() -> Self {
         Self {
+            photo_edits: HashMap::new(),
             input_path: String::new(),
             output_path: String::new(),
             date_range_start: None,

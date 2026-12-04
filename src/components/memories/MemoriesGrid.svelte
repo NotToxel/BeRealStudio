@@ -498,6 +498,7 @@
                   <DualCameraFrame
                     primarySrc={memory.primaryPath}
                     secondarySrc={memory.secondaryPath}
+                    primaryAspect={memory.width && memory.height ? memory.width / memory.height : undefined}
                     btsSrc={memory.btsPath}
                     isVideo={memory.isVideo}
                     alt="BeReal {memory.dateFormatted}"

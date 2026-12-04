@@ -1,7 +1,11 @@
 <script lang="ts">
+  import NavigationState from '$components/NavigationState.svelte';
+  import { openOrientationEditor } from "$lib/photoEdits";
+  import { isMemoryVideo } from "$lib/memoriesStore";
+  import RotateCw from "lucide-svelte/icons/rotate-cw";
   import { fade } from 'svelte/transition';
   import type { ExplorerMemory } from '$lib/types';
-  import { openExportModal, photoExportPreferences } from '$lib/memoriesStore';
+  import { openExportModal, photoExportPreferences, getFormattedExportFilename } from '$lib/memoriesStore';
   import { exportSingleMemory, revealInFolder, isTauri } from '$lib/tauri';
   import { save } from '@tauri-apps/plugin-dialog';
   import MoreHorizontal from 'lucide-svelte/icons/ellipsis';
@@ -54,30 +58,7 @@
   }
 
   function getFormattedOutputFilename(mem: ExplorerMemory, exportType: string = 'combined_pip', ext: string = 'jpg'): string {
-    let timeTag = mem.takenAt
-      ? mem.takenAt.replace(/[:]/g, '-').replace(/\.\d+Z?$/, '').replace(/Z$/, '')
-      : `${mem.year}-${String(mem.month).padStart(2, '0')}-${String(mem.day).padStart(2, '0')}`;
-
-    if (!timeTag.includes('T')) {
-      timeTag = `${timeTag}T${mem.timeFormatted ? mem.timeFormatted.replace(':', '-') : '12-00-00'}`;
-    }
-
-    const suffix = exportType === 'combined_pip' || exportType === 'combined'
-      ? '_combined'
-      : exportType === 'combined_sidebyside'
-      ? '_combined_sidebyside'
-      : exportType === 'primary_only'
-      ? '_primary'
-      : exportType === 'secondary_only'
-      ? '_secondary'
-      : exportType === 'bts_only'
-      ? '_bts'
-      : exportType === 'motion_photo'
-      ? '_motion'
-      : `_${exportType}`;
-
-    const extension = exportType === 'bts_only' ? 'mp4' : ext;
-    return `${timeTag}${suffix}.${extension}`;
+    return getFormattedExportFilename(mem, exportType, ext);
   }
 
   async function handleQuickDownload() {
@@ -93,8 +74,7 @@
       isExporting = true;
       const isVideo = exportType === 'bts_only';
       const ext = isVideo ? 'mp4' : exportType === 'apple_live_photo_pvt' ? 'pvt' : 'jpg';
-      const typeSuffix = exportType === 'combined_pip' ? 'combined' : exportType;
-      const defaultFilename = `${memory.takenAt.slice(0, 10)}_${typeSuffix}.${ext}`;
+      const defaultFilename = getFormattedExportFilename(memory, exportType, ext);
       const filters = isVideo
         ? [{ name: 'MP4 Video', extensions: ['mp4'] }]
         : exportType === 'apple_live_photo_pvt'
@@ -176,6 +156,8 @@
   }
 </script>
 
+<NavigationState name="memory-menu:{memory.id}" bind:value={isOpen} initial={false} layer={true} />
+
 <svelte:window on:click={closeMenu} />
 
 <div class="action-menu-wrap">
@@ -252,7 +234,10 @@
         {/if}
       </div>
 
-      <div class="menu-divider"></div>
+      {#if memory && !isMemoryVideo(memory)}
+      <button type="button" class="menu-item" on:click={() => { closeMenu(); openOrientationEditor(memory); }}><RotateCw size={13} /><span>Adjust orientation…</span></button>
+    {/if}
+    <div class="menu-divider"></div>
 
       <!-- Quick Export Variations -->
       <div class="menu-section">
@@ -587,7 +572,7 @@
 
   .toast-preview-snippet {
     font-size: 10.5px;
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     color: #cbd5e1;
     background: rgba(0, 0, 0, 0.45);
     padding: 3px 6px;

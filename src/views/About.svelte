@@ -12,6 +12,7 @@
   import Heart from "lucide-svelte/icons/heart";
   import Code2 from "lucide-svelte/icons/code-xml";
   import Scale from "lucide-svelte/icons/scale";
+  import orientationModelLicense from '$lib/licenses/orientation-model.txt?raw';
 
   function openLink(url: string) {
     try {
@@ -61,7 +62,7 @@
               <strong class="text-white text-sm font-bold"
                 >NotToxel / BeRealStudio</strong
               >
-              <span class="badge badge-yellow text-xs font-mono"
+              <span class="badge badge-yellow text-xs tabular-nums"
                 >v{APP_VERSION}</span
               >
             </div>
@@ -107,28 +108,36 @@
     <div class="card section-card">
       <div class="card-title-row">
         <Cpu size={20} class="text-purple-400" />
-        <h2 class="title-sm">Built with Modern Systems &amp; Web Tech</h2>
+        <h2 class="title-sm">Built with</h2>
       </div>
+
+      <p class="text-secondary text-body">
+        Tauri hosts the Svelte interface in a desktop window. Rust handles archive
+        and media processing, and FFmpeg encodes recap videos.
+      </p>
 
       <div class="tech-grid">
         <div class="tech-item">
+          <strong>Local Photo Orientation</strong>
+          <span class="text-secondary"><a href="https://github.com/duartebarbosadev/deep-image-orientation-detection" target="_blank" rel="noreferrer">Duarte Barbosa’s EfficientNetV2 orientation model</a> (MIT), running locally with ONNX Runtime (MIT) and ort (MIT / Apache-2.0).</span>
+          <details><summary>Model license</summary><pre class="model-license">{orientationModelLicense}</pre></details>
+        </div>
+        <div class="tech-item">
           <strong>Tauri v2 + Rust</strong>
           <span class="text-secondary"
-            >Ultra-lightweight native desktop shell and multi-threaded
-            processing</span
+            >Native window, file dialogs, and access to local archives</span
           >
         </div>
         <div class="tech-item">
           <strong>Svelte 5 + Tailwind CSS v4</strong>
           <span class="text-secondary"
-            >Reactive, high-performance UI with customizable modern themes</span
+            >Interface components and styling</span
           >
         </div>
         <div class="tech-item">
           <strong>Rayon Concurrency</strong>
           <span class="text-secondary"
-            >Multi-core parallel photo conversion delivering 5–10&times; faster
-            batch exports</span
+            >Processes photos in parallel during batch exports</span
           >
         </div>
         <div class="tech-item">
@@ -163,27 +172,27 @@
 
       <ol class="gdpr-step-list text-secondary">
         <li>
-          <span class="step-badge font-mono">1</span>
+          <span class="step-badge tabular-nums">1</span>
           <span
             >Open the <strong>BeReal</strong> mobile app and tap your
             <strong>Profile icon</strong> in the bottom-right corner.</span
           >
         </li>
         <li>
-          <span class="step-badge font-mono">2</span>
+          <span class="step-badge tabular-nums">2</span>
           <span
             >Tap the <strong>Settings icon</strong> in the top-right corner.</span
           >
         </li>
         <li>
-          <span class="step-badge font-mono">3</span>
+          <span class="step-badge tabular-nums">3</span>
           <span
             >Tap <strong>Help</strong> &rarr; Select
             <strong>Contact Us</strong>.</span
           >
         </li>
         <li>
-          <span class="step-badge font-mono">4</span>
+          <span class="step-badge tabular-nums">4</span>
           <span
             >Select <strong>Ask a Question</strong> &rarr; Tap
             <strong>Troubleshooting</strong>
@@ -191,14 +200,14 @@
           >
         </li>
         <li>
-          <span class="step-badge font-mono">5</span>
+          <span class="step-badge tabular-nums">5</span>
           <span
             >Tap <strong>Contact Us</strong> at the bottom of the article &rarr;
             Tap the <strong>Topic</strong> dropdown.</span
           >
         </li>
         <li>
-          <span class="step-badge font-mono">6</span>
+          <span class="step-badge tabular-nums">6</span>
           <span
             >Select the topic: <strong
               >"I'd like to request a copy of my data"</strong
@@ -206,7 +215,7 @@
           >
         </li>
         <li>
-          <span class="step-badge font-mono">7</span>
+          <span class="step-badge tabular-nums">7</span>
           <span
             >Type a short message with at least <strong>10 characters</strong>
             (e.g., <em>"Please provide a full copy of my account data"</em>) and
@@ -214,7 +223,7 @@
           >
         </li>
         <li>
-          <span class="step-badge font-mono">8</span>
+          <span class="step-badge tabular-nums">8</span>
           <span
             >BeReal support will email you a secure download link containing
             your raw archive ZIP with <code>posts.json</code> and all full-resolution
@@ -228,13 +237,10 @@
     <div class="card section-card">
       <div class="card-title-row">
         <Award size={20} class="text-amber-400" />
-        <h2 class="title-sm">Credits &amp; Open Source Lineage</h2>
+        <h2 class="title-sm">Credits &amp; Acknowledgments</h2>
       </div>
 
-      <p class="text-secondary text-body">
-        BeReal Studio unites, rewrites, and builds upon the foundational
-        architecture of three pioneer open-source projects:
-      </p>
+      <h3 class="title-sm">Projects that shaped BeReal Studio</h3>
 
       <div class="credits-list">
         <a
@@ -261,10 +267,10 @@
             <ExternalLink size={13} class="text-secondary" />
           </div>
           <span class="text-secondary text-desc">
-            Music-synchronized video slideshow and reverse geocoding rules
-            engine by <em>theOneAndOnlyOne</em>.
+            The music-synced recap workflow draws on BeReel by
+            <em>theOneAndOnlyOne</em>.
           </span>
-          <span class="github-subtext font-mono text-purple-400"
+          <span class="github-subtext tabular-nums text-purple-400"
             >github.com/theOneAndOnlyOne/BeReel &rarr;</span
           >
         </a>
@@ -293,10 +299,10 @@
             <ExternalLink size={13} class="text-secondary" />
           </div>
           <span class="text-secondary text-desc">
-            JSON metadata parsing, EXIF injection, and Picture-in-Picture
-            compositing by <em>hatobi</em>.
+            The toolkit by <em>hatobi</em> informed archive processing, metadata
+            restoration, and picture-in-picture compositing.
           </span>
-          <span class="github-subtext font-mono text-amber-400"
+          <span class="github-subtext tabular-nums text-amber-400"
             >github.com/hatobi/bereal-gdpr-photo-toolkit &rarr;</span
           >
         </a>
@@ -325,14 +331,25 @@
             <ExternalLink size={13} class="text-secondary" />
           </div>
           <span class="text-secondary text-desc">
-            Apple Live Photo metadata pairing research and asset identifier
-            specification by <em>RhetTbull</em>.
+            The tool by <em>RhetTbull</em> served as a reference for pairing still
+            photos and videos in Apple Live Photos.
           </span>
-          <span class="github-subtext font-mono text-rose-400"
+          <span class="github-subtext tabular-nums text-rose-400"
             >github.com/RhetTbull/makelive &rarr;</span
           >
         </a>
       </div>
+
+      <h3 class="title-sm">Maps &amp; location data</h3>
+      <ul class="map-credits text-secondary text-body">
+        <li><a href="https://www.naturalearthdata.com/about/" target="_blank" rel="noreferrer">Natural Earth</a> — Country outlines for the offline map.</li>
+        <li><a href="https://maplibre.org/maplibre-gl-js/docs/" target="_blank" rel="noreferrer">MapLibre GL JS</a> — Renders the interactive Memories map.</li>
+        <li><a href="https://www.maptiler.com/" target="_blank" rel="noreferrer">MapTiler</a> — Optional online street maps and place labels.</li>
+        <li>
+          <a href="https://nominatim.org/" target="_blank" rel="noreferrer">Nominatim</a> uses data from
+          <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors</a> for optional online location labels in recaps.
+        </li>
+      </ul>
     </div>
 
     <!-- 5. License & Open Source Manifesto -->
@@ -374,6 +391,7 @@
 </div>
 
 <style>
+  .model-license { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; color: var(--text-secondary); font-size: 11px; line-height: 1.6; margin-top: 10px; }
   .about-view {
     display: flex;
     flex-direction: column;
@@ -413,7 +431,7 @@
 
   .version-tag {
     font-size: 11.5px;
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     color: var(--text-muted);
   }
 
@@ -583,9 +601,22 @@
     margin-top: 1px;
   }
 
+  .map-credits {
+    margin: 0;
+    padding-inline-start: 1.25rem;
+    list-style: disc;
+  }
+
+  .map-credits a,
+  .tech-item a {
+    color: var(--text-main);
+    text-decoration: underline;
+    text-underline-offset: 0.15em;
+  }
+
   .credits-list {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
     gap: 12px;
   }
 

@@ -5,3 +5,5 @@ pub mod recapper;
 pub mod settings;
 pub mod system;
 pub mod toolkit;
+
+pub mod photos;
