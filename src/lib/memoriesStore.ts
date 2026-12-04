@@ -594,6 +594,7 @@ export async function loadMemories(path?: string): Promise<boolean> {
     return false;
   }
 
+  if (get(isLoadingMemories)) return false;
   isLoadingMemories.set(true);
   memoriesLoadError.set(null);
   memoriesLoadProgress.set({ percentage: 20, stage: 'Reading archive & extracting cached media...' });
@@ -612,7 +613,6 @@ export async function loadMemories(path?: string): Promise<boolean> {
 
   try {
     const data = await loadExplorerMemories(targetPath);
-    clearInterval(ticker);
     memoriesLoadProgress.set({ percentage: 100, stage: 'Memories loaded!' });
     explorerData.set(data);
 
@@ -621,16 +621,14 @@ export async function loadMemories(path?: string): Promise<boolean> {
       calendarCurrentMonth.set(data.uniqueMonths[data.uniqueMonths.length - 1]);
     }
 
-    setTimeout(() => {
-      isLoadingMemories.set(false);
-    }, 250);
     return true;
   } catch (err: any) {
-    clearInterval(ticker);
     console.error('Failed to load explorer memories:', err);
     memoriesLoadError.set(err?.message || String(err));
-    isLoadingMemories.set(false);
     return false;
+  } finally {
+    clearInterval(ticker);
+    isLoadingMemories.set(false);
   }
 }
 

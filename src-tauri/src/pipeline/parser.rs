@@ -456,6 +456,127 @@ fn scan_zip_archive(zip_path: &Path) -> Result<ArchiveInfo> {
 }
 
 /// Scan a BeReal export extracted directory.
+pub(crate) fn read_directory_profile(
+    base_dir: &Path,
+    media_base: &Path,
+) -> (Option<String>, Option<String>, Option<String>, bool) {
+    // Check user.json
+    let mut user_name = None;
+    let mut user_fullname = None;
+    let mut profile_picture_data_url = None;
+    let mut target_profile_path: Option<String> = None;
+
+    let user_json_candidates = [
+        media_base.join("user.json"),
+        base_dir.join("user.json"),
+        media_base.join("User.json"),
+    ];
+    let mut has_user_json = false;
+    for u_path in &user_json_candidates {
+        if u_path.exists() {
+            has_user_json = true;
+            if let Ok(data) = std::fs::read_to_string(u_path) {
+                if let Ok(user) = serde_json::from_str::<UserExportMeta>(&data) {
+                    let (direct, target) = resolve_profile_picture(&user);
+                    user_name = user.username;
+                    user_fullname = user.fullname;
+                    profile_picture_data_url = direct;
+                    target_profile_path = target;
+                    break;
+                }
+            }
+        }
+    }
+
+    if profile_picture_data_url.is_none() {
+        let mut candidate_paths = Vec::new();
+        let clean_tp = target_profile_path.as_deref().map(|s| s.trim_start_matches('/').trim_start_matches("./"));
+        let target_filename = clean_tp.and_then(|s| Path::new(s).file_name().and_then(|f| f.to_str()));
+
+        // Check exact target paths
+        if let Some(tp) = clean_tp {
+            candidate_paths.push(media_base.join(tp));
+            candidate_paths.push(base_dir.join(tp));
+        }
+
+        // Check target filename inside profile folders
+        if let Some(filename) = target_filename {
+            for base in &[media_base, base_dir] {
+                candidate_paths.push(base.join("profile").join(filename));
+                candidate_paths.push(base.join("Photos").join("profile").join(filename));
+                candidate_paths.push(base.join("photos").join("profile").join(filename));
+                candidate_paths.push(base.join("Profile").join(filename));
+                candidate_paths.push(base.join("Photos").join("Profile").join(filename));
+                candidate_paths.push(base.join(filename));
+            }
+        }
+
+        // Common profile picture folder/file locations in BeReal GDPR
+        for base in &[media_base, base_dir] {
+            candidate_paths.push(base.join("Photos").join("profile_picture.webp"));
+            candidate_paths.push(base.join("photos").join("profile_picture.webp"));
+            candidate_paths.push(base.join("profile").join("profile_picture.webp"));
+            candidate_paths.push(base.join("profile_picture.webp"));
+            candidate_paths.push(base.join("profile_picture.jpg"));
+            candidate_paths.push(base.join("profile-picture.webp"));
+            candidate_paths.push(base.join("profile-picture.jpg"));
+            candidate_paths.push(base.join("profilePicture.webp"));
+            candidate_paths.push(base.join("profilePicture.jpg"));
+            candidate_paths.push(base.join("avatar.webp"));
+            candidate_paths.push(base.join("avatar.jpg"));
+        }
+
+        for cp in &candidate_paths {
+            if cp.is_file() {
+                if let Ok(bytes) = std::fs::read(cp) {
+                    if !bytes.is_empty() && bytes.len() < 4 * 1024 * 1024 {
+                        let ext = cp.extension().and_then(|e| e.to_str()).unwrap_or("webp");
+                        profile_picture_data_url = Some(bytes_to_data_url(&bytes, ext));
+                        break;
+                    }
+                }
+            }
+        }
+
+        // If still none, scan `profile` subfolders for any image file
+        if profile_picture_data_url.is_none() {
+            let search_dirs = [
+                media_base.join("Photos").join("profile"),
+                media_base.join("photos").join("profile"),
+                media_base.join("profile"),
+                base_dir.join("Photos").join("profile"),
+                base_dir.join("photos").join("profile"),
+                base_dir.join("profile"),
+            ];
+            for sdir in &search_dirs {
+                if sdir.is_dir() {
+                    if let Ok(entries) = std::fs::read_dir(sdir) {
+                        for entry in entries.flatten() {
+                            let p = entry.path();
+                            if p.is_file() {
+                                let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+                                if matches!(ext.as_str(), "webp" | "jpg" | "jpeg" | "png") {
+                                    if let Ok(bytes) = std::fs::read(&p) {
+                                        if !bytes.is_empty() && bytes.len() < 4 * 1024 * 1024 {
+                                            profile_picture_data_url = Some(bytes_to_data_url(&bytes, &ext));
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if profile_picture_data_url.is_some() {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    (user_name, user_fullname, profile_picture_data_url, has_user_json)
+}
+
 fn scan_directory_archive(base_dir: &Path) -> Result<ArchiveInfo> {
     let posts_json_res = find_posts_json(base_dir);
     let mut validation_errors = Vec::new();
@@ -561,119 +682,8 @@ fn scan_directory_archive(base_dir: &Path) -> Result<ArchiveInfo> {
         || base_dir.join("Photos").exists()
         || base_dir.join("photos").exists();
 
-    // Check user.json
-    let mut user_name = None;
-    let mut user_fullname = None;
-    let mut profile_picture_data_url = None;
-    let mut target_profile_path: Option<String> = None;
-
-    let user_json_candidates = [
-        media_base.join("user.json"),
-        base_dir.join("user.json"),
-        media_base.join("User.json"),
-    ];
-    let mut has_user_json = false;
-    for u_path in &user_json_candidates {
-        if u_path.exists() {
-            has_user_json = true;
-            if let Ok(data) = std::fs::read_to_string(u_path) {
-                if let Ok(user) = serde_json::from_str::<UserExportMeta>(&data) {
-                    let (direct, target) = resolve_profile_picture(&user);
-                    user_name = user.username;
-                    user_fullname = user.fullname;
-                    profile_picture_data_url = direct;
-                    target_profile_path = target;
-                    break;
-                }
-            }
-        }
-    }
-
-    if profile_picture_data_url.is_none() {
-        let mut candidate_paths = Vec::new();
-        let clean_tp = target_profile_path.as_deref().map(|s| s.trim_start_matches('/').trim_start_matches("./"));
-        let target_filename = clean_tp.and_then(|s| Path::new(s).file_name().and_then(|f| f.to_str()));
-
-        // Check exact target paths
-        if let Some(tp) = clean_tp {
-            candidate_paths.push(media_base.join(tp));
-            candidate_paths.push(base_dir.join(tp));
-        }
-
-        // Check target filename inside profile folders
-        if let Some(filename) = target_filename {
-            for base in &[&media_base, base_dir] {
-                candidate_paths.push(base.join("profile").join(filename));
-                candidate_paths.push(base.join("Photos").join("profile").join(filename));
-                candidate_paths.push(base.join("photos").join("profile").join(filename));
-                candidate_paths.push(base.join("Profile").join(filename));
-                candidate_paths.push(base.join("Photos").join("Profile").join(filename));
-                candidate_paths.push(base.join(filename));
-            }
-        }
-
-        // Common profile picture folder/file locations in BeReal GDPR
-        for base in &[&media_base, base_dir] {
-            candidate_paths.push(base.join("Photos").join("profile_picture.webp"));
-            candidate_paths.push(base.join("photos").join("profile_picture.webp"));
-            candidate_paths.push(base.join("profile").join("profile_picture.webp"));
-            candidate_paths.push(base.join("profile_picture.webp"));
-            candidate_paths.push(base.join("profile_picture.jpg"));
-            candidate_paths.push(base.join("profile-picture.webp"));
-            candidate_paths.push(base.join("profile-picture.jpg"));
-            candidate_paths.push(base.join("profilePicture.webp"));
-            candidate_paths.push(base.join("profilePicture.jpg"));
-            candidate_paths.push(base.join("avatar.webp"));
-            candidate_paths.push(base.join("avatar.jpg"));
-        }
-
-        for cp in &candidate_paths {
-            if cp.is_file() {
-                if let Ok(bytes) = std::fs::read(cp) {
-                    if !bytes.is_empty() && bytes.len() < 4 * 1024 * 1024 {
-                        let ext = cp.extension().and_then(|e| e.to_str()).unwrap_or("webp");
-                        profile_picture_data_url = Some(bytes_to_data_url(&bytes, ext));
-                        break;
-                    }
-                }
-            }
-        }
-
-        // If still none, scan `profile` subfolders for any image file
-        if profile_picture_data_url.is_none() {
-            let search_dirs = [
-                media_base.join("Photos").join("profile"),
-                media_base.join("photos").join("profile"),
-                media_base.join("profile"),
-                base_dir.join("Photos").join("profile"),
-                base_dir.join("photos").join("profile"),
-                base_dir.join("profile"),
-            ];
-            for sdir in &search_dirs {
-                if sdir.is_dir() {
-                    if let Ok(entries) = std::fs::read_dir(sdir) {
-                        for entry in entries.flatten() {
-                            let p = entry.path();
-                            if p.is_file() {
-                                let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
-                                if matches!(ext.as_str(), "webp" | "jpg" | "jpeg" | "png") {
-                                    if let Ok(bytes) = std::fs::read(&p) {
-                                        if !bytes.is_empty() && bytes.len() < 4 * 1024 * 1024 {
-                                            profile_picture_data_url = Some(bytes_to_data_url(&bytes, &ext));
-                                            break;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if profile_picture_data_url.is_some() {
-                        break;
-                    }
-                }
-            }
-        }
-    }
+    let (user_name, user_fullname, profile_picture_data_url, has_user_json) =
+        read_directory_profile(base_dir, &media_base);
 
     // Parse posts.json
     let data = match std::fs::read_to_string(&posts_json_path) {

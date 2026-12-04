@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
     fs::{self, File},
-    io::{BufReader, Read},
+    io::{BufReader, BufWriter, Read, Write},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -98,7 +98,13 @@ pub async fn load_explorer_memories(
     app: AppHandle,
     archive_path: String,
 ) -> Result<ExplorerData, String> {
-    load_explorer_memories_inner(&app, &archive_path).map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        let cache_root = app.path().app_cache_dir()?.join("bereal_explorer_cache");
+        load_explorer_memories_inner(Path::new(&archive_path), &cache_root, Some(&app))
+    })
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())
 }
 
 /// Command: Read an image file as a Data URL for guaranteed, cross-platform webview rendering.
@@ -133,133 +139,61 @@ pub async fn read_media_file_data_url(file_path: String) -> Result<String, Strin
 }
 
 fn load_explorer_memories_inner(
-    app: &AppHandle,
-    archive_path_str: &str,
+    input_path: &Path,
+    cache_root: &Path,
+    app: Option<&AppHandle>,
 ) -> Result<ExplorerData> {
-    let input_path = Path::new(archive_path_str);
-    if !input_path.exists() {
-        anyhow::bail!("Selected archive or directory does not exist: {}", archive_path_str);
-    }
+    let archive_metadata = input_path.metadata()
+        .map_err(|error| anyhow::anyhow!("Could not open {}: {error}", input_path.display()))?;
 
-    let (working_dir, all_raw_posts, user_name, user_fullname, profile_pic) = if input_path.is_file() {
-        // ZIP archive -> cache extract to app cache dir
-        let cache_root = app
-            .path()
-            .app_cache_dir()
-            .unwrap_or_else(|_| PathBuf::from("./cache"))
-            .join("bereal_explorer_cache");
+    let (working_dir, cache_file) = if archive_metadata.is_file() {
+        fs::create_dir_all(cache_root)?;
 
-        fs::create_dir_all(&cache_root)?;
-
-        let hash = format!("{:x}", md5_digest(archive_path_str.as_bytes()));
-        let dest_dir = cache_root.join(hash);
-        fs::create_dir_all(&dest_dir)?;
-
-        // Instant Cache Hit: Return cached explorer JSON if available, already geocoded, contains raw_json, and has evaluated late metadata
-        let cache_json_file = dest_dir.join("explorer_cache.json");
-        if cache_json_file.exists() {
-            if let Ok(file) = File::open(&cache_json_file) {
-                let reader = BufReader::with_capacity(128 * 1024, file);
-                if let Ok(cached_data) = serde_json::from_reader::<_, ExplorerData>(reader) {
-                    let has_valid_raw_json = cached_data.memories.first().and_then(|m| m.raw_json.as_ref()).is_some();
-                    let has_late_evaluated = cached_data.memories.iter().any(|m| m.is_late || m.late_duration.is_some());
-                    let needs_regeocode = cached_data.memories.iter().any(|m| {
-                        m.location.is_some() && (m.city.is_none() || m.location_name.as_deref().unwrap_or("").contains('°'))
-                    });
-
-                    if has_valid_raw_json && has_late_evaluated && !needs_regeocode && !cached_data.memories.is_empty() {
-                        return Ok(cached_data);
-                    }
-                }
-            }
+        let archive_key = cache_key((
+            input_path,
+            archive_metadata.len(),
+            archive_metadata.modified()?,
+        ));
+        let dest_dir = cache_root.join(format!("zip-{archive_key:016x}"));
+        if !dest_dir.is_dir() {
+            extract_explorer_zip(input_path, &dest_dir)?;
         }
 
-        let memories_json_candidate = dest_dir.join("memories.json");
-        let posts_json_candidate = dest_dir.join("posts.json");
-
-        // Extract archive files into cache with high-throughput buffered streams
-        let zip_file = File::open(input_path)?;
-        let buffered_zip = BufReader::with_capacity(512 * 1024, zip_file);
-        let mut archive = ZipArchive::new(buffered_zip)?;
-
-        for i in 0..archive.len() {
-            let mut entry = archive.by_index(i)?;
-            let name = entry.name().to_string();
-            let norm = name.replace('\\', "/");
-            let out_path = dest_dir.join(&norm);
-
-            if entry.is_dir() {
-                let _ = fs::create_dir_all(&out_path);
-            } else {
-                if !out_path.exists() || out_path.metadata().map(|m| m.len()).unwrap_or(0) == 0 {
-                    if let Some(parent) = out_path.parent() {
-                        let _ = fs::create_dir_all(parent);
-                    }
-                    if let Ok(out) = File::create(&out_path) {
-                        let mut buffered_out = std::io::BufWriter::with_capacity(128 * 1024, out);
-                        let _ = std::io::copy(&mut entry, &mut buffered_out);
-                    }
-                }
+        // Keep extracted media reusable when the index schema or location data changes.
+        const INDEX_VERSION: u32 = 1;
+        let geodata = app
+            .and_then(|app| geocoder::get_geodata_path(app).ok())
+            .and_then(|path| path.metadata().ok())
+            .and_then(|metadata| Some((metadata.len(), metadata.modified().ok()?)));
+        let index_key = cache_key((INDEX_VERSION, geodata));
+        let cache_file = cache_root.join(format!("explorer-{archive_key:016x}-{index_key:016x}.json"));
+        if let Ok(bytes) = fs::read(&cache_file) {
+            if let Ok(data) = serde_json::from_slice::<ExplorerData>(&bytes) {
+                return Ok(data);
             }
         }
-
-        let archive_info = parser::scan_archive(&dest_dir.to_string_lossy())?;
-        let memories_posts = if memories_json_candidate.exists() {
-            parse_posts_from_path(&memories_json_candidate).unwrap_or_default()
-        } else {
-            Vec::new()
-        };
-        let posts_json_posts = if posts_json_candidate.exists() {
-            parse_posts_from_path(&posts_json_candidate).unwrap_or_default()
-        } else {
-            Vec::new()
-        };
-
-        let raw_posts = if !memories_posts.is_empty() || !posts_json_posts.is_empty() {
-            parser::merge_posts_and_memories(memories_posts, posts_json_posts)
-        } else {
-            let fallback_file = find_json_in_dir(&dest_dir)?;
-            parse_posts_from_path(&fallback_file)?
-        };
-
-        (
-            dest_dir,
-            raw_posts,
-            archive_info.user_name,
-            archive_info.user_fullname,
-            archive_info.profile_picture_data_url,
-        )
+        (dest_dir, Some(cache_file))
     } else {
-        // Directory
-        let archive_info = parser::scan_archive(archive_path_str)?;
-        let mem_cand = input_path.join("memories.json");
-        let post_cand = input_path.join("posts.json");
-        let memories_posts = if mem_cand.exists() {
-            parse_posts_from_path(&mem_cand).unwrap_or_default()
-        } else {
-            Vec::new()
-        };
-        let posts_json_posts = if post_cand.exists() {
-            parse_posts_from_path(&post_cand).unwrap_or_default()
-        } else {
-            Vec::new()
-        };
-
-        let raw_posts = if !memories_posts.is_empty() || !posts_json_posts.is_empty() {
-            parser::merge_posts_and_memories(memories_posts, posts_json_posts)
-        } else {
-            let fallback_file = find_json_in_dir(input_path)?;
-            parse_posts_from_path(&fallback_file)?
-        };
-
-        (
-            input_path.to_path_buf(),
-            raw_posts,
-            archive_info.user_name,
-            archive_info.user_fullname,
-            archive_info.profile_picture_data_url,
-        )
+        (input_path.to_path_buf(), None)
     };
+
+    let memories_json = working_dir.join("memories.json");
+    let posts_json = working_dir.join("posts.json");
+    let memories_posts = parse_posts_from_path(&memories_json).unwrap_or_default();
+    let posts_json_posts = parse_posts_from_path(&posts_json).unwrap_or_default();
+    let all_raw_posts = if !memories_posts.is_empty() || !posts_json_posts.is_empty() {
+        parser::merge_posts_and_memories(memories_posts, posts_json_posts)
+    } else {
+        let fallback_file = find_json_in_dir(&working_dir)?;
+        parse_posts_from_path(&fallback_file)?
+    };
+    let (user_name, user_fullname, profile_pic, _) = parser::find_posts_json(&working_dir)
+        .ok()
+        .and_then(|path| {
+            let media_base = path.parent()?;
+            Some(parser::read_directory_profile(&working_dir, media_base))
+        })
+        .unwrap_or_default();
 
     // Deduplicate posts by taken_at timestamp and media paths
     let mut seen_keys = HashSet::new();
@@ -341,7 +275,7 @@ fn load_explorer_memories_inner(
                     loc.longitude,
                     &default_rules,
                     &crate::pipeline::types::GeocodingMode::Offline,
-                    Some(app),
+                    app,
                 );
 
                 if !resolved.is_empty() {
@@ -521,14 +455,70 @@ fn load_explorer_memories_inner(
         media_base_path: working_dir.to_string_lossy().to_string(),
     };
 
-    // Cache computed data to disk for instant sub-millisecond retrieval on next launch
-    let cache_file = working_dir.join("explorer_cache.json");
-    if let Ok(file) = File::create(&cache_file) {
-        let mut writer = std::io::BufWriter::with_capacity(256 * 1024, file);
-        let _ = serde_json::to_writer(&mut writer, &data);
+    if let Some(cache_file) = cache_file {
+        // A separate temporary file prevents readers from observing a partial index.
+        let temporary_file = cache_file.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+        let result = (|| -> Result<()> {
+            let mut writer = BufWriter::with_capacity(256 * 1024, File::create(&temporary_file)?);
+            serde_json::to_writer(&mut writer, &data)?;
+            writer.flush()?;
+            drop(writer);
+            fs::rename(&temporary_file, cache_file)?;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(temporary_file);
+        }
     }
 
     Ok(data)
+}
+
+fn extract_explorer_zip(input: &Path, destination: &Path) -> Result<()> {
+    let staging = destination.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+    fs::create_dir(&staging)?;
+    let result = (|| -> Result<()> {
+        let reader = BufReader::with_capacity(512 * 1024, File::open(input)?);
+        let mut archive = ZipArchive::new(reader)?;
+        let mut created_dirs = HashSet::new();
+        for index in 0..archive.len() {
+            let mut entry = archive.by_index(index)?;
+            if entry.enclosed_name().is_none() {
+                continue;
+            }
+            let name = entry.name().replace('\\', "/");
+            let relative_path = Path::new(&name);
+            if relative_path.as_os_str().is_empty() || relative_path.components().any(|component| {
+                !matches!(component, std::path::Component::Normal(_) | std::path::Component::CurDir)
+            }) {
+                continue;
+            }
+
+            let path = staging.join(relative_path);
+            let directory = if entry.is_dir() {
+                path.as_path()
+            } else {
+                path.parent().unwrap_or(&staging)
+            };
+            if created_dirs.insert(directory.to_path_buf()) {
+                fs::create_dir_all(directory)?;
+            }
+            if !entry.is_dir() {
+                let mut writer = BufWriter::with_capacity(128 * 1024, File::create(path)?);
+                std::io::copy(&mut entry, &mut writer)?;
+                writer.flush()?;
+            }
+        }
+        match fs::rename(&staging, destination) {
+            Ok(()) => Ok(()),
+            Err(_) if destination.is_dir() => Ok(()),
+            Err(error) => Err(error.into()),
+        }
+    })();
+    if staging.exists() {
+        let _ = fs::remove_dir_all(staging);
+    }
+    result
 }
 
 /// Helper: Scan directory recursively and build a map of lowercase filename -> absolute PathBuf
@@ -1373,15 +1363,14 @@ fn find_json_in_dir(dir: &Path) -> Result<PathBuf> {
 
 /// Helper: Parse BeRealPost vector with raw JSON strings from a JSON file path
 fn parse_posts_from_path(path: &Path) -> Result<Vec<(BeRealPost, String)>> {
-    let file = File::open(path)?;
-    let reader = BufReader::with_capacity(128 * 1024, file);
-    let root_val: serde_json::Value = serde_json::from_reader(reader)?;
+    let bytes = fs::read(path)?;
+    let root_val: serde_json::Value = serde_json::from_slice(&bytes)?;
 
     let raw_posts: Vec<serde_json::Value> = match root_val {
         serde_json::Value::Array(arr) => arr,
-        serde_json::Value::Object(map) => {
-            if let Some(serde_json::Value::Array(arr)) = map.get("posts").or_else(|| map.get("memories")).or_else(|| map.get("data")) {
-                arr.clone()
+        serde_json::Value::Object(mut map) => {
+            if let Some(serde_json::Value::Array(arr)) = map.remove("posts").or_else(|| map.remove("memories")).or_else(|| map.remove("data")) {
+                arr
             } else {
                 Vec::new()
             }
@@ -1392,7 +1381,7 @@ fn parse_posts_from_path(path: &Path) -> Result<Vec<(BeRealPost, String)>> {
     let mut posts = Vec::with_capacity(raw_posts.len());
     for val in raw_posts {
         let raw_str = serde_json::to_string(&val).unwrap_or_default();
-        if let Ok(mut p) = serde_json::from_value::<BeRealPost>(val.clone()) {
+        if let Ok(mut p) = BeRealPost::deserialize(&val) {
             if p.taken_at.is_empty() {
                 if let Some(ref d) = p.date {
                     p.taken_at = d.clone();
@@ -1450,10 +1439,70 @@ fn parse_posts_from_path(path: &Path) -> Result<Vec<(BeRealPost, String)>> {
     Ok(posts)
 }
 
-fn md5_digest(data: &[u8]) -> u128 {
+fn cache_key(data: impl std::hash::Hash) -> u64 {
     use std::collections::hash_map::DefaultHasher;
-    use std::hash::{Hash, Hasher};
+    use std::hash::Hasher;
     let mut hasher = DefaultHasher::new();
     data.hash(&mut hasher);
-    hasher.finish() as u128
+    hasher.finish()
+}
+
+#[cfg(test)]
+mod explorer_cache_tests {
+    use super::*;
+
+    fn write_archive(path: &Path, caption: &str, media: &[u8]) -> Result<()> {
+        use zip::write::SimpleFileOptions;
+
+        let mut archive = zip::ZipWriter::new(File::create(path)?);
+        archive.start_file("user.json", SimpleFileOptions::default())?;
+        archive.write_all(br#"{"username":"tester"}"#)?;
+        archive.start_file("memories.json", SimpleFileOptions::default())?;
+        serde_json::to_writer(&mut archive, &serde_json::json!({
+            "memories": [{
+                "id": "first",
+                "takenAt": "2026-09-21T12:00:00Z",
+                "caption": caption,
+                "primary": { "path": "Photos/first.jpg", "mediaType": "image" }
+            }]
+        }))?;
+        archive.start_file("Photos/first.jpg", SimpleFileOptions::default())?;
+        archive.write_all(media)?;
+        archive.finish()?;
+        Ok(())
+    }
+
+    #[test]
+    fn explorer_reuses_zip_index_without_late_or_location_metadata_and_refreshes_replaced_zip() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("bereal-explorer-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&dir)?;
+        let result = (|| -> Result<()> {
+            let zip_path = dir.join("archive.zip");
+            let cache_dir = dir.join("cache");
+            write_archive(&zip_path, "original", b"first")?;
+
+            let initial = load_explorer_memories_inner(&zip_path, &cache_dir, None)?;
+            assert_eq!(initial.total_count, 1);
+            assert_eq!(initial.user_name.as_deref(), Some("tester"));
+            assert_eq!(initial.memories[0].caption.as_deref(), Some("original"));
+            assert!(!initial.memories[0].is_late);
+            let extracted = PathBuf::from(&initial.media_base_path);
+
+            // Remove a source manifest to prove a reopen uses the computed index.
+            fs::remove_file(extracted.join("memories.json"))?;
+            let reopened = load_explorer_memories_inner(&zip_path, &cache_dir, None)?;
+            assert_eq!(reopened.total_count, 1);
+            assert_eq!(reopened.media_base_path, initial.media_base_path);
+
+            write_archive(&zip_path, "replacement", b"new camera file")?;
+            let replaced = load_explorer_memories_inner(&zip_path, &cache_dir, None)?;
+            assert_eq!(replaced.memories[0].caption.as_deref(), Some("replacement"));
+            assert_ne!(replaced.media_base_path, initial.media_base_path);
+            let media = replaced.memories[0].primary_path.as_ref().expect("indexed photo");
+            assert_eq!(fs::read(media)?, b"new camera file");
+            Ok(())
+        })();
+        let _ = fs::remove_dir_all(dir);
+        result
+    }
 }
