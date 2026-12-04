@@ -23,7 +23,25 @@
 
   $: selectedTz = timezones.find((t) => t.value === value) || (timezones.length > 0 ? timezones[0] : null);
 
+  let activeRegionFilter: string = 'all';
+
+  const regionTabs = [
+    { id: 'all', label: 'All' },
+    { id: 'Europe', label: 'Europe' },
+    { id: 'America', label: 'Americas' },
+    { id: 'Asia', label: 'Asia' },
+    { id: 'Australia', label: 'Oceania' },
+    { id: 'Africa', label: 'Africa' },
+  ];
+
   $: filteredTimezones = timezones.filter((tz) => {
+    if (activeRegionFilter !== 'all') {
+      if (activeRegionFilter === 'Australia') {
+        if (!tz.value.startsWith('Australia/') && !tz.value.startsWith('Pacific/')) return false;
+      } else if (!tz.value.startsWith(activeRegionFilter + '/')) {
+        return false;
+      }
+    }
     if (!searchQuery.trim()) return true;
     const q = searchQuery.toLowerCase().trim();
     return tz.label.toLowerCase().includes(q) || tz.value.toLowerCase().includes(q);
@@ -33,9 +51,18 @@
     { label: 'London', query: 'Europe/London' },
     { label: 'New York', query: 'America/New_York' },
     { label: 'Los Angeles', query: 'America/Los_Angeles' },
+    { label: 'Chicago', query: 'America/Chicago' },
+    { label: 'Toronto', query: 'America/Toronto' },
     { label: 'Paris', query: 'Europe/Paris' },
+    { label: 'Berlin', query: 'Europe/Berlin' },
+    { label: 'Madrid', query: 'Europe/Madrid' },
+    { label: 'Dubai', query: 'Asia/Dubai' },
     { label: 'Tokyo', query: 'Asia/Tokyo' },
+    { label: 'Singapore', query: 'Asia/Singapore' },
     { label: 'Sydney', query: 'Australia/Sydney' },
+    { label: 'Auckland', query: 'Pacific/Auckland' },
+    { label: 'Cairo', query: 'Africa/Cairo' },
+    { label: 'São Paulo', query: 'America/Sao_Paulo' },
     { label: 'UTC', query: 'UTC' },
   ];
 
@@ -67,6 +94,7 @@
     value = tzVal;
     isOpen = false;
     searchQuery = '';
+    activeRegionFilter = 'all';
     if (onChange) onChange(tzVal);
   }
 
@@ -74,6 +102,7 @@
     if (isOpen && containerRef && !containerRef.contains(e.target as Node)) {
       isOpen = false;
       searchQuery = '';
+      activeRegionFilter = 'all';
     }
   }
 
@@ -81,6 +110,7 @@
     if (e.key === 'Escape' && isOpen) {
       isOpen = false;
       searchQuery = '';
+      activeRegionFilter = 'all';
     }
   }
 </script>
@@ -97,15 +127,15 @@
       <div class="tz-card-info">
         <div class="tz-title-row">
           <span class="tz-title font-bold text-white text-sm">{label}</span>
-          <span class="badge badge-yellow font-mono text-xs">DST Aware</span>
-          <span class="badge badge-sky font-mono text-xs">EXIF OffsetTime</span>
+          <span class="badge badge-yellow tabular-nums text-xs">DST Aware</span>
+          <span class="badge badge-sky tabular-nums text-xs">EXIF OffsetTime</span>
         </div>
 
         {#if description}
           <span class="text-xs text-secondary tz-desc">{description}</span>
         {/if}
 
-        <div class="tz-meta-row font-mono text-xs">
+        <div class="tz-meta-row tabular-nums text-xs">
           <span class="text-muted">Active:</span>
           <span class="active-tz-pill">{selectedTz?.value || value || 'Europe/London'}</span>
           <span class="active-tz-label text-secondary">&bull; {selectedTz?.label || 'London (GMT/BST)'}</span>
@@ -126,7 +156,7 @@
         >
           <div class="tz-trigger-content">
             <Globe size={14} class="text-amber-400" />
-            <span class="font-mono text-xs font-bold text-white">{selectedTz?.value || value}</span>
+            <span class="tabular-nums text-xs font-bold text-white">{selectedTz?.value || value}</span>
           </div>
           <ChevronDown size={14} class="chevron-icon {isOpen ? 'rotate-180' : ''}" />
         </button>
@@ -139,7 +169,7 @@
               <input
                 bind:this={searchInputEl}
                 type="text"
-                class="tz-search-field font-mono"
+                class="tz-search-field tabular-nums"
                 placeholder="Search city, region or UTC..."
                 bind:value={searchQuery}
               />
@@ -148,6 +178,21 @@
                   <X size={12} />
                 </button>
               {/if}
+            </div>
+
+            <!-- Region Filter Tabs -->
+            <div class="tz-region-tabs">
+              {#each regionTabs as tab}
+                <button
+                  type="button"
+                  class="region-tab-btn"
+                  class:is-active={activeRegionFilter === tab.id}
+                  on:click={() => (activeRegionFilter = tab.id)}
+                >
+                  {tab.label}
+                </button>
+              {/each}
+              <span class="tz-count-pill">{filteredTimezones.length}</span>
             </div>
 
             <!-- Quick Hub Pills -->
@@ -183,7 +228,7 @@
                       {/if}
                     </div>
                     <div class="option-meta">
-                      <span class="option-id font-mono text-xs">{tz.value}</span>
+                      <span class="option-id tabular-nums text-xs">{tz.value}</span>
                       <span class="option-label text-secondary">{tz.label}</span>
                     </div>
                   </div>
@@ -229,7 +274,7 @@
     >
       <div class="tz-trigger-content">
         <Globe size={13} class="text-amber-400" />
-        <span class="font-mono text-xs text-white">{selectedTz?.value || value}</span>
+        <span class="tabular-nums text-xs text-white">{selectedTz?.value || value}</span>
       </div>
       <ChevronDown size={13} class="chevron-icon {isOpen ? 'rotate-180' : ''}" />
     </button>
@@ -242,7 +287,7 @@
           <input
             bind:this={searchInputEl}
             type="text"
-            class="tz-search-field font-mono"
+            class="tz-search-field tabular-nums"
             placeholder="Search city or timezone..."
             bind:value={searchQuery}
           />
@@ -251,6 +296,21 @@
               <X size={12} />
             </button>
           {/if}
+        </div>
+
+        <!-- Region Filter Tabs -->
+        <div class="tz-region-tabs">
+          {#each regionTabs as tab}
+            <button
+              type="button"
+              class="region-tab-btn"
+              class:is-active={activeRegionFilter === tab.id}
+              on:click={() => (activeRegionFilter = tab.id)}
+            >
+              {tab.label}
+            </button>
+          {/each}
+          <span class="tz-count-pill">{filteredTimezones.length}</span>
         </div>
 
         <!-- Quick Hub Pills -->
@@ -286,7 +346,7 @@
                   {/if}
                 </div>
                 <div class="option-meta">
-                  <span class="option-id font-mono text-xs">{tz.value}</span>
+                  <span class="option-id tabular-nums text-xs">{tz.value}</span>
                   <span class="option-label text-secondary">{tz.label}</span>
                 </div>
               </div>
@@ -489,7 +549,7 @@
     align-items: center;
   }
 
-  :global(.search-icon) {
+  .tz-popover-search > :global(.search-icon) {
     position: absolute;
     left: 10px;
     color: var(--text-muted);
@@ -527,6 +587,54 @@
 
   .btn-clear-search:hover {
     color: #ffffff;
+  }
+
+  .tz-region-tabs {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    padding-bottom: 2px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .tz-region-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .region-tab-btn {
+    padding: 2px 7px;
+    border-radius: var(--radius-sm, 5px);
+    background: transparent;
+    border: none;
+    color: var(--text-muted, #94a3b8);
+    font-size: 10.5px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: all 0.15s ease;
+  }
+
+  .region-tab-btn:hover {
+    color: #ffffff;
+    background: #181824;
+  }
+
+  .region-tab-btn.is-active {
+    color: #fbbf24;
+    background: rgba(245, 158, 11, 0.15);
+    font-weight: 700;
+  }
+
+  .tz-count-pill {
+    margin-left: auto;
+    font-size: 9.5px;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-muted, #94a3b8);
+    padding: 1px 5px;
+    border-radius: var(--radius-full, 9999px);
+    background: #151520;
+    flex-shrink: 0;
   }
 
   .tz-quick-hubs {

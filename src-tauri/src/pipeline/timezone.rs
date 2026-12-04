@@ -130,39 +130,135 @@ pub struct TimezoneOption {
     pub label: String,
 }
 
-/// Curated list of major world timezones with human-readable regional labels.
+use std::collections::HashSet;
+
+/// Comprehensive list of world timezones, starting with curated major metropolitan hubs,
+/// followed by all standard canonical IANA geographical timezones.
 pub fn get_common_timezones() -> Vec<TimezoneOption> {
-    let list = [
+    let curated: &[(&str, &str)] = &[
         ("Europe/London", "London, Edinburgh (GMT / BST, UTC+0/+1)"),
         ("Europe/Dublin", "Dublin (GMT / IST, UTC+0/+1)"),
-        ("Europe/Paris", "Paris, Berlin, Rome, Madrid, Amsterdam (CET / CEST, UTC+1/+2)"),
-        ("Europe/Bucharest", "Bucharest, Athens, Helsinki, Kyiv (EET / EEST, UTC+2/+3)"),
-        ("Europe/Lisbon", "Lisbon (WET / WEST, UTC+0/+1)"),
-        ("America/New_York", "New York, Toronto, Miami, Atlanta (EST / EDT, UTC-5/-4)"),
-        ("America/Chicago", "Chicago, Dallas, Mexico City (CST / CDT, UTC-6/-5)"),
+        ("Europe/Paris", "Paris (CET / CEST, UTC+1/+2)"),
+        ("Europe/Berlin", "Berlin, Frankfurt (CET / CEST, UTC+1/+2)"),
+        ("Europe/Rome", "Rome, Milan (CET / CEST, UTC+1/+2)"),
+        ("Europe/Madrid", "Madrid, Barcelona (CET / CEST, UTC+1/+2)"),
+        ("Europe/Amsterdam", "Amsterdam, Rotterdam (CET / CEST, UTC+1/+2)"),
+        ("Europe/Brussels", "Brussels (CET / CEST, UTC+1/+2)"),
+        ("Europe/Zurich", "Zurich, Geneva (CET / CEST, UTC+1/+2)"),
+        ("Europe/Vienna", "Vienna (CET / CEST, UTC+1/+2)"),
+        ("Europe/Stockholm", "Stockholm (CET / CEST, UTC+1/+2)"),
+        ("Europe/Oslo", "Oslo (CET / CEST, UTC+1/+2)"),
+        ("Europe/Copenhagen", "Copenhagen (CET / CEST, UTC+1/+2)"),
+        ("Europe/Helsinki", "Helsinki (EET / EEST, UTC+2/+3)"),
+        ("Europe/Warsaw", "Warsaw (CET / CEST, UTC+1/+2)"),
+        ("Europe/Prague", "Prague (CET / CEST, UTC+1/+2)"),
+        ("Europe/Budapest", "Budapest (CET / CEST, UTC+1/+2)"),
+        ("Europe/Bucharest", "Bucharest (EET / EEST, UTC+2/+3)"),
+        ("Europe/Athens", "Athens (EET / EEST, UTC+2/+3)"),
+        ("Europe/Kyiv", "Kyiv (EET / EEST, UTC+2/+3)"),
+        ("Europe/Lisbon", "Lisbon, Porto (WET / WEST, UTC+0/+1)"),
+        ("America/New_York", "New York, Miami, Atlanta (EST / EDT, UTC-5/-4)"),
+        ("America/Chicago", "Chicago, Dallas, Houston, Minneapolis (CST / CDT, UTC-6/-5)"),
         ("America/Denver", "Denver, Salt Lake City (MST / MDT, UTC-7/-6)"),
         ("America/Phoenix", "Phoenix, Arizona (MST, UTC-7 no DST)"),
-        ("America/Los_Angeles", "Los Angeles, San Francisco, Seattle, Vancouver (PST / PDT, UTC-8/-7)"),
+        ("America/Los_Angeles", "Los Angeles, San Francisco, Seattle (PST / PDT, UTC-8/-7)"),
+        ("America/Anchorage", "Anchorage, Alaska (AKST / AKDT, UTC-9/-8)"),
+        ("America/Toronto", "Toronto, Montreal, Ottawa (EST / EDT, UTC-5/-4)"),
+        ("America/Vancouver", "Vancouver, Victoria (PST / PDT, UTC-8/-7)"),
+        ("America/Mexico_City", "Mexico City, Guadalajara (CST, UTC-6)"),
+        ("America/Bogota", "Bogotá, Colombia (COT, UTC-5)"),
+        ("America/Lima", "Lima, Peru (PET, UTC-5)"),
+        ("America/Santiago", "Santiago, Chile (CLT / CLST, UTC-4/-3)"),
         ("America/Sao_Paulo", "São Paulo, Rio de Janeiro (BRT, UTC-3)"),
-        ("America/Buenos_Aires", "Buenos Aires (ART, UTC-3)"),
+        ("America/Buenos_Aires", "Buenos Aires, Argentina (ART, UTC-3)"),
         ("Asia/Dubai", "Dubai, Abu Dhabi (GST, UTC+4)"),
-        ("Asia/Kolkata", "India Standard Time (IST, UTC+5:30)"),
-        ("Asia/Bangkok", "Bangkok, Jakarta, Hanoi (ICT, UTC+7)"),
-        ("Asia/Singapore", "Singapore, Hong Kong, Beijing (SGT / HKT / CST, UTC+8)"),
-        ("Asia/Tokyo", "Tokyo, Seoul (JST / KST, UTC+9)"),
+        ("Asia/Riyadh", "Riyadh, Saudi Arabia (AST, UTC+3)"),
+        ("Asia/Jerusalem", "Jerusalem, Tel Aviv (IST / IDT, UTC+2/+3)"),
+        ("Asia/Kolkata", "India Standard Time - Mumbai, Delhi (IST, UTC+5:30)"),
+        ("Asia/Dhaka", "Dhaka, Bangladesh (BST, UTC+6)"),
+        ("Asia/Bangkok", "Bangkok, Hanoi, Jakarta (ICT, UTC+7)"),
+        ("Asia/Singapore", "Singapore (SGT, UTC+8)"),
+        ("Asia/Hong_Kong", "Hong Kong (HKT, UTC+8)"),
+        ("Asia/Shanghai", "Beijing, Shanghai (CST, UTC+8)"),
+        ("Asia/Taipei", "Taipei, Taiwan (CST, UTC+8)"),
+        ("Asia/Seoul", "Seoul, South Korea (KST, UTC+9)"),
+        ("Asia/Tokyo", "Tokyo, Osaka (JST, UTC+9)"),
         ("Australia/Sydney", "Sydney, Melbourne, Canberra (AEST / AEDT, UTC+10/+11)"),
+        ("Australia/Brisbane", "Brisbane (AEST, UTC+10 no DST)"),
+        ("Australia/Adelaide", "Adelaide (ACST / ACDT, UTC+9:30/+10:30)"),
         ("Australia/Perth", "Perth (AWST, UTC+8)"),
         ("Pacific/Auckland", "Auckland, Wellington (NZST / NZDT, UTC+12/+13)"),
         ("Pacific/Honolulu", "Honolulu, Hawaii (HST, UTC-10)"),
+        ("Africa/Cairo", "Cairo, Egypt (EEST, UTC+3)"),
+        ("Africa/Johannesburg", "Johannesburg, Cape Town (SAST, UTC+2)"),
+        ("Africa/Lagos", "Lagos, Nigeria (WAT, UTC+1)"),
+        ("Africa/Nairobi", "Nairobi, Kenya (EAT, UTC+3)"),
+        ("Africa/Casablanca", "Casablanca, Morocco (WET / WEST, UTC+1)"),
+        ("Atlantic/Reykjavik", "Reykjavik, Iceland (GMT, UTC+0)"),
         ("UTC", "Coordinated Universal Time (UTC+0)"),
     ];
 
-    list.iter()
-        .map(|(val, lbl)| TimezoneOption {
-            value: val.to_string(),
-            label: lbl.to_string(),
-        })
-        .collect()
+    let mut result = Vec::with_capacity(500);
+    let mut seen = HashSet::with_capacity(500);
+
+    // 1. Insert curated high-priority major hubs
+    for (val, lbl) in curated {
+        if seen.insert(val.to_string()) {
+            result.push(TimezoneOption {
+                value: val.to_string(),
+                label: lbl.to_string(),
+            });
+        }
+    }
+
+    // 2. Enumerate all canonical geographical IANA zones from chrono_tz::TZ_VARIANTS
+    let mut extra_zones = Vec::with_capacity(450);
+    for tz in chrono_tz::TZ_VARIANTS {
+        let name = tz.name();
+
+        let is_geographical = name.starts_with("Africa/")
+            || name.starts_with("America/")
+            || name.starts_with("Antarctica/")
+            || name.starts_with("Asia/")
+            || name.starts_with("Atlantic/")
+            || name.starts_with("Australia/")
+            || name.starts_with("Europe/")
+            || name.starts_with("Indian/")
+            || name.starts_with("Pacific/");
+
+        if !is_geographical || seen.contains(name) {
+            continue;
+        }
+
+        let parts: Vec<&str> = name.split('/').collect();
+        let region = parts[0];
+        let city = parts[1..].join(" - ").replace('_', " ");
+
+        let now = Utc::now().with_timezone(&tz);
+        let offset = now.format("%:z").to_string();
+        let abbr = now.format("%Z").to_string();
+
+        let label = if !abbr.is_empty() && abbr != offset && !abbr.starts_with('+') && !abbr.starts_with('-') {
+            format!("{}, {} ({}, UTC{})", city, region, abbr, offset)
+        } else {
+            format!("{}, {} (UTC{})", city, region, offset)
+        };
+
+        extra_zones.push(TimezoneOption {
+            value: name.to_string(),
+            label,
+        });
+    }
+
+    extra_zones.sort_by(|a, b| a.value.cmp(&b.value));
+
+    for tz in extra_zones {
+        if seen.insert(tz.value.clone()) {
+            result.push(tz);
+        }
+    }
+
+    result
 }
 
 #[cfg(test)]
@@ -236,5 +332,25 @@ mod tests {
         assert_eq!(res_ny.offset_str, "-04:00");
         assert_eq!(res_ny.exif_date_str, "2024:06:15 08:00:00");
         assert_eq!(res_ny.iana_tz.as_deref(), Some("America/New_York"));
+    }
+
+    #[test]
+    fn test_comprehensive_timezones_list() {
+        let tzs = get_common_timezones();
+        assert!(tzs.len() > 350, "Expected over 350 world timezones, got {}", tzs.len());
+
+        let has_berlin = tzs.iter().any(|t| t.value == "Europe/Berlin");
+        let has_tokyo = tzs.iter().any(|t| t.value == "Asia/Tokyo");
+        let has_vancouver = tzs.iter().any(|t| t.value == "America/Vancouver");
+        let has_cairo = tzs.iter().any(|t| t.value == "Africa/Cairo");
+        let has_sydney = tzs.iter().any(|t| t.value == "Australia/Sydney");
+        let has_utc = tzs.iter().any(|t| t.value == "UTC");
+
+        assert!(has_berlin);
+        assert!(has_tokyo);
+        assert!(has_vancouver);
+        assert!(has_cairo);
+        assert!(has_sydney);
+        assert!(has_utc);
     }
 }
