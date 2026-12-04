@@ -174,9 +174,9 @@ npm run tauri build
 ```
 
 ### Build Artifact Locations:
-- **Windows:** `src-tauri/target/release/bundle/nsis/BeReal Studio_2.7.1_x64-setup.exe` or `src-tauri/target/release/bereal-studio.exe`
-- **macOS:** `src-tauri/target/release/bundle/dmg/BeReal Studio_2.7.1_aarch64.dmg` or `src-tauri/target/release/bundle/macos/BeReal Studio.app`
-- **Linux:** `src-tauri/target/release/bundle/deb/BeReal Studio_2.7.1_amd64.deb` or `appimage/BeReal Studio_2.7.1_amd64.AppImage`
+- **Windows:** `src-tauri/target/release/bundle/nsis/BeReal Studio_2.8.0_x64-setup.exe` or `src-tauri/target/release/bereal-studio.exe`
+- **macOS:** `src-tauri/target/release/bundle/dmg/BeReal Studio_2.8.0_aarch64.dmg` or `src-tauri/target/release/bundle/macos/BeReal Studio.app`
+- **Linux:** `src-tauri/target/release/bundle/deb/BeReal Studio_2.8.0_amd64.deb` or `appimage/BeReal Studio_2.8.0_amd64.AppImage`
 
 ---
 
