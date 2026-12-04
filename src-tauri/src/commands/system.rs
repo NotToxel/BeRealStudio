@@ -79,19 +79,13 @@ pub async fn check_offline_geodb(app: AppHandle) -> Result<OfflineGeoDbStatus, S
 }
 
 #[tauri::command]
-pub async fn download_offline_geodb(app: AppHandle, tier: Option<String>) -> Result<(), String> {
-    download_offline_geodb_stream(app, tier).await.map_err(|e| e.to_string())
+pub async fn download_offline_geodb(app: AppHandle) -> Result<(), String> {
+    download_offline_geodb_stream(app).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub async fn set_active_geodb_tier(app: AppHandle, tier: String) -> Result<OfflineGeoDbStatus, String> {
-    crate::recapper::geocoder::set_active_tier_file(&app, &tier).map_err(|e| e.to_string())?;
-    Ok(check_offline_geodb_status(&app))
-}
-
-#[tauri::command]
-pub async fn delete_offline_geodb(app: AppHandle, tier: Option<String>) -> Result<OfflineGeoDbStatus, String> {
-    delete_offline_geodb_file(&app, tier).map_err(|e| e.to_string())?;
+pub async fn delete_offline_geodb(app: AppHandle) -> Result<OfflineGeoDbStatus, String> {
+    delete_offline_geodb_file(&app).map_err(|e| e.to_string())?;
     Ok(check_offline_geodb_status(&app))
 }
 

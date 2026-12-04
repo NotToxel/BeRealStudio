@@ -146,7 +146,7 @@ fn run_recapper(
 
         let is_offline = config.geocoding_mode == GeocodingMode::Offline;
         if is_offline {
-            if let Err(e) = geocoder::load_spatial_grid(&emitter.app, None) {
+            if let Err(e) = geocoder::load_spatial_grid(&emitter.app) {
                 emitter.warn(format!("Could not pre-load offline geodata: {}", e));
             } else {
                 let count = geocoder::spatial_grid_city_count();

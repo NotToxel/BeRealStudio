@@ -18,6 +18,8 @@
     "opener:default",
     "dialog:default",
     "fs:default",
+    "fs:allow-read-text-file",
+    "fs:allow-write-text-file",
     "shell:default",
     "store:default"
   ]

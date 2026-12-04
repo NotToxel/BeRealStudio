@@ -541,30 +541,12 @@ pub struct DownloadProgressEvent {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct GeoTierInfo {
-    pub id: String,
-    pub name: String,
-    pub subtitle: String,
-    pub min_population: u32,
-    pub approx_cities: String,
-    pub approx_download_mb: f32,
-    pub is_installed: bool,
-    pub is_active: bool,
-    pub file_size_bytes: u64,
-    pub city_count: usize,
-    pub path: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct OfflineGeoDbStatus {
     pub is_installed: bool,
-    pub active_tier: String,
     pub file_size_bytes: u64,
     pub city_count: usize,
     pub path: String,
     pub version: String,
-    pub tiers: Vec<GeoTierInfo>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

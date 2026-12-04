@@ -51,7 +51,6 @@ pub fn run() {
             commands::system::list_active_jobs,
             commands::system::check_offline_geodb,
             commands::system::download_offline_geodb,
-            commands::system::set_active_geodb_tier,
             commands::system::delete_offline_geodb,
             commands::system::analyze_audio,
             commands::system::show_in_folder,

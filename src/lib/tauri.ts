@@ -257,16 +257,12 @@ export async function checkOfflineGeoDb(): Promise<OfflineGeoDbStatus> {
   return await safeInvoke<OfflineGeoDbStatus>('check_offline_geodb');
 }
 
-export async function downloadOfflineGeoDb(tier?: string): Promise<void> {
-  return await safeInvoke<void>('download_offline_geodb', { tier });
+export async function downloadOfflineGeoDb(): Promise<void> {
+  return await safeInvoke<void>('download_offline_geodb');
 }
 
-export async function setActiveGeoDbTier(tier: string): Promise<OfflineGeoDbStatus> {
-  return await safeInvoke<OfflineGeoDbStatus>('set_active_geodb_tier', { tier });
-}
-
-export async function deleteOfflineGeoDb(tier?: string): Promise<OfflineGeoDbStatus> {
-  return await safeInvoke<OfflineGeoDbStatus>('delete_offline_geodb', { tier });
+export async function deleteOfflineGeoDb(): Promise<OfflineGeoDbStatus> {
+  return await safeInvoke<OfflineGeoDbStatus>('delete_offline_geodb');
 }
 
 export async function analyzeAudio(path: string, buckets: number = 120): Promise<AudioAnalysis> {

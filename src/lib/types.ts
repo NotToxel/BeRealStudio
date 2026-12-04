@@ -190,28 +190,12 @@ export interface DownloadProgressEvent {
   status: string;
 }
 
-export interface GeoTierInfo {
-  id: string; // 'cities500'
-  name: string; // 'Ultra Detailed'
-  subtitle: string;
-  minPopulation: number;
-  approxCities: string;
-  approxDownloadMb: number;
-  isInstalled: boolean;
-  isActive: boolean;
-  fileSizeBytes: number;
-  cityCount: number;
-  path: string;
-}
-
 export interface OfflineGeoDbStatus {
   isInstalled: boolean;
-  activeTier: string;
   fileSizeBytes: number;
   cityCount: number;
   path: string;
   version: string;
-  tiers: GeoTierInfo[];
 }
 
 export interface ActiveJob {

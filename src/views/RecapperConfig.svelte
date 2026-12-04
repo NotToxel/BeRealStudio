@@ -269,7 +269,7 @@
     });
 
     try {
-      await downloadOfflineGeoDb('cities500');
+      await downloadOfflineGeoDb();
       const status = await checkOfflineGeoDb();
       offlineGeoDbStatus.set(status);
     } catch (e: any) {
@@ -444,6 +444,7 @@
     // Navigate to processing view or activity
     currentView.set('processing');
   }
+  let previewPanel: HTMLElement;
 </script>
 
 <div class="config-view">
@@ -456,6 +457,14 @@
     <div class="header-titles">
       <h1 class="title-md font-bold">Recap Video Generator</h1>
     </div>
+    <button
+      type="button"
+      class="btn btn-secondary btn-sm preview-shortcut"
+      on:click={() => {
+        previewPanel.focus({ preventScroll: true });
+        previewPanel.scrollIntoView({ block: 'start' });
+      }}
+    >Preview &amp; export</button>
   </div>
 
   <div class="main-layout">
@@ -475,7 +484,7 @@
                 <Sparkles size={13} class="text-purple-400" />
                 <span class="suggestion-title">Photo Suite Output Detected</span>
               </div>
-              <span class="suggestion-path font-mono text-muted">{$toolkitConfig.outputPath}</span>
+              <span class="suggestion-path tabular-nums text-muted">{$toolkitConfig.outputPath}</span>
             </div>
             <div class="suggestion-actions">
               <span class="suggestion-label">Quick Select Folder:</span>
@@ -669,7 +678,7 @@
                 <input
                   id="date-fmt-input"
                   type="text"
-                  class="input-text font-mono"
+                  class="input-text tabular-nums"
                   bind:this={customPatternInput}
                   bind:value={$recapperConfig.dateFormat}
                   placeholder="%d %B %Y"
@@ -677,7 +686,7 @@
                 <div class="token-preview">
                   <Sparkles size={11} class="text-purple-400" />
                   <span>Preview: </span>
-                  <strong class="text-purple-300 font-mono">{formatSampleDate($recapperConfig.dateFormat)}</strong>
+                  <strong class="text-purple-300 tabular-nums">{formatSampleDate($recapperConfig.dateFormat)}</strong>
                 </div>
               </div>
 
@@ -743,7 +752,7 @@
                     </div>
                     <div class="geo-btn-titles">
                       <span class="geo-btn-title">Nominatim OpenStreetMap</span>
-                      <span class="geo-btn-sub">Global reverse geocoding API (Online)</span>
+                      <span class="geo-btn-sub">Sends GPS coordinates to Nominatim to look up place names</span>
                     </div>
                   </button>
 
@@ -813,7 +822,7 @@
                         <Loader2 size={16} class="animate-spin text-amber-400" />
                         <span class="font-bold text-white text-sm">Downloading Ultra Detailed Offline Dataset...</span>
                       </div>
-                      <span class="badge badge-yellow font-mono text-xs">
+                      <span class="badge badge-yellow tabular-nums text-xs">
                         {$downloadGeoDbProgress ? `${$downloadGeoDbProgress.percentage.toFixed(2)}%` : 'Connecting...'}
                       </span>
                     </div>
@@ -829,7 +838,7 @@
                       ></div>
                     </div>
 
-                    <div class="geo-download-meta font-mono text-xs text-muted">
+                    <div class="geo-download-meta tabular-nums text-xs text-muted">
                       {#if $downloadGeoDbProgress}
                         <span>{($downloadGeoDbProgress.bytesDownloaded / 1048576).toFixed(1)} MB / {($downloadGeoDbProgress.totalBytes / 1048576).toFixed(1)} MB</span>
                         <span>&bull;</span>
@@ -848,9 +857,9 @@
                       <div class="installed-titles">
                         <div class="installed-title-row">
                           <span class="font-bold text-white text-sm">Ultra Detailed Offline Database Ready</span>
-                          <span class="badge badge-success font-mono text-xs">200,000+ Towns &amp; Villages</span>
+                          <span class="badge badge-success tabular-nums text-xs">200,000+ Towns &amp; Villages</span>
                         </div>
-                        <span class="text-xs text-muted font-mono">
+                        <span class="text-xs text-muted tabular-nums">
                           {((($offlineGeoDbStatus?.fileSizeBytes) || 0) / 1048576).toFixed(1)} MB on disk &bull; Sub-millisecond lookup &bull; 100% Offline
                         </span>
                       </div>
@@ -874,7 +883,7 @@
                       <div class="geo-prompt-titles">
                         <div class="geo-prompt-title-row">
                           <span class="font-bold text-white text-sm">Offline Database Required</span>
-                          <span class="badge badge-yellow font-mono text-xs">~12.5 MB</span>
+                          <span class="badge badge-yellow tabular-nums text-xs">~12.5 MB</span>
                         </div>
                         <p class="text-xs text-secondary">
                           Download the Ultra Detailed GeoNames dataset (200,000+ towns &amp; villages) for instant offline reverse geocoding.
@@ -1031,7 +1040,7 @@
     </div>
 
     <!-- Right Column: Live Updating Preview Mockup -->
-    <div class="preview-column">
+    <section class="preview-column" bind:this={previewPanel} tabindex="-1" aria-label="Recap preview">
       <div class="card preview-sticky-card">
         <div class="preview-header">
           <div class="title-group">
@@ -1109,7 +1118,7 @@
           </button>
         </div>
       </div>
-    </div>
+    </section>
   </div>
 </div>
 
@@ -1127,7 +1136,7 @@
       <p class="text-white font-semibold">
         A video file already exists at the specified export destination:
       </p>
-      <p class="text-secondary text-xs font-mono path-preview-box">
+      <p class="text-secondary text-xs tabular-nums path-preview-box">
         {$recapperConfig.outputPath}
       </p>
       <p class="text-muted text-xs">
@@ -1161,6 +1170,8 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 12px;
   }
 
   .header-titles {
@@ -1169,10 +1180,14 @@
     gap: 10px;
   }
 
+  .preview-shortcut {
+    display: none;
+  }
+
   .main-layout {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 340px;
-    gap: 20px;
+    grid-template-columns: minmax(0, 1fr) clamp(272px, 29vw, 352px);
+    gap: var(--workspace-gap);
     align-items: start;
   }
 
@@ -1198,7 +1213,7 @@
 
   .options-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
     gap: 12px;
     align-items: start;
   }
@@ -1314,7 +1329,7 @@
   }
 
   .token-code {
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     font-size: 10.5px;
     background: #09090b;
     padding: 1px 4px;
@@ -1568,6 +1583,8 @@
   .preview-column {
     position: sticky;
     top: 16px;
+    min-width: 0;
+    scroll-margin-top: 14px;
     align-self: start;
   }
 
@@ -1605,7 +1622,6 @@
     height: 7px;
     border-radius: 50%;
     background: #a855f7;
-    box-shadow: 0 0 8px rgba(168, 85, 247, 0.8);
   }
 
   .title-group {
@@ -2041,7 +2057,7 @@
 
   .stack-pill {
     font-size: 10.5px;
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     padding: 2px 6px;
     border-radius: 3px;
     text-align: center;
@@ -2135,7 +2151,7 @@
     gap: 4px;
     padding: 3px 9px;
     font-size: 11px;
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     font-weight: 600;
     background: #14141c;
     border: 1px solid rgba(255, 255, 255, 0.1);
@@ -2204,14 +2220,24 @@
 
   .modal-actions-row {
     display: flex;
+    flex-wrap: wrap;
     justify-content: flex-end;
     gap: 10px;
     width: 100%;
   }
 
-  @media (max-width: 900px) {
+  @media (max-height: 700px) {
+    .preview-column {
+      position: static;
+    }
+  }
+
+  @media (max-width: 860px) {
+    .preview-shortcut {
+      display: inline-flex;
+    }
     .main-layout {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
     }
     .preview-column {
       position: static;

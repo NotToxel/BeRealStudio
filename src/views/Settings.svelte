@@ -1,11 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { readTextFile, writeTextFile } from '@tauri-apps/plugin-fs';
   import Modal from '$components/Modal.svelte';
   import Toggle from '$components/Toggle.svelte';
   import { APP_VERSION } from '$lib/version';
   import { isDev } from '$lib/devMode';
   import {
     toolkitConfig,
+    processingSettingsSaveStatus,
     recapperConfig,
     liveLogs,
     ffmpegInfo,
@@ -21,8 +23,7 @@
     detectFfmpeg,
     checkExiftool,
     checkHardwareAcceleration,
-    saveSettings,
-    resetSettings,
+    isTauri,
     clearDebugLogs,
     saveFilePicker,
     pickFile,
@@ -43,7 +44,6 @@
   import ShieldCheck from 'lucide-svelte/icons/shield-check';
   import Download from 'lucide-svelte/icons/download';
   import Upload from 'lucide-svelte/icons/upload';
-  import Save from 'lucide-svelte/icons/save';
   import Sliders from 'lucide-svelte/icons/sliders';
   import Database from 'lucide-svelte/icons/database';
   import Loader2 from 'lucide-svelte/icons/loader-circle';
@@ -113,7 +113,7 @@
       `Hardware GPU Acceleration: ${hw?.isGpuAccelerated ? 'Yes (' + hw.encoderName + ')' : 'CPU Only'}`,
       `FFmpeg Path: ${ff.path ?? 'Not Detected'}`,
       `ExifTool Path: ${exif.path ?? 'Using Native Rust EXIF Engine'}`,
-      `Active Offline GeoDB: ${$offlineGeoDbStatus?.activeTier ?? 'Default Global Baseline'}`,
+      `Offline GeoDB: ${$offlineGeoDbStatus?.isInstalled ? 'Ultra Detailed (GeoNames)' : 'Not installed'}`,
     ].join('\n');
     try {
       await navigator.clipboard.writeText(text);
@@ -207,7 +207,7 @@
     });
 
     try {
-      await downloadOfflineGeoDb('cities500');
+      await downloadOfflineGeoDb();
       const status = await checkOfflineGeoDb();
       offlineGeoDbStatus.set(status);
     } catch (e) {
@@ -233,82 +233,81 @@
     setTimeout(() => (statusMessage = ''), 4000);
   }
 
-  async function handleManualSave() {
-    try {
-      await saveSettings({
-        toolkit: $toolkitConfig,
-        recapper: $recapperConfig,
-        lastInputPath: $toolkitConfig.inputPath,
-        lastOutputPath: $toolkitConfig.outputPath,
-      });
-      showToast('All configurations saved successfully.');
-    } catch (e) {
-      showToast(`Save failed: ${e}`, false);
-    }
-  }
+  let backupInput: HTMLInputElement;
 
   async function handleExportSettings() {
     try {
-      const configData = {
+      const filename = 'bereal_studio_settings.json';
+      const contents = JSON.stringify({
         version: APP_VERSION,
         exportedAt: new Date().toISOString(),
         toolkit: $toolkitConfig,
         recapper: $recapperConfig,
-      };
-      const jsonStr = JSON.stringify(configData, null, 2);
+      }, null, 2);
 
-      const filePath = await saveFilePicker('Export BeReal Studio Settings', 'bereal_studio_settings.json', ['json']);
-      if (filePath) {
-        // In browser or Tauri, write or trigger download
-        const blob = new Blob([jsonStr], { type: 'application/json' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = filePath.split(/[/\\]/).pop() || 'bereal_studio_settings.json';
-        a.click();
-        URL.revokeObjectURL(url);
-        showToast('Settings exported successfully.');
+      if (isTauri()) {
+        const path = await saveFilePicker('Export BeReal Studio Settings', filename, ['json']);
+        if (!path) return;
+        await writeTextFile(path, contents);
+        showToast('Settings exported.');
+      } else {
+        const url = URL.createObjectURL(new Blob([contents], { type: 'application/json' }));
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = filename;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
       }
-    } catch (e) {
-      showToast(`Export failed: ${e}`, false);
+    } catch (error) {
+      showToast(`Export failed: ${error}`, false);
     }
+  }
+
+  function applyBackup(contents: string) {
+    const parsed = JSON.parse(contents);
+    const toolkit = parsed?.toolkit;
+    const recapper = parsed?.recapper;
+    const isSection = (value: unknown) =>
+      value !== null && typeof value === 'object' && !Array.isArray(value);
+    if ((!toolkit && !recapper) ||
+        (toolkit !== undefined && !isSection(toolkit)) ||
+        (recapper !== undefined && !isSection(recapper))) {
+      throw new Error('Choose a BeReal Studio settings backup.');
+    }
+    if (toolkit) toolkitConfig.update((current) => ({ ...current, ...toolkit }));
+    if (recapper) recapperConfig.update((current) => ({ ...current, ...recapper }));
+    showToast('Backup applied.');
   }
 
   async function handleImportSettings() {
+    if (!isTauri()) {
+      backupInput.click();
+      return;
+    }
     try {
-      const selected = await pickFile('Import BeReal Studio Settings', ['json']);
-      if (selected) {
-        // If native path returned, let user input or use file upload element
-        const input = document.createElement('input');
-        input.type = 'file';
-        input.accept = '.json,application/json';
-        input.onchange = async (e) => {
-          const file = (e.target as HTMLInputElement).files?.[0];
-          if (!file) return;
-          const text = await file.text();
-          const parsed = JSON.parse(text);
-          if (parsed.toolkit) toolkitConfig.set({ ...$toolkitConfig, ...parsed.toolkit });
-          if (parsed.recapper) recapperConfig.set({ ...$recapperConfig, ...parsed.recapper });
-          await handleManualSave();
-          showToast('Settings imported and applied successfully!');
-        };
-        input.click();
-      }
-    } catch (e) {
-      showToast(`Import failed: ${e}`, false);
+      const path = await pickFile('Import BeReal Studio Settings', ['json']);
+      if (path) applyBackup(await readTextFile(path));
+    } catch (error) {
+      showToast(`Import failed: ${error}`, false);
     }
   }
 
-  async function handleConfirmReset() {
-    showResetModal = false;
+  async function importBrowserBackup(event: Event) {
+    const input = event.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
     try {
-      await resetSettings();
-      toolkitConfig.set({ ...defaultToolkitConfig });
-      recapperConfig.set({ ...defaultRecapperConfig });
-      showToast('All configurations have been restored to factory defaults.');
-    } catch (e) {
-      showToast(`Reset failed: ${e}`, false);
+      applyBackup(await file.text());
+    } catch (error) {
+      showToast(`Import failed: ${error}`, false);
     }
+  }
+
+  function handleConfirmReset() {
+    showResetModal = false;
+    toolkitConfig.set({ ...defaultToolkitConfig });
+    recapperConfig.set({ ...defaultRecapperConfig });
   }
 
   async function handleClearLogs() {
@@ -324,10 +323,24 @@
 
 <div class="settings-view">
   <div class="view-header">
-    <h1 class="title-lg font-bold">Application Settings</h1>
-    <p class="subtitle text-secondary">
-      System dependencies, persistent preferences, export/import, and privacy management.
+    <h1 class="title-lg font-bold">Settings</h1>
+    <p class="subtitle text-secondary" role="status">
+      {#if $processingSettingsSaveStatus === 'saving'}
+        Saving photo and recap settings…
+      {:else if $processingSettingsSaveStatus === 'saved'}
+        Photo and recap settings saved.
+      {:else if $processingSettingsSaveStatus === 'error'}
+        <span class="status-error">Could not save photo and recap settings.</span>
+      {:else}
+        Photo and recap settings save automatically.
+      {/if}
     </p>
+    {#if $processingSettingsSaveStatus === 'error'}
+      <button type="button" class="btn btn-secondary btn-sm"
+        on:click={() => window.dispatchEvent(new Event('retry-processing-settings'))}>
+        Retry save
+      </button>
+    {/if}
   </div>
 
   {#if statusMessage}
@@ -338,289 +351,14 @@
   {/if}
 
   <div class="sections-list">
-    <!-- 1. Configuration Management (Export / Import / Save) -->
-    <div class="card section-card">
-      <div class="card-head">
-        <div class="head-title">
-          <Sliders size={18} class="text-sky-400" />
-          <h2 class="title-sm">1. Preferences &amp; Presets Management</h2>
-        </div>
-      </div>
-
-      <p class="text-secondary text-desc">
-        Backup your preferred video pacing, location rules, quality thresholds, and directory locations to a JSON file or restore a previous preset.
-      </p>
-
-      <div class="btn-actions-row">
-        <button type="button" class="btn btn-primary btn-sm" on:click={handleManualSave}>
-          <Save size={13} />
-          <span>Save Current Settings</span>
-        </button>
-
-        <button type="button" class="btn btn-secondary btn-sm" on:click={handleExportSettings}>
-          <Download size={13} />
-          <span>Export Settings JSON</span>
-        </button>
-
-        <button type="button" class="btn btn-secondary btn-sm" on:click={handleImportSettings}>
-          <Upload size={13} />
-          <span>Import Settings JSON</span>
-        </button>
-      </div>
-    </div>
-
-    <!-- 2. System & Dependencies -->
-    <div class="card section-card">
-      <div class="card-head">
-        <div class="head-title">
-          <Cpu size={18} class="text-sky-400" />
-          <h2 class="title-sm">2. System &amp; Video Encoders</h2>
-        </div>
-        <div class="head-actions-row">
-          <button
-            type="button"
-            class="btn btn-secondary btn-sm"
-            on:click={handleCopyDiagnostics}
-            title="Copy full hardware, encoder, and dependency info to clipboard"
-          >
-            <Copy size={13} />
-            <span>Copy Diagnostics</span>
-          </button>
-          <button
-            type="button"
-            class="btn btn-secondary btn-sm"
-            on:click={handleClearThumbnailCache}
-            title="Clear cached thumbnails & geocoded index"
-          >
-            <Trash2 size={13} />
-            <span>Clear Cache</span>
-          </button>
-        </div>
-      </div>
-
-      <div class="dependency-status">
-        <div class="dep-icon" class:found={Boolean($ffmpegInfo.path)}>
-          {#if $ffmpegInfo.checking && !$ffmpegInfo.checked}
-            <RefreshCw size={18} class="animate-spin text-sky-400" />
-          {:else if $ffmpegInfo.path}
-            <CheckCircle size={18} />
-          {:else}
-            <AlertTriangle size={18} />
-          {/if}
-        </div>
-
-        <div class="dep-info">
-          <div class="dep-name">
-            <strong>FFmpeg Video Engine</strong>
-            {#if $ffmpegInfo.checking && !$ffmpegInfo.checked}
-              <span class="badge badge-info">Detecting...</span>
-            {:else if $ffmpegInfo.path}
-              <span class="badge badge-success">Detected</span>
-            {:else}
-              <span class="badge badge-warning">Not Detected on PATH</span>
-            {/if}
-          </div>
-          <p class="dep-path text-secondary">
-            {#if $ffmpegInfo.checking && !$ffmpegInfo.checked}
-              Scanning system PATH for FFmpeg...
-            {:else}
-              {$ffmpegInfo.path || 'FFmpeg is required to generate recap slideshows and video PIP overlays.'}
-            {/if}
-          </p>
-        </div>
-      </div>
-
-      <div class="dependency-status" style="margin-top: 10px;">
-        <div class="dep-icon" class:found={Boolean($exiftoolStore.path)}>
-          {#if checkingExiftool}
-            <RefreshCw size={18} class="animate-spin text-sky-400" />
-          {:else if $exiftoolStore.path}
-            <CheckCircle size={18} />
-          {:else}
-            <AlertTriangle size={18} />
-          {/if}
-        </div>
-
-        <div class="dep-info">
-          <div class="dep-name">
-            <strong>ExifTool Metadata Sidecar</strong>
-            {#if checkingExiftool}
-              <span class="badge badge-info">Detecting...</span>
-            {:else if $exiftoolStore.path}
-              <span class="badge badge-success">Detected</span>
-            {:else}
-              <span class="badge badge-warning">Fallback to Native Rust EXIF</span>
-            {/if}
-          </div>
-          <p class="dep-path text-secondary">
-            {#if checkingExiftool}
-              Scanning system for ExifTool binary...
-            {:else}
-              {$exiftoolStore.path || 'Using built-in native Rust EXIF/IPTC engine. Install ExifTool for enhanced multi-tag synchronization.'}
-            {/if}
-          </p>
-        </div>
-      </div>
-
-      <!-- Hardware Acceleration Card (Statically rendered with loading indicator) -->
-      <div class="dependency-status" style="margin-top: 10px;">
-        <div class="dep-icon" class:found={Boolean($hwInfoStore?.isGpuAccelerated)}>
-          {#if !$hwInfoStore && checkingHwInfo}
-            <RefreshCw size={18} class="animate-spin text-sky-400" />
-          {:else if $hwInfoStore}
-            <Sparkles size={18} class={$hwInfoStore.isGpuAccelerated ? 'text-emerald-400' : 'text-sky-400'} />
-          {:else}
-            <RefreshCw size={18} class="animate-spin text-sky-400" />
-          {/if}
-        </div>
-
-        <div class="dep-info">
-          <div class="dep-name">
-            <strong>Hardware Acceleration &amp; Parallelism</strong>
-            {#if !$hwInfoStore}
-              <span class="badge badge-info">Detecting...</span>
-            {:else if $hwInfoStore.isGpuAccelerated}
-              <span class="badge badge-success">GPU Accelerated</span>
-            {:else}
-              <span class="badge badge-info">Multi-Core CPU ({$hwInfoStore.cpuCores} Threads)</span>
-            {/if}
-          </div>
-          <p class="dep-path text-secondary">
-            {#if !$hwInfoStore}
-              Probing GPU video encoder (NVENC / QuickSync / AMF / VideoToolbox)...
-            {:else}
-              Video Encoder: <strong class="text-white">{$hwInfoStore.encoderName}</strong> &bull; Rayon Parallelism: <strong class="text-white">{$hwInfoStore.parallelThreads} Active CPU Worker Threads</strong>
-            {/if}
-          </p>
-        </div>
-      </div>
-    </div>
-
-    <!-- 3. Offline Reverse Geocoding Database -->
-    <div class="card section-card">
-      <div class="card-head">
-        <div class="head-title">
-          <Database size={18} class="text-amber-400" />
-          <h2 class="title-sm">3. Offline Reverse Geocoding Database</h2>
-        </div>
-      </div>
-
-      <p class="text-secondary text-desc">
-        Download the Ultra Detailed GeoNames dataset (200,000+ towns &amp; villages) to enable sub-millisecond reverse geocoding with 100% offline privacy.
-      </p>
-
-      <div class="tiers-settings-list">
-        <div class="tier-setting-row card" class:active={$offlineGeoDbStatus?.isInstalled}>
-          <div class="tier-setting-left">
-            <div class="tier-setting-icon" class:installed={$offlineGeoDbStatus?.isInstalled}>
-              {#if $offlineGeoDbStatus?.isInstalled}
-                <CheckCircle size={16} class="text-emerald-400" />
-              {:else}
-                <Download size={16} class="text-muted" />
-              {/if}
-            </div>
-
-            <div class="tier-setting-info">
-              <div class="tier-setting-title-row">
-                <span class="font-bold text-white text-sm">Ultra Detailed Database (GeoNames)</span>
-                {#if $offlineGeoDbStatus?.isInstalled}
-                  <span class="badge badge-success font-mono text-xs">Installed &amp; Active</span>
-                {:else}
-                  <span class="badge badge-yellow font-mono text-xs">~12.5 MB</span>
-                {/if}
-              </div>
-              <span class="text-xs text-secondary">Villages &amp; Towns (&gt;500 Pop) &bull; 200,000+ Towns &amp; Villages</span>
-              <span class="text-xs text-muted font-mono">
-                {#if $offlineGeoDbStatus?.isInstalled}
-                  Disk size: {(($offlineGeoDbStatus.fileSizeBytes || 0) / (1024 * 1024)).toFixed(2)} MB &bull; Sub-millisecond lookup &bull; 100% Offline
-                {:else}
-                  Download: ~12.5 MB (uncompressed TSV index)
-                {/if}
-              </span>
-            </div>
-          </div>
-
-          <div class="tier-setting-actions">
-            {#if $offlineGeoDbStatus?.isInstalled}
-              <button
-                type="button"
-                class="btn btn-ghost btn-xs text-muted hover:text-white"
-                on:click={handleDownloadGeoDb}
-                disabled={$isDownloadingGeoDb}
-                title="Update or re-download dataset"
-              >
-                <RefreshCw size={11} class={$isDownloadingGeoDb ? 'animate-spin' : ''} />
-                <span>Update</span>
-              </button>
-              <button
-                type="button"
-                class="btn btn-danger btn-xs"
-                on:click={handleDeleteGeoDb}
-                disabled={$isDownloadingGeoDb}
-                title="Delete dataset file from disk"
-              >
-                <Trash2 size={11} />
-                <span>Delete</span>
-              </button>
-            {:else}
-              <button
-                type="button"
-                class="btn btn-accent-yellow btn-xs"
-                on:click={handleDownloadGeoDb}
-                disabled={$isDownloadingGeoDb}
-              >
-                <Download size={11} />
-                <span>Download (~12.5 MB)</span>
-              </button>
-            {/if}
-          </div>
-        </div>
-      </div>
-
-      {#if $isDownloadingGeoDb}
-        <div class="geo-download-card card" style="margin-top: 8px;">
-          <div class="geo-download-head">
-            <div class="geo-download-title-row">
-              <Loader2 size={16} class="animate-spin text-amber-400" />
-              <span class="font-bold text-white text-sm">Downloading Ultra Detailed Geocoding Dataset...</span>
-            </div>
-            <span class="badge badge-yellow font-mono text-xs">
-              {$downloadGeoDbProgress ? `${$downloadGeoDbProgress.percentage.toFixed(2)}%` : 'Streaming...'}
-            </span>
-          </div>
-          <p class="text-xs text-secondary">
-            {$downloadGeoDbProgress?.status || 'Connecting to GeoNames server (~12.5 MB)...'}
-          </p>
-          <div class="geo-download-track">
-            <div
-              class="geo-download-fill"
-              style="width: {Math.min(Math.max($downloadGeoDbProgress?.percentage || 5, 0), 100)}%;"
-            ></div>
-          </div>
-        </div>
-      {/if}
-
-      <!-- Default Capture Timezone for Photos without GPS -->
-      <div style="margin-top: 14px;">
-        <TimezonePicker
-          bind:value={$toolkitConfig.fallbackTimezone}
-          {timezones}
-          label="Default Capture Timezone (Missing GPS)"
-          description="Accurately attributes local capture time & Daylight Saving Time (e.g. BST vs GMT, EDT vs EST) for memories without embedded GPS metadata."
-          variant="card"
-          onChange={() => handleManualSave()}
-        />
-      </div>
-    </div>
-
-    <!-- 4. Memories & Feed Display Settings -->
+    <!-- Memories -->
     <div class="card section-card">
       <div class="card-head">
         <div class="head-title">
           <Eye size={18} class="text-sky-400" />
-          <h2 class="title-sm">4. Memories &amp; Feed Header Customization</h2>
+          <h2 class="title-sm">Memories</h2>
         </div>
-        <span class="badge badge-sky font-mono text-xs">Feed View</span>
+        <span class="badge badge-sky tabular-nums text-xs">Feed View</span>
       </div>
 
       <p class="text-secondary text-desc">
@@ -836,11 +574,11 @@
       </div>
     </div>
 
-    <!-- 5. Memory Audio & Video Playback Settings Overhaul -->
+    <!-- Playback -->
     <div class="card section-card">
       <div class="head-title">
         <VolumeIcon size={18} className="text-sky-400" />
-        <h2 class="title-sm">5. Memory Audio &amp; Video Playback Defaults</h2>
+        <h2 class="title-sm">Playback</h2>
       </div>
 
       <p class="text-secondary text-desc">
@@ -896,7 +634,7 @@
               <span class="volume-title">Master Playback Volume</span>
               <span class="volume-subtitle">Adjust output gain for all video files &amp; BTS audio</span>
             </div>
-            <span class="volume-level-badge font-mono">
+            <span class="volume-level-badge tabular-nums">
               {Math.round($globalAudioSettings.volume * 100)}%
             </span>
           </div>
@@ -972,36 +710,306 @@
       </div>
     </div>
 
-    <!-- 6. Local Storage & Privacy Management -->
+    <!-- System diagnostics -->
     <div class="card section-card">
-      <div class="head-title">
-        <ShieldCheck size={18} class="text-emerald-400" />
-        <h2 class="title-sm">6. Local Storage &amp; Factory Reset</h2>
+      <div class="card-head">
+        <div class="head-title">
+          <Cpu size={18} class="text-sky-400" />
+          <h2 class="title-sm">System &amp; encoders</h2>
+        </div>
+        <div class="head-actions-row">
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm"
+            on:click={handleCopyDiagnostics}
+            title="Copy full hardware, encoder, and dependency info to clipboard"
+          >
+            <Copy size={13} />
+            <span>Copy Diagnostics</span>
+          </button>
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm"
+            on:click={handleClearThumbnailCache}
+            title="Clear cached thumbnails & geocoded index"
+          >
+            <Trash2 size={13} />
+            <span>Clear Cache</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="dependency-status">
+        <div class="dep-icon" class:found={Boolean($ffmpegInfo.path)}>
+          {#if $ffmpegInfo.checking && !$ffmpegInfo.checked}
+            <RefreshCw size={18} class="animate-spin text-sky-400" />
+          {:else if $ffmpegInfo.path}
+            <CheckCircle size={18} />
+          {:else}
+            <AlertTriangle size={18} />
+          {/if}
+        </div>
+
+        <div class="dep-info">
+          <div class="dep-name">
+            <strong>FFmpeg Video Engine</strong>
+            {#if $ffmpegInfo.checking && !$ffmpegInfo.checked}
+              <span class="badge badge-info">Detecting...</span>
+            {:else if $ffmpegInfo.path}
+              <span class="badge badge-success">Detected</span>
+            {:else}
+              <span class="badge badge-warning">Not Detected on PATH</span>
+            {/if}
+          </div>
+          <p class="dep-path text-secondary">
+            {#if $ffmpegInfo.checking && !$ffmpegInfo.checked}
+              Scanning system PATH for FFmpeg...
+            {:else}
+              {$ffmpegInfo.path || 'FFmpeg is required to generate recap slideshows and video PIP overlays.'}
+            {/if}
+          </p>
+        </div>
+      </div>
+
+      <div class="dependency-status" style="margin-top: 10px;">
+        <div class="dep-icon" class:found={Boolean($exiftoolStore.path)}>
+          {#if checkingExiftool}
+            <RefreshCw size={18} class="animate-spin text-sky-400" />
+          {:else if $exiftoolStore.path}
+            <CheckCircle size={18} />
+          {:else}
+            <AlertTriangle size={18} />
+          {/if}
+        </div>
+
+        <div class="dep-info">
+          <div class="dep-name">
+            <strong>ExifTool Metadata Sidecar</strong>
+            {#if checkingExiftool}
+              <span class="badge badge-info">Detecting...</span>
+            {:else if $exiftoolStore.path}
+              <span class="badge badge-success">Detected</span>
+            {:else}
+              <span class="badge badge-warning">Fallback to Native Rust EXIF</span>
+            {/if}
+          </div>
+          <p class="dep-path text-secondary">
+            {#if checkingExiftool}
+              Scanning system for ExifTool binary...
+            {:else}
+              {$exiftoolStore.path || 'Using built-in native Rust EXIF/IPTC engine. Install ExifTool for enhanced multi-tag synchronization.'}
+            {/if}
+          </p>
+        </div>
+      </div>
+
+      <!-- Hardware Acceleration Card (Statically rendered with loading indicator) -->
+      <div class="dependency-status" style="margin-top: 10px;">
+        <div class="dep-icon" class:found={Boolean($hwInfoStore?.isGpuAccelerated)}>
+          {#if !$hwInfoStore && checkingHwInfo}
+            <RefreshCw size={18} class="animate-spin text-sky-400" />
+          {:else if $hwInfoStore}
+            <Sparkles size={18} class={$hwInfoStore.isGpuAccelerated ? 'text-emerald-400' : 'text-sky-400'} />
+          {:else}
+            <RefreshCw size={18} class="animate-spin text-sky-400" />
+          {/if}
+        </div>
+
+        <div class="dep-info">
+          <div class="dep-name">
+            <strong>Hardware Acceleration &amp; Parallelism</strong>
+            {#if !$hwInfoStore}
+              <span class="badge badge-info">Detecting...</span>
+            {:else if $hwInfoStore.isGpuAccelerated}
+              <span class="badge badge-success">GPU Accelerated</span>
+            {:else}
+              <span class="badge badge-info">Multi-Core CPU ({$hwInfoStore.cpuCores} Threads)</span>
+            {/if}
+          </div>
+          <p class="dep-path text-secondary">
+            {#if !$hwInfoStore}
+              Probing GPU video encoder (NVENC / QuickSync / AMF / VideoToolbox)...
+            {:else}
+              Video Encoder: <strong class="text-white">{$hwInfoStore.encoderName}</strong> &bull; Rayon Parallelism: <strong class="text-white">{$hwInfoStore.parallelThreads} Active CPU Worker Threads</strong>
+            {/if}
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Offline location data -->
+    <div class="card section-card">
+      <div class="card-head">
+        <div class="head-title">
+          <Database size={18} class="text-amber-400" />
+          <h2 class="title-sm">Offline location data</h2>
+        </div>
       </div>
 
       <p class="text-secondary text-desc">
-        BeReal Studio processes all archives entirely on your local machine. No photos, audio, metadata, or telemetry are ever uploaded or transmitted.
+        Download the Ultra Detailed GeoNames dataset (200,000+ towns &amp; villages) to enable sub-millisecond reverse geocoding with 100% offline privacy.
+      </p>
+
+      <div class="geodb-settings">
+        <div class="geodb-setting-row card" class:active={$offlineGeoDbStatus?.isInstalled}>
+          <div class="geodb-setting-left">
+            <div class="geodb-setting-icon" class:installed={$offlineGeoDbStatus?.isInstalled}>
+              {#if $offlineGeoDbStatus?.isInstalled}
+                <CheckCircle size={16} class="text-emerald-400" />
+              {:else}
+                <Download size={16} class="text-muted" />
+              {/if}
+            </div>
+
+            <div class="geodb-setting-info">
+              <div class="geodb-setting-title-row">
+                <span class="font-bold text-white text-sm">Ultra Detailed Database (GeoNames)</span>
+                {#if $offlineGeoDbStatus?.isInstalled}
+                  <span class="badge badge-success tabular-nums text-xs">Installed &amp; Active</span>
+                {:else}
+                  <span class="badge badge-yellow tabular-nums text-xs">~12.5 MB</span>
+                {/if}
+              </div>
+              <span class="text-xs text-secondary">Villages &amp; Towns (&gt;500 Pop) &bull; 200,000+ Towns &amp; Villages</span>
+              <span class="text-xs text-muted tabular-nums">
+                {#if $offlineGeoDbStatus?.isInstalled}
+                  Disk size: {(($offlineGeoDbStatus.fileSizeBytes || 0) / (1024 * 1024)).toFixed(2)} MB &bull; Sub-millisecond lookup &bull; 100% Offline
+                {:else}
+                  Download: ~12.5 MB (uncompressed TSV index)
+                {/if}
+              </span>
+            </div>
+          </div>
+
+          <div class="geodb-setting-actions">
+            {#if $offlineGeoDbStatus?.isInstalled}
+              <button
+                type="button"
+                class="btn btn-ghost btn-xs text-muted hover:text-white"
+                on:click={handleDownloadGeoDb}
+                disabled={$isDownloadingGeoDb}
+                title="Update or re-download dataset"
+              >
+                <RefreshCw size={11} class={$isDownloadingGeoDb ? 'animate-spin' : ''} />
+                <span>Update</span>
+              </button>
+              <button
+                type="button"
+                class="btn btn-danger btn-xs"
+                on:click={handleDeleteGeoDb}
+                disabled={$isDownloadingGeoDb}
+                title="Delete dataset file from disk"
+              >
+                <Trash2 size={11} />
+                <span>Delete</span>
+              </button>
+            {:else}
+              <button
+                type="button"
+                class="btn btn-accent-yellow btn-xs"
+                on:click={handleDownloadGeoDb}
+                disabled={$isDownloadingGeoDb}
+              >
+                <Download size={11} />
+                <span>Download (~12.5 MB)</span>
+              </button>
+            {/if}
+          </div>
+        </div>
+      </div>
+
+      {#if $isDownloadingGeoDb}
+        <div class="geo-download-card card" style="margin-top: 8px;">
+          <div class="geo-download-head">
+            <div class="geo-download-title-row">
+              <Loader2 size={16} class="animate-spin text-amber-400" />
+              <span class="font-bold text-white text-sm">Downloading Ultra Detailed Geocoding Dataset...</span>
+            </div>
+            <span class="badge badge-yellow tabular-nums text-xs">
+              {$downloadGeoDbProgress ? `${$downloadGeoDbProgress.percentage.toFixed(2)}%` : 'Streaming...'}
+            </span>
+          </div>
+          <p class="text-xs text-secondary">
+            {$downloadGeoDbProgress?.status || 'Connecting to GeoNames server (~12.5 MB)...'}
+          </p>
+          <div class="geo-download-track">
+            <div
+              class="geo-download-fill"
+              style="width: {Math.min(Math.max($downloadGeoDbProgress?.percentage || 5, 0), 100)}%;"
+            ></div>
+          </div>
+        </div>
+      {/if}
+
+      <!-- Default Capture Timezone for Photos without GPS -->
+      <div style="margin-top: 14px;">
+        <TimezonePicker
+          bind:value={$toolkitConfig.fallbackTimezone}
+          {timezones}
+          label="Default Capture Timezone (Missing GPS)"
+          description="Accurately attributes local capture time & Daylight Saving Time (e.g. BST vs GMT, EDT vs EST) for memories without embedded GPS metadata."
+          variant="card"
+        />
+      </div>
+    </div>
+
+    <!-- Backups -->
+    <div class="card section-card">
+      <div class="card-head">
+        <div class="head-title">
+          <Sliders size={18} class="text-sky-400" />
+          <h2 class="title-sm">Backups</h2>
+        </div>
+      </div>
+
+      <p class="text-secondary text-desc">
+        Export photo processing and recap preferences to a JSON file, or import a previous backup to replace the preferences it contains.
+      </p>
+
+      <div class="btn-actions-row">
+        <button type="button" class="btn btn-secondary btn-sm" on:click={handleExportSettings}>
+          <Download size={13} />
+          <span>Export settings</span>
+        </button>
+
+        <button type="button" class="btn btn-secondary btn-sm" on:click={handleImportSettings}>
+          <Upload size={13} />
+          <span>Import settings</span>
+        </button>
+        <input type="file" accept=".json,application/json" bind:this={backupInput} on:change={importBrowserBackup} hidden />
+      </div>
+    </div>
+
+    <!-- Privacy and reset -->
+    <div class="card section-card">
+      <div class="head-title">
+        <ShieldCheck size={18} class="text-emerald-400" />
+        <h2 class="title-sm">Privacy &amp; reset</h2>
+      </div>
+
+      <p class="text-secondary text-desc">
+        Archive processing and exports run on this device. If you enable online location labels for recaps, GPS coordinates are sent to Nominatim. Optional MapTiler street maps send requests for the area you view.
       </p>
 
       <div class="btn-actions-row">
         <button type="button" class="btn btn-secondary btn-sm" on:click={handleClearLogs}>
           <Trash2 size={13} />
-          <span>Clear Memory Logs</span>
+          <span>Clear debug logs</span>
         </button>
 
         <button type="button" class="btn btn-danger btn-sm" on:click={() => (showResetModal = true)}>
           <RotateCcw size={13} />
-          <span>Reset All Configurations to Defaults...</span>
+          <span>Reset photo and recap settings…</span>
         </button>
       </div>
     </div>
 
     {#if isDev}
-      <!-- 7. Developer Tools & Diagnostics (Dev Mode Only) -->
+      <!-- Developer tools -->
       <div class="card section-card">
         <div class="head-title">
           <Bug size={18} class="text-amber-400" />
-          <h2 class="title-sm">7. Developer Tools &amp; Metadata Inspector</h2>
+          <h2 class="title-sm">Developer tools</h2>
         </div>
 
         <p class="text-secondary text-desc">
@@ -1023,16 +1031,16 @@
     {/if}
   </div>
 
-  <Modal bind:open={showResetModal} title="Reset All Settings?" maxWidth="440px">
+  <Modal bind:open={showResetModal} title="Reset photo and recap settings?" maxWidth="440px">
     <svelte:fragment slot="title">
       <div class="modal-head">
         <AlertTriangle size={20} class="text-rose-400" />
-        <h3 class="title-sm font-bold text-white">Reset All Settings?</h3>
+        <h3 class="title-sm font-bold text-white">Reset photo and recap settings?</h3>
       </div>
     </svelte:fragment>
 
     <p class="text-secondary text-xs">
-      This will restore all Photo Processing and Recap Video preferences, formatting rules, quality thresholds, and directory paths to factory defaults.
+      This restores photo processing and recap preferences to their defaults, including saved processing paths, quality options, and location rules. Your archives, exports, Memories display and playback preferences, downloaded location data, and logs stay on this device.
     </p>
 
     <svelte:fragment slot="footer">
@@ -1041,7 +1049,7 @@
       </button>
       <button type="button" class="btn btn-danger btn-sm" on:click={handleConfirmReset}>
         <RotateCcw size={13} />
-        <span>Confirm Reset</span>
+        <span>Reset settings</span>
       </button>
     </svelte:fragment>
   </Modal>
@@ -1164,7 +1172,7 @@
 
   .dep-path {
     font-size: 12px;
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     word-break: break-all;
   }
 
@@ -1179,14 +1187,14 @@
     flex-wrap: wrap;
   }
 
-  /* Multi-Tier Dataset List */
-  .tiers-settings-list {
+  /* Ultra Detailed Database */
+  .geodb-settings {
     display: flex;
     flex-direction: column;
     gap: 10px;
   }
 
-  .tier-setting-row {
+  .geodb-setting-row {
     display: flex;
     justify-content: space-between;
     align-items: center;
@@ -1199,16 +1207,16 @@
     transition: all var(--transition-fast);
   }
 
-  .tier-setting-row:hover {
+  .geodb-setting-row:hover {
     background: #13131a;
   }
 
-  .tier-setting-row.active {
+  .geodb-setting-row.active {
     border-color: rgba(16, 185, 129, 0.4);
     background: rgba(16, 185, 129, 0.04);
   }
 
-  .tier-setting-left {
+  .geodb-setting-left {
     display: flex;
     align-items: center;
     gap: 12px;
@@ -1216,7 +1224,7 @@
     flex: 1;
   }
 
-  .tier-setting-icon {
+  .geodb-setting-icon {
     width: 32px;
     height: 32px;
     border-radius: 50%;
@@ -1227,24 +1235,24 @@
     flex-shrink: 0;
   }
 
-  .tier-setting-icon.installed {
+  .geodb-setting-icon.installed {
     background: rgba(16, 185, 129, 0.12);
   }
 
-  .tier-setting-info {
+  .geodb-setting-info {
     display: flex;
     flex-direction: column;
     gap: 2px;
   }
 
-  .tier-setting-title-row {
+  .geodb-setting-title-row {
     display: flex;
     align-items: center;
     gap: 8px;
     flex-wrap: wrap;
   }
 
-  .tier-setting-actions {
+  .geodb-setting-actions {
     display: flex;
     align-items: center;
     gap: 8px;
@@ -1293,7 +1301,7 @@
   /* Memories Header Settings Styles */
   .settings-grid-2col {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
     gap: 16px;
   }
 
@@ -1357,7 +1365,7 @@
   .choice-sample {
     font-size: 11px;
     color: var(--text-secondary);
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
   }
 
   .custom-header-input-wrap {
@@ -1400,7 +1408,7 @@
     background: #181824;
     border: 1px solid rgba(56, 189, 248, 0.25);
     border-radius: 4px;
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     font-size: 10.5px;
     color: #38bdf8;
     cursor: pointer;
