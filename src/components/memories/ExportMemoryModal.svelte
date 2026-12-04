@@ -183,6 +183,7 @@
         quality: imageQuality,
         embedExif: isVideoExport ? true : embedExif,
         takenAt: memory.takenAt,
+        fallbackTimezone: memory.timezoneOverride,
         latitude: embedGps && memory.location ? memory.location.latitude : undefined,
         longitude: embedGps && memory.location ? memory.location.longitude : undefined,
         caption: memory.caption,

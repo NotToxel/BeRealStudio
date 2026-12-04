@@ -2,27 +2,30 @@
   import {
     currentView,
     activeFeature,
-    toolkitConfig,
     recapperConfig,
-    progressState,
-    liveLogs,
+    completion,
     getPreferredRecapInputFolder,
     getSensibleRecapOutputPath,
   } from '$lib/stores';
   import { exportDebugLog, showInFolder, openFile } from '$lib/tauri';
+  import AlertTriangle from 'lucide-svelte/icons/triangle-alert';
   import CheckCircle from 'lucide-svelte/icons/circle-check';
   import FolderOpen from 'lucide-svelte/icons/folder-open';
   import Play from 'lucide-svelte/icons/play';
   import RotateCcw from 'lucide-svelte/icons/rotate-ccw';
   import Download from 'lucide-svelte/icons/download';
-  import Sparkles from 'lucide-svelte/icons/sparkles';
   import Film from 'lucide-svelte/icons/film';
   import Camera from 'lucide-svelte/icons/camera';
   import History from 'lucide-svelte/icons/history';
   import LogConsole from '$components/LogConsole.svelte';
 
-  $: isRecapper = $activeFeature === 'recapper';
-  $: outputPath = isRecapper ? $recapperConfig.outputPath : $toolkitConfig.outputPath;
+  $: result = $completion?.result;
+  $: isRecapper = $completion?.type === 'recapper';
+  $: hasIssues = Boolean(result?.errors.length || result?.filesSkipped);
+  $: hasOutput = Boolean(result && (isRecapper
+    ? result.entriesProcessed
+    : result.filesConverted + result.combinedCreated + result.reversedCreated));
+  $: outputPath = hasOutput ? result?.outputPath : undefined;
 
   async function handleOpenOutput() {
     if (outputPath) {
@@ -56,8 +59,8 @@
   }
 
   function handleOpenRecapper() {
-    if ($toolkitConfig.outputPath) {
-      $recapperConfig.inputFolder = getPreferredRecapInputFolder($toolkitConfig.outputPath, $toolkitConfig.createCombined);
+    if (outputPath) {
+      $recapperConfig.inputFolder = getPreferredRecapInputFolder(outputPath, $completion?.createCombined);
       if (!$recapperConfig.outputPath) {
         $recapperConfig.outputPath = getSensibleRecapOutputPath($recapperConfig.inputFolder);
       }
@@ -68,28 +71,47 @@
 </script>
 
 <div class="complete-view">
-  <!-- Celebration Banner -->
-  <div class="card celebration-card" class:celebration-card-purple={isRecapper}>
+  {#if !result}
+    <div class="card celebration-card">
+      <div class="celebrate-text">
+        <h1 class="title-lg font-bold text-white">No Completed Job</h1>
+        <p class="text-secondary subtitle">Open Activity to see your recent jobs and exports.</p>
+      </div>
+      <button type="button" class="btn btn-secondary btn-sm" on:click={() => currentView.set('activity')}>
+        <History size={14} />
+        <span>View Activity</span>
+      </button>
+    </div>
+  {:else}
+  <div class="card celebration-card" class:celebration-card-purple={isRecapper} class:celebration-card-warning={hasIssues || !hasOutput}>
     <div class="badge-icon-wrap" class:badge-icon-purple={isRecapper}>
-      <CheckCircle size={36} class={isRecapper ? 'text-purple-400' : 'text-emerald-400'} />
+      {#if hasIssues || !hasOutput}
+        <AlertTriangle size={36} class="text-amber-400" />
+      {:else}
+        <CheckCircle size={36} class={isRecapper ? 'text-purple-400' : 'text-emerald-400'} />
+      {/if}
     </div>
 
     <div class="celebrate-text">
-      <div class="badge-row">
-        <span class="badge {isRecapper ? 'badge-purple' : 'badge-success'}">Finished Successfully</span>
-      </div>
       <h1 class="title-lg font-bold text-white">
-        {isRecapper ? 'Recap Video Generated Successfully!' : 'All Memories Processed & Restored!'}
+        {hasIssues ? 'Processing Finished With Issues' : !hasOutput ? 'No Files Generated' : isRecapper ? 'Recap Video Generated' : 'Photo Processing Complete'}
       </h1>
       <p class="text-secondary subtitle">
-        {isRecapper
-          ? 'Your music-synchronized vertical recap MP4 video has been rendered and saved.'
-          : 'All photos converted, EXIF metadata injected, and dual-camera composites generated.'}
+        {#if hasIssues}
+          {result.filesSkipped} skipped · {result.errors.length} {result.errors.length === 1 ? 'error' : 'errors'}
+        {:else if !hasOutput}
+          No files matched the selected filters.
+        {:else if isRecapper}
+          Your recap MP4 is ready to play.
+        {:else}
+          Your photo exports are ready to open.
+        {/if}
       </p>
     </div>
 
     <div class="actions-row">
       {#if isRecapper}
+        {#if outputPath}
         <button type="button" class="btn btn-accent-violet btn-sm" on:click={handlePlayVideo}>
           <Play size={14} />
           <span>Play Recap Video Directly</span>
@@ -100,11 +122,13 @@
           <span>Show in File Explorer</span>
         </button>
 
+        {/if}
         <button type="button" class="btn btn-secondary btn-sm" on:click={() => currentView.set('recapper-config')}>
           <RotateCcw size={14} />
           <span>Create Another Recap</span>
         </button>
       {:else}
+        {#if outputPath}
         <button type="button" class="btn btn-primary btn-sm" on:click={handleOpenOutput}>
           <FolderOpen size={14} />
           <span>Open Output in File Explorer</span>
@@ -115,6 +139,7 @@
           <span>Generate Recap Video Now &rarr;</span>
         </button>
 
+        {/if}
         <button type="button" class="btn btn-secondary btn-sm" on:click={() => currentView.set('toolkit-config')}>
           <Camera size={14} />
           <span>Process More Photos</span>
@@ -138,50 +163,51 @@
     </div>
   </div>
 
-  <!-- Summary Metrics Grid -->
   <div class="metrics-grid">
     <div class="metric-card card">
       <div class="metric-head">
-        {#if isRecapper}
-          <Film size={16} class="text-purple-400" />
-          <span class="text-secondary">Recap Output</span>
-        {:else}
+        <Camera size={16} class="text-amber-400" />
+        <span class="text-secondary">{isRecapper ? 'Source Images' : 'Processed Memories'}</span>
+      </div>
+      <strong class="metric-val">{result.entriesProcessed}</strong>
+    </div>
+
+    {#if !isRecapper}
+      <div class="metric-card card">
+        <div class="metric-head">
           <Camera size={16} class="text-amber-400" />
-          <span class="text-secondary">Processed Memories</span>
+          <span class="text-secondary">Files Converted</span>
+        </div>
+        <strong class="metric-val">{result.filesConverted}</strong>
+        {#if result.combinedCreated || result.reversedCreated}
+          <span class="text-muted text-xs">{result.combinedCreated + result.reversedCreated} composites</span>
         {/if}
       </div>
-      <strong class="metric-val {isRecapper ? 'text-purple-400' : 'text-amber-400'}">
-        {$progressState.total || $progressState.current || 1} {isRecapper ? 'Frames' : 'Photos'}
-      </strong>
-      <span class="text-muted text-xs">
-        {isRecapper ? 'Music-synchronized video rendered' : 'EXIF & GPS metadata embedded'}
-      </span>
-    </div>
+    {/if}
 
-    <div class="metric-card card">
-      <div class="metric-head">
-        <Sparkles size={16} class="text-emerald-400" />
-        <span class="text-secondary">Status</span>
+    {#if outputPath}
+      <div class="metric-card card">
+        <div class="metric-head">
+          <FolderOpen size={16} class="text-sky-400" />
+          <span class="text-secondary">{isRecapper ? 'Video File' : 'Output Folder'}</span>
+        </div>
+        <strong class="metric-val path-val text-sky-400" title={outputPath}>{outputPath}</strong>
       </div>
-      <strong class="metric-val text-emerald-400">100%</strong>
-      <span class="text-muted text-xs">
-        {isRecapper ? 'Zero dropped frames • Ready' : 'Dual-camera PIP created'}
-      </span>
-    </div>
-
-    <div class="metric-card card">
-      <div class="metric-head">
-        <FolderOpen size={16} class="text-sky-400" />
-        <span class="text-secondary">{isRecapper ? 'Video File Destination' : 'Output Folder'}</span>
-      </div>
-      <strong class="metric-val path-val text-sky-400" title={outputPath}>
-        {outputPath || 'Saved locally'}
-      </strong>
-      <span class="text-muted text-xs">Saved on local disk</span>
-    </div>
+    {/if}
   </div>
 
-  <LogConsole logs={$liveLogs} />
+  {#if result.errors.length}
+    <details class="metric-card card">
+      <summary>Processing errors ({result.errors.length})</summary>
+      <ul class="text-secondary">
+        {#each result.errors as error}
+          <li>{error}</li>
+        {/each}
+      </ul>
+    </details>
+  {/if}
+  <LogConsole logs={$completion?.logs ?? []} />
+  {/if}
 </div>
 
 <style>
@@ -207,6 +233,16 @@
   .celebration-card-purple {
     border-color: rgba(168, 85, 247, 0.35);
     box-shadow: 0 8px 32px rgba(168, 85, 247, 0.1);
+  }
+
+  .celebration-card-warning {
+    border-color: rgb(245 158 11 / 32%);
+  }
+
+  details ul {
+    margin: 8px 0 0;
+    padding-left: 20px;
+    overflow-wrap: anywhere;
   }
 
   .badge-icon-wrap {
@@ -235,9 +271,7 @@
     min-width: 260px;
   }
 
-  .badge-row {
-    display: flex;
-  }
+
 
   .subtitle {
     font-size: 13.5px;

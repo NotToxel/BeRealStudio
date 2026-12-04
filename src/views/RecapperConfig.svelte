@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { normalizeRecapFontSize } from '$lib/recapFontSize';
+  import { JOB_CANCELLED } from '$lib/jobCancellation';
   import { get } from 'svelte/store';
   import {
     currentView,
@@ -16,6 +18,10 @@
     updateActiveJobProgress,
     appendActiveJobLog,
     completeActiveJob,
+    completion,
+    cancelActiveJobById,
+    clearCancellationRequest,
+    activeFeature,
     errorActiveJob,
     offlineGeoDbStatus,
     isDownloadingGeoDb,
@@ -45,7 +51,6 @@
   import Type from 'lucide-svelte/icons/type';
   import Activity from 'lucide-svelte/icons/activity';
   import Play from 'lucide-svelte/icons/play';
-  import ArrowLeft from 'lucide-svelte/icons/arrow-left';
   import Plus from 'lucide-svelte/icons/plus';
   import RotateCcw from 'lucide-svelte/icons/rotate-ccw';
   import AlertTriangle from 'lucide-svelte/icons/triangle-alert';
@@ -370,7 +375,10 @@
 
   async function executeRecapperStart() {
     showOverwriteModal = false;
-    const finalOutputPath = $recapperConfig.outputPath;
+    const config = { ...$recapperConfig, fontSize: normalizeRecapFontSize($recapperConfig.fontSize) };
+    const finalOutputPath = config.outputPath;
+    const jobDateRange = dateRangeLabel;
+    activeFeature.set('recapper');
 
     // Create Active Job
     const job = createActiveJob({
@@ -378,7 +386,7 @@
       title: 'Recap Video Generation',
       inputPath: $recapperConfig.inputFolder,
       outputPath: finalOutputPath,
-      dateRange: dateRangeLabel,
+      dateRange: jobDateRange,
     });
 
     // Also update legacy single-job stores
@@ -395,48 +403,55 @@
     // Targeted listeners
     const unlistenProgress = await onJobProgress(job.id, (p) => {
       updateActiveJobProgress(job.id, p);
-      progressState.set(p);
+      if (get(progressState).jobId === job.id) progressState.set(p);
     });
 
     const unlistenLog = await onJobLog(job.id, (l) => {
       appendActiveJobLog(job.id, l);
-      liveLogs.update((logs) => [...logs.slice(-499), l]);
+      if (get(progressState).jobId === job.id) liveLogs.update((logs) => [...logs.slice(-499), l]);
     });
 
     // Start background processing
-    startRecapper($recapperConfig, job.id)
+    startRecapper(config, job.id)
       .then((res) => {
         completeActiveJob(job.id, res);
         recapperResult.set(res);
         recordActivity({
           type: 'recapper',
           title: 'Recap Video Generation',
-          outputPath: finalOutputPath,
-          inputPath: $recapperConfig.inputFolder,
+          outputPath: res.outputPath,
+          inputPath: job.inputPath,
           durationSecs: res.durationSecs,
-          status: 'success',
-          itemCount: res.filesConverted || res.entriesProcessed,
-          memoriesCount: res.filesConverted || res.entriesProcessed,
-          dateRange: dateRangeLabel,
-          details: `${dateRangeLabel} • Generated in ${res.durationSecs.toFixed(1)}s`,
+          status: res.filesSkipped || res.errors.length ? 'warning' : 'success',
+          itemCount: 1,
+          memoriesCount: res.entriesProcessed,
+          dateRange: jobDateRange,
+          details: `Video saved · ${res.filesSkipped} skipped · ${res.errors.length} errors`,
         });
-        if (get(currentView) === 'processing') {
+        if (get(currentView) === 'processing' && get(progressState).jobId === job.id) {
+          completion.set({ type: 'recapper', result: res, logs: get(liveLogs) });
           currentView.set('complete');
         }
       })
-      .catch((e: any) => {
+      .catch((e: unknown) => {
+        if (String(e) === JOB_CANCELLED) {
+          cancelActiveJobById(job.id);
+          if (get(currentView) === 'processing' && get(progressState).jobId === job.id) currentView.set('recapper-config');
+          return;
+        }
         errorActiveJob(job.id, String(e));
         activeError.set({
           title: 'Recapper Error',
           message: 'An error occurred during recap video generation.',
           details: String(e),
         });
-        if (get(currentView) === 'processing') {
+        if (get(currentView) === 'processing' && get(progressState).jobId === job.id) {
           currentView.set('recapper-config');
         }
       })
       .finally(() => {
-        isProcessing.set(false);
+        clearCancellationRequest(job.id);
+        if (get(progressState).jobId === job.id) isProcessing.set(false);
         unlistenProgress();
         unlistenLog();
       });
@@ -450,10 +465,6 @@
 <div class="config-view">
   <!-- Top Bar -->
   <div class="top-nav">
-    <button type="button" class="btn btn-ghost btn-sm" on:click={() => currentView.set('home')}>
-      <ArrowLeft size={14} />
-      <span>Back to Home</span>
-    </button>
     <div class="header-titles">
       <h1 class="title-md font-bold">Recap Video Generator</h1>
     </div>

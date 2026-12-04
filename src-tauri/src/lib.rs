@@ -2,6 +2,7 @@ pub mod commands;
 pub mod pipeline;
 pub mod recapper;
 pub mod state;
+mod job_output;
 
 use state::AppState;
 use tauri::Manager;
@@ -62,7 +63,6 @@ pub fn run() {
             commands::system::show_in_folder,
             commands::system::open_file,
             commands::system::check_destination_status,
-            commands::system::cleanup_cancelled_output,
             commands::system::check_hardware_acceleration,
             commands::debug::export_debug_log,
             commands::debug::get_debug_logs,

@@ -17,7 +17,13 @@ try {
   await page.setViewport({ width: 1280, height: 840, deviceScaleFactor: 2 });
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
-  page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
+  page.on('console', (message) => {
+    const text = message.text();
+    // The browser demo has no native timezone command.
+    if (message.type() === 'error' && !text.includes("[Tauri Mock] Command 'list_common_timezones' called outside Tauri runtime.")) {
+      errors.push(text);
+    }
+  });
   page.on('requestfailed', (request) => { if (request.url().includes('world-countries')) errors.push(`World data request failed: ${request.failure()?.errorText}`); });
   await page.goto(`${baseUrl}/?demo=1&view=memories`, { waitUntil: 'networkidle2' });
   await page.waitForSelector('.segment-btn', { timeout: 10000 });
@@ -128,8 +134,11 @@ try {
   }
   if (!wheelSamples.every((sample) => sample.clusters >= 1)) throw new Error(`Photo cluster disappeared while scrolling: ${JSON.stringify(wheelSamples)}`);
   await page.goto(`${baseUrl}/?demo=1&view=memories`, { waitUntil: 'networkidle2' });
+  const countriesLoaded = page.waitForResponse((response) => response.url().endsWith('/world-countries.geojson') && (response.ok() || response.status() === 304));
   await page.evaluate(() => [...document.querySelectorAll('button.segment-btn')].find((element) => element.textContent?.trim() === 'Map')?.click());
+  await (await countriesLoaded).buffer();
   await page.waitForSelector('.maplibregl-canvas');
+  await page.waitForSelector('.memory-map-cluster');
   await page.evaluate(async () => {
     const { explorerData } = await import('/src/lib/memoriesStore.ts');
     explorerData.update((data) => {
@@ -146,7 +155,8 @@ try {
       return { ...data, memories: [...data.memories, ...dense], totalCount: data.memories.length + dense.length };
     });
   });
-  await new Promise((resolve) => setTimeout(resolve, 900));
+  await page.waitForFunction(() => document.querySelector('.map-topline')?.textContent?.includes('125 mapped'));
+  await new Promise((resolve) => setTimeout(resolve, 1800));
   const densityScreenshot = path.resolve('docs/screenshots/09_memories_map_density.png');
   await page.screenshot({ path: densityScreenshot });
   let clusterGalleryCount = 0;

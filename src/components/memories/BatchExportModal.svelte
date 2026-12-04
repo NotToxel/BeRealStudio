@@ -24,6 +24,7 @@
   import Sparkles from 'lucide-svelte/icons/sparkles';
   import { currentView, recapperConfig } from '$lib/stores';
   import TimezonePicker from '$components/TimezonePicker.svelte';
+  import { getSystemTimezone, withSystemTimezone } from '$lib/timezones';
 
   export let isOpen = false;
   export let onClose: () => void;
@@ -37,7 +38,7 @@
   let format: 'Jpeg' | 'WebP' | 'Png' = 'Jpeg';
   let quality = 95;
   let embedExif = true;
-  let fallbackTimezone = 'Europe/London';
+  let fallbackTimezone = getSystemTimezone();
   let timezones: TimezoneOption[] = [];
 
   const cornerLabels: Record<PipCorner, string> = {
@@ -52,15 +53,11 @@
   let errorMessage: string | null = null;
 
   $: count = $selectedMemoryIds.size;
-  $: hasMissingGps = $selectedMemories.some((m) => !m.location);
+  $: needsFallback = $selectedMemories.some((m) => !m.timezone && !m.timezoneOverride);
 
   onMount(async () => {
     try {
-      timezones = await listCommonTimezones();
-      if (timezones.length > 0) {
-        const hasLondon = timezones.find((t) => t.value === 'Europe/London');
-        fallbackTimezone = hasLondon ? hasLondon.value : timezones[0].value;
-      }
+      timezones = withSystemTimezone(await listCommonTimezones());
     } catch (e) {
       console.error('Failed to load timezones:', e);
     }
@@ -99,7 +96,7 @@
       latitude: m.location?.latitude,
       longitude: m.location?.longitude,
       caption: m.caption,
-      timezoneOverride: m.timezone,
+      timezoneOverride: m.timezoneOverride,
     }));
 
     try {
@@ -386,20 +383,16 @@
             </div>
           </div>
 
-          <!-- Fallback Timezone Selector -->
-          <div class="config-section">
-            <div class="label-with-hint">
-              <span class="section-label">Capture Timezone (for photos lacking GPS)</span>
-              {#if hasMissingGps}
-                <span class="hint-tag text-amber-400">Missing GPS detected</span>
-              {/if}
+          {#if needsFallback}
+            <div class="config-section">
+              <span class="section-label">Fallback Capture Time Zone</span>
+              <TimezonePicker
+                bind:value={fallbackTimezone}
+                {timezones}
+                variant="inline"
+              />
             </div>
-            <TimezonePicker
-              bind:value={fallbackTimezone}
-              {timezones}
-              variant="inline"
-            />
-          </div>
+          {/if}
 
           {#if errorMessage}
             <div class="error-banner">
@@ -537,17 +530,6 @@
     color: var(--text-secondary);
     text-transform: uppercase;
     letter-spacing: 0.04em;
-  }
-
-  .label-with-hint {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-  }
-
-  .hint-tag {
-    font-size: 10.5px;
-    font-weight: 600;
   }
 
   .target-mode-tabs {

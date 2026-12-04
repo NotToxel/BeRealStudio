@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { normalizeRecapFontSize } from '$lib/recapFontSize';
   import Minus from 'lucide-svelte/icons/minus';
   import Plus from 'lucide-svelte/icons/plus';
 
@@ -59,7 +60,11 @@
           id="font-size-input"
           type="number"
           class="num-input tabular-nums"
-          bind:value
+          value={value}
+          on:change={(event) => {
+            value = normalizeRecapFontSize(event.currentTarget.valueAsNumber);
+            event.currentTarget.value = String(value);
+          }}
           min="30"
           max="200"
           step="5"

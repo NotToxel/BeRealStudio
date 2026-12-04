@@ -1,5 +1,5 @@
 import { navigation } from './navigation';
-import { writable } from 'svelte/store';
+import { get, writable } from 'svelte/store';
 import type {
   ViewMode,
   ToolkitConfig,
@@ -143,6 +143,8 @@ if (typeof window !== 'undefined') {
   lastScannedArchivePath.subscribe((val) => {
     if (val) {
       localStorage.setItem('bereal_last_archive_path', val);
+    } else {
+      localStorage.removeItem('bereal_last_archive_path');
     }
   });
 }
@@ -157,7 +159,17 @@ export const progressState = writable<ProgressEvent>({
   currentFile: undefined,
 });
 export const liveLogs = writable<LogEvent[]>([]);
-export const processingResult = writable<ProcessingResult | null>(null);
+export const completion = writable<{
+  type: ActiveJob['type'];
+  result: ProcessingResult;
+  logs: LogEvent[];
+  createCombined?: boolean;
+} | null>(null);
+export const cancellingJobs = writable<ReadonlySet<string>>(new Set());
+
+export function clearCancellationRequest(jobId: string) {
+  cancellingJobs.update(jobs => new Set([...jobs].filter(id => id !== jobId)));
+}
 export const toolkitResult = writable<ProcessingResult | null>(null);
 export const recapperResult = writable<ProcessingResult | null>(null);
 
@@ -223,7 +235,6 @@ export function updateActiveJobProgress(jobId: string, event: ProgressEvent) {
         total: event.total,
         percentage: event.percentage,
         currentFile: event.currentFile ?? j.currentFile,
-        status: event.stage === 'Complete' ? 'completed' : j.status,
       };
     })
   );
@@ -347,6 +358,19 @@ export function recordActivity(entry: Omit<ActivityRecord, 'id' | 'timestamp'>) 
   // If task was cancelled and produced 0 files/memories, do not pollute generation history
   if (entry.status === 'cancelled' && (!entry.itemCount || entry.itemCount === 0) && (!entry.memoriesCount || entry.memoriesCount === 0)) {
     return;
+  }
+  if (entry.type === 'archive') {
+    const path = entry.inputPath.replace(/[\\/]+$/, '');
+    const existing = get(activityHistory).find(
+      (item) => item.type === 'archive' && item.inputPath.replace(/[\\/]+$/, '') === path,
+    );
+    if (existing) {
+      if (existing.status !== entry.status || existing.memoriesCount !== entry.memoriesCount
+        || existing.dateRange !== entry.dateRange || JSON.stringify(existing.warnings) !== JSON.stringify(entry.warnings)) {
+        activityHistory.update((list) => list.map((item) => item.id === existing.id ? { ...item, ...entry } : item));
+      }
+      return;
+    }
   }
   const newRecord: ActivityRecord = {
     ...entry,

@@ -22,33 +22,20 @@ use crate::{
 /// Main Tauri command: run the Recapper video generation pipeline.
 #[tauri::command]
 pub async fn start_recapper(
-    config: RecapperConfig,
+    mut config: RecapperConfig,
     job_id: Option<String>,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<ProcessingResult, String> {
-    let log_buf = state.log_buffer.clone();
-    let abort_flag = state.abort_flag.clone();
-
-    let (emitter, jid_clean) = if let Some(jid) = job_id {
-        let job_flag = state.register_job(&jid);
-        let em = ProgressEmitter::with_job(app.clone(), log_buf, abort_flag, job_flag, jid.clone(), "recapper");
-        (em, Some(jid))
-    } else {
-        state.clear_abort();
-        let em = ProgressEmitter::new(app.clone(), log_buf, abort_flag, "recapper");
-        (em, None)
-    };
-
-    let res = tauri::async_runtime::spawn_blocking(move || run_recapper(config, emitter))
-        .await
-        .map_err(|e| format!("Task execution failed: {}", e))?;
-
-    if let Some(ref jid) = jid_clean {
-        state.unregister_job(jid);
-    }
-
-    res.map_err(|e| e.to_string())
+    config.font_size = config.font_size.clamp(30, 200);
+    let destination = config.output_path.clone();
+    crate::job_output::run(
+        app, state.inner().clone(), job_id, "recapper", destination, false,
+        move |output_path, emitter| {
+            config.output_path = output_path;
+            run_recapper(config, emitter)
+        },
+    ).await
 }
 
 #[tauri::command]
@@ -220,6 +207,7 @@ fn run_recapper(
     });
 
     let mut current_img_idx = 0usize;
+    let mut render_errors = Vec::new();
     let emitter_clone = emitter.clone();
     let res = video_encoder::encode_slideshow_streaming(
         total_video_frames,
@@ -245,7 +233,9 @@ fn run_recapper(
             let frame = match frame_renderer::render_frame_with_font(img_path, &config, &date_str, loc_str, &font) {
                 Ok(f) => f,
                 Err(e) => {
-                    emitter_clone.warn(format!("Frame render error for {}: {}", img_path.display(), e));
+                    let message = format!("Frame render error for {}: {}", img_path.display(), e);
+                    emitter_clone.warn(&message);
+                    render_errors.push(message);
                     let (w, h) = config.resolution;
                     image::RgbImage::new(w, h)
                 }
@@ -305,19 +295,19 @@ fn run_recapper(
         current_file: None,
     });
 
-    Ok(make_result(total, &config.output_path, start.elapsed().as_secs_f64()))
+    Ok(make_result(total, &config.output_path, start.elapsed().as_secs_f64(), render_errors))
 }
 
-fn make_result(entries: usize, output_path: &str, duration: f64) -> ProcessingResult {
+fn make_result(entries: usize, output_path: &str, duration: f64, errors: Vec<String>) -> ProcessingResult {
     ProcessingResult {
         entries_processed: entries,
-        files_converted: entries,
+        files_converted: entries - errors.len(),
         combined_created: 0,
         reversed_created: 0,
         motion_photos_created: 0,
         live_photos_created: 0,
-        files_skipped: 0,
-        errors: vec![],
+        files_skipped: errors.len(),
+        errors,
         duration_secs: duration,
         output_path: output_path.to_string(),
     }

@@ -5,7 +5,7 @@
   import RotateCw from "lucide-svelte/icons/rotate-cw";
   import { fade } from 'svelte/transition';
   import type { ExplorerMemory } from '$lib/types';
-  import { openExportModal, photoExportPreferences, getFormattedExportFilename } from '$lib/memoriesStore';
+  import { openExportModal, photoExportPreferences, getFormattedExportFilename, formatMemoryCaptureTime } from '$lib/memoriesStore';
   import { exportSingleMemory, revealInFolder, isTauri } from '$lib/tauri';
   import { save } from '@tauri-apps/plugin-dialog';
   import MoreHorizontal from 'lucide-svelte/icons/ellipsis';
@@ -102,6 +102,7 @@
         quality: 95,
         embedExif: true,
         takenAt: memory.takenAt,
+        fallbackTimezone: memory.timezoneOverride,
         latitude: memory.location?.latitude,
         longitude: memory.location?.longitude,
         caption: memory.caption,
@@ -173,7 +174,13 @@
   </button>
 
   {#if isOpen}
+    {@const captureTime = formatMemoryCaptureTime(memory)}
     <div class="menu-popover" on:click|stopPropagation on:keydown|stopPropagation role="menu" tabindex="-1">
+      <div class="menu-section">
+        <span class="menu-header">Captured</span>
+        <span class="px-2 text-xs text-secondary">{captureTime}</span>
+      </div>
+      <div class="menu-divider"></div>
       <!-- Official BeReal Primary Actions -->
       <div class="menu-section">
         <button type="button" class="menu-item primary-action" on:click={handleOpenExportDialog}>
@@ -297,8 +304,8 @@
           <button
             type="button"
             class="copy-grid-btn"
-            on:click={() => copyToClipboard(`${memory.dateFormatted} • ${memory.timeFormatted}`, 'Date & Time')}
-            title="Copy formatted date and time"
+            on:click={() => copyToClipboard(captureTime, 'Date & Time')}
+            title="Copy capture date, time and time zone"
           >
             <Clock size={12} class="text-indigo-400" />
             <span>Date</span>

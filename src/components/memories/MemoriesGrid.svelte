@@ -2,6 +2,7 @@
   import { onMount, onDestroy, tick } from 'svelte';
   import {
     filteredMemories,
+    explorerData,
     openFeedAt,
     openContextMenu,
     memoryHeaderSettings,
@@ -27,13 +28,54 @@
   import Check from 'lucide-svelte/icons/check';
 
   let scrollContainer: HTMLElement | null = null;
+  let measuredWidth = 0;
+  let gridWidth = 0;
+  // The retained grid reports zero width while Calendar or Map is active.
+  // Preserve its scroll geometry until it is visible again.
+  $: if (measuredWidth > 0) gridWidth = measuredWidth;
+  let viewportWidth = 0;
+  let visibleChunks = new Set<HTMLElement>();
+  let chunkObserver: IntersectionObserver | undefined;
+  let observerRoot: HTMLElement | null = null;
+  $: gap = Math.min(16, Math.max(8, viewportWidth * 0.012));
+  $: minColumn = Math.min(205, Math.max(134, viewportWidth * 0.17));
+  $: columns = Math.max(1, Math.floor((gridWidth + gap) / (minColumn + gap)));
+  // The virtual row reserves space for both the photo and its metadata strip.
+  const metadataHeight = 26;
+  $: rowHeight = Math.max(0, (gridWidth - gap * (columns - 1)) / columns * 4 / 3) + metadataHeight;
+
+  function observeChunk(node: HTMLElement) {
+    const root = node.closest<HTMLElement>('.memories-scroll-viewport');
+    if (root !== observerRoot) {
+      chunkObserver?.disconnect();
+      observerRoot = root;
+      chunkObserver = undefined;
+    }
+    chunkObserver ??= new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        const element = entry.target as HTMLElement;
+        if (entry.isIntersecting) visibleChunks.add(element);
+        else visibleChunks.delete(element);
+      }
+      visibleChunks = new Set(visibleChunks);
+    }, { root, rootMargin: '600px 0px' });
+    chunkObserver.observe(node);
+    return {
+      destroy() {
+        chunkObserver?.unobserve(node);
+        if (visibleChunks.delete(node)) visibleChunks = new Set(visibleChunks);
+        if (focusedChunk === node) focusedChunk = null;
+      },
+    };
+  }
+
+  $: visibleChunkKeys = new Set([...visibleChunks].map(node => node.dataset.firstMemory));
+  let focusedChunk: HTMLElement | null = null;
   let scrubberTrackEl: HTMLElement | null = null;
   let activeScrubMonth = '';
   let activeScrubKey = '';
-  let isScrolling = false;
   let isDraggingScrubber = false;
-  let scrollHideTimer: any = null;
-  let scrollThumbTopPercent = 0;
+  let scrollThumbTopPercent = 4;
   $: activeScrubIndex = Math.max(0, monthGroups.findIndex((group) => group.key === activeScrubKey));
 
   interface MonthGroup {
@@ -69,6 +111,12 @@
     }
     return groups;
   })();
+
+  $: chunkedGroups = monthGroups.map(group => ({
+    ...group,
+    chunks: Array.from({ length: Math.ceil(group.memories.length / (columns * 4)) }, (_, index) =>
+      group.memories.slice(index * columns * 4, (index + 1) * columns * 4)),
+  }));
 
   let calcPositionsTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -126,28 +174,6 @@
       return;
     }
     openFeedAt(memory);
-  }
-
-  function handleCardContextMenu(memory: ExplorerMemory, e: MouseEvent) {
-    e.preventDefault();
-    e.stopPropagation();
-
-    if (e.shiftKey) {
-      selectMemoryRange(memory.id, $filteredMemories);
-    } else if (e.ctrlKey || e.metaKey) {
-      toggleMemorySelection(memory.id);
-    } else {
-      if (!$selectedMemoryIds.has(memory.id)) {
-        selectedMemoryIds.update((ids) => {
-          const next = new Set(ids);
-          next.add(memory.id);
-          return next;
-        });
-        lastSelectedMemoryId.set(memory.id);
-      }
-    }
-
-    openContextMenu(e, memory);
   }
 
   function handleCheckboxClick(memoryId: string, e: MouseEvent) {
@@ -247,7 +273,6 @@
   }
 
   function handleScroll() {
-    if (isDraggingScrubber) return;
     if (!scrollRafPending) {
       scrollRafPending = true;
       requestAnimationFrame(() => {
@@ -255,45 +280,25 @@
         scrollRafPending = false;
       });
     }
-    isScrolling = true;
-    clearTimeout(scrollHideTimer);
-    scrollHideTimer = setTimeout(() => {
-      if (!isDraggingScrubber) {
-        isScrolling = false;
-      }
-    }, 800);
   }
 
-  function scrollToMonth(key: string, title: string) {
-    activeScrubMonth = title;
-    activeScrubKey = key;
-    isScrolling = true;
-
-    clearTimeout(scrollHideTimer);
-    scrollHideTimer = setTimeout(() => {
-      if (!isDraggingScrubber) {
-        isScrolling = false;
-      }
-    }, 1200);
-
-    const el = document.getElementById(`month-group-${key}`);
-    if (el) {
-      const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      el.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
-    }
-  }
-
-  function scrubToMonth(index: number) {
+  function scrubToMonth(index: number, behavior: 'auto' | 'smooth' = 'auto') {
     const targetIndex = Math.max(0, Math.min(monthGroups.length - 1, index));
     const targetGroup = monthGroups[targetIndex];
     if (!targetGroup) return;
 
-    activeScrubMonth = targetGroup.title;
-    activeScrubKey = targetGroup.key;
-    scrollThumbTopPercent = 4 + (targetIndex / (monthGroups.length - 1)) * 92;
+    if (behavior === 'auto') {
+      activeScrubMonth = targetGroup.title;
+      activeScrubKey = targetGroup.key;
+    }
 
     document.getElementById(`month-group-${targetGroup.key}`)
-      ?.scrollIntoView({ behavior: 'auto', block: 'start' });
+      ?.scrollIntoView({ behavior, block: 'start' });
+  }
+
+  function jumpToMonth(index: number) {
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    scrubToMonth(index, reduceMotion ? 'auto' : 'smooth');
   }
 
   function handleTrackKeyDown(e: KeyboardEvent) {
@@ -313,77 +318,32 @@
   }
 
   let dragStartY = 0;
-  let hasDragged = false;
-  let activeDotTarget: { key: string; title: string } | null = null;
 
-  function handleTrackPointerDown(e: PointerEvent) {
-    if (e.button !== 0 || !e.isPrimary || !scrubberTrackEl) return;
+  function handleThumbPointerDown(e: PointerEvent) {
+    if (e.button !== 0 || !e.isPrimary || !scrubberTrackEl || !scrollContainer) return;
+    if (!(e.target instanceof HTMLElement) || !e.target.closest('.timeline-scrubber-thumb')) return;
     e.preventDefault();
     scrubberTrackEl.focus({ preventScroll: true });
+    scrubberTrackEl.setPointerCapture(e.pointerId);
     dragStartY = e.clientY;
-    hasDragged = false;
-
-    const dotBtn = (e.target as HTMLElement)?.closest('.timeline-month-dot') as HTMLElement | null;
-    if (dotBtn && dotBtn.dataset.monthKey) {
-      activeDotTarget = {
-        key: dotBtn.dataset.monthKey,
-        title: dotBtn.dataset.monthTitle || '',
-      };
-    } else {
-      activeDotTarget = null;
-    }
-
     isDraggingScrubber = true;
-    isScrolling = true;
-    try {
-      scrubberTrackEl.setPointerCapture(e.pointerId);
-    } catch {}
-
-    if (!activeDotTarget) {
-      handleScrubberMove(e);
-    }
   }
 
   function handleTrackPointerMove(e: PointerEvent) {
-    if (!isDraggingScrubber || !e.isPrimary) return;
-    if (Math.abs(e.clientY - dragStartY) > 3) {
-      hasDragged = true;
-      activeDotTarget = null;
-    }
-    if (hasDragged) {
-      handleScrubberMove(e);
-    }
+    if (!isDraggingScrubber || !e.isPrimary || !scrubberTrackEl || !scrollContainer) return;
+    if (Math.abs(e.clientY - dragStartY) <= 3) return;
+    const rect = scrubberTrackEl.getBoundingClientRect();
+    if (!rect.height) return;
+    const fraction = ((e.clientY - rect.top) / rect.height - 0.04) / 0.92;
+    scrubToMonth(Math.round(fraction * (monthGroups.length - 1)));
   }
 
   function handleTrackPointerUp(e: PointerEvent) {
-    if (!isDraggingScrubber || !e.isPrimary) return;
-    try {
-      scrubberTrackEl?.releasePointerCapture(e.pointerId);
-    } catch {}
-
-    if (e.type === 'pointerup' && !hasDragged && activeDotTarget) {
-      scrollToMonth(activeDotTarget.key, activeDotTarget.title);
-    }
-
-    isDraggingScrubber = false;
-    activeDotTarget = null;
-    clearTimeout(scrollHideTimer);
-    scrollHideTimer = setTimeout(() => {
-      isScrolling = false;
-    }, 1000);
+    if (e.isPrimary) isDraggingScrubber = false;
   }
 
   function handleTrackWheel(e: WheelEvent) {
-    if (!scrollContainer) return;
-    scrollContainer.scrollTop += e.deltaY;
-  }
-
-  function handleScrubberMove(e: PointerEvent) {
-    if (!scrubberTrackEl || monthGroups.length < 2) return;
-    const rect = scrubberTrackEl.getBoundingClientRect();
-    if (!rect.height) return;
-    const percent = ((e.clientY - rect.top) / rect.height) * 100;
-    scrubToMonth(Math.round(((percent - 4) / 92) * (monthGroups.length - 1)));
+    if (scrollContainer) scrollContainer.scrollTop += e.deltaY;
   }
 
   onMount(() => {
@@ -398,11 +358,13 @@
   });
 
   onDestroy(() => {
-    clearTimeout(scrollHideTimer);
+    if (calcPositionsTimer) clearTimeout(calcPositionsTimer);
+    chunkObserver?.disconnect();
   });
 </script>
 
 <svelte:window
+  bind:innerWidth={viewportWidth}
   on:keydown={handleKeydown}
   on:keyup={handleKeyup}
   on:blur={() => { isShiftHeld = false; hoveredMemoryId = null; }}
@@ -414,8 +376,13 @@
       <div class="empty-icon-wrap">
         <Images size={28} class="text-muted" />
       </div>
-      <h3 class="empty-title">No Memories Match Your Filter</h3>
-      <p class="empty-desc">Try clearing your search query or adjusting your filters above.</p>
+      {#if $explorerData?.memories.length === 0}
+        <h3 class="empty-title">This Archive Has No Memories</h3>
+        <p class="empty-desc">Use the archive menu to open a different BeReal export.</p>
+      {:else}
+        <h3 class="empty-title">No Memories Match Your Filter</h3>
+        <p class="empty-desc">Try clearing your search query or adjusting your filters above.</p>
+      {/if}
     </div>
   {:else}
     <div
@@ -425,8 +392,8 @@
       class:has-timeline={monthGroups.length >= 2}
       on:scroll={handleScroll}
     >
-      <div class="memories-groups-container">
-        {#each monthGroups as group (group.key)}
+      <div class="memories-groups-container" bind:clientWidth={measuredWidth}>
+        {#each (gridWidth > 0 ? chunkedGroups : []) as group (group.key)}
           <section id="month-group-{group.key}" class="month-section">
             <!-- BeReal-Style Month Spacer Header -->
             <div class="month-section-header">
@@ -453,8 +420,25 @@
             </div>
 
             <!-- Grid of BeReals for this month -->
-            <div class="memories-grid">
-              {#each group.memories as memory (memory.id)}
+            {#each group.chunks as chunk, index (chunk[0].id)}
+              {@const rows = Math.ceil(chunk.length / columns)}
+              <div
+                class="memories-grid"
+                data-first-memory={chunk[0].id}
+                use:observeChunk
+                style:grid-template-columns="repeat({columns}, minmax(0, 1fr))"
+                style:--metadata-height="{metadataHeight}px"
+                style:grid-auto-rows="{rowHeight}px"
+                style:height="{rows * rowHeight + (rows - 1) * gap}px"
+                style:gap="{gap}px"
+                style:margin-top={index === 0 ? undefined : `${gap - 14}px`}
+                on:focusin={(event) => { focusedChunk = event.currentTarget; }}
+                on:focusout={(event) => {
+                  if (!event.currentTarget.contains(event.relatedTarget as Node)) focusedChunk = null;
+                }}
+              >
+              {#if visibleChunkKeys.has(chunk[0].id) || focusedChunk?.dataset.firstMemory === chunk[0].id}
+              {#each chunk as memory (memory.id)}
                 {@const isFirst = isFirstBeRealOfDay(memory)}
                 {@const isLateFirst = memory.isLate && isFirst}
                 <div
@@ -467,7 +451,7 @@
                   on:mouseenter={() => { hoveredMemoryId = memory.id; }}
                   on:mouseleave={() => { if (hoveredMemoryId === memory.id) hoveredMemoryId = null; }}
                   on:click={(e) => handleCardClick(memory, e)}
-                  on:contextmenu={(e) => handleCardContextMenu(memory, e)}
+                  on:contextmenu={(e) => openContextMenu(e, memory)}
                   on:keydown={(e) => e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ') && handleCardClick(memory, e as any)}
                   aria-label="BeReal from {memory.dateFormatted} at {memory.timeFormatted || 'unknown time'}"
                 >
@@ -588,19 +572,20 @@
                   </div>
                 </div>
               {/each}
-            </div>
+              {/if}
+              </div>
+            {/each}
           </section>
         {/each}
       </div>
     </div>
 
-    <!-- Fixed Vertical Timeline Scrubber with Accurately Aligned Month Markers -->
+    <!-- Scrollbar for the retained timeline grid -->
     {#if monthGroups.length >= 2}
       <div
         bind:this={scrubberTrackEl}
         class="timeline-scrubber-track"
         class:is-dragging={isDraggingScrubber}
-        class:is-scrolling={isScrolling}
         role="slider"
         tabindex="0"
         aria-label="Timeline Month Scrubber"
@@ -610,59 +595,42 @@
         aria-valuenow={activeScrubIndex + 1}
         aria-valuetext={activeScrubMonth || monthGroups[0].title}
         on:keydown={handleTrackKeyDown}
-        on:pointerdown={handleTrackPointerDown}
+        on:pointerdown={handleThumbPointerDown}
         on:pointermove={handleTrackPointerMove}
         on:pointerup={handleTrackPointerUp}
         on:pointercancel={handleTrackPointerUp}
         on:lostpointercapture={handleTrackPointerUp}
         on:wheel|passive={handleTrackWheel}
-        title="Drag scrubber or click markers to jump through timeline"
       >
         <div class="timeline-line-rail"></div>
 
         <!-- Dynamic Drag Thumb Indicator -->
         <div
           class="timeline-scrubber-thumb"
-          class:is-active={isScrolling || isDraggingScrubber}
-          style="top: {Math.max(3, Math.min(97, scrollThumbTopPercent))}%;"
+          style:top="{scrollThumbTopPercent}%"
         ></div>
 
-        <!-- Aligned Month Dot Markers along Rail (Evenly Distributed 4%..96%) -->
-        {#each monthGroups as pos, index (pos.key)}
-          {@const postCount = pos.memories.length}
-          <button
-            type="button"
-            class="timeline-month-dot"
-            class:is-active={activeScrubKey === pos.key}
-            style="top: {4 + (index / (monthGroups.length - 1)) * 92}%;"
-            tabindex="-1"
-            data-month-key={pos.key}
-            data-month-title={pos.title}
-            aria-label="Jump to {pos.title}"
-          >
-            <span class="dot-inner-core"></span>
-
-            <!-- Rich Sleek Hover Tooltip -->
-            <div class="month-hover-tooltip" role="tooltip">
-              <span class="month-tooltip-title">{pos.title}</span>
-              {#if postCount > 0}
-                <span class="month-tooltip-badge">{postCount} {postCount === 1 ? 'post' : 'posts'}</span>
-              {/if}
-              <div class="tooltip-arrow"></div>
-            </div>
-          </button>
+        {#each monthGroups as group, index (group.key)}
+          {#if group.key !== (activeScrubKey || monthGroups[0].key)}
+            <button
+              type="button"
+              class="timeline-month-dot"
+              style:top="{4 + (index / (monthGroups.length - 1)) * 92}%"
+              tabindex="-1"
+              aria-label="Jump to {group.title}"
+              on:click={() => jumpToMonth(index)}
+            >
+              <span class="dot-inner-core"></span>
+              <span class="month-hover-tooltip" aria-hidden="true">
+                <span class="month-tooltip-title">{group.title}</span>
+                <span class="month-tooltip-badge">
+                  {group.memories.length} {group.memories.length === 1 ? 'post' : 'posts'}
+                </span>
+                <span class="tooltip-arrow"></span>
+              </span>
+            </button>
+          {/if}
         {/each}
-
-        <!-- Interactive Floating Tooltip Pill (Only shown while scrolling/dragging when not hovering specific dots) -->
-        {#if (isScrolling || isDraggingScrubber) && activeScrubMonth}
-          <div
-            class="timeline-floating-badge"
-            style="top: {Math.max(5, Math.min(95, scrollThumbTopPercent))}%;"
-          >
-            <span class="floating-badge-text">{activeScrubMonth || 'Timeline'}</span>
-            <div class="badge-pointer-arrow"></div>
-          </div>
-        {/if}
       </div>
     {/if}
   {/if}
@@ -753,8 +721,7 @@
 
   .memories-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, clamp(134px, 17vw, 205px)), 1fr));
-    gap: clamp(8px, 1.2vw, 16px);
+    flex: none;
     width: 100%;
   }
 
@@ -765,8 +732,7 @@
     border-radius: 18px;
     transition: transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1);
     outline: none;
-    content-visibility: auto;
-    contain-intrinsic-size: auto 240px;
+    min-height: 0;
   }
 
   .grid-card-wrap:hover {
@@ -776,6 +742,7 @@
   }
 
   .grid-card-wrap > :global(.bereal-frame-container) {
+    max-height: calc(100% - var(--metadata-height));
     outline: var(--thumbnail-outline, none);
     outline-offset: var(--thumbnail-outline-offset, 0);
   }
@@ -1019,8 +986,11 @@
     align-items: center;
     justify-content: space-between;
     gap: 4px;
-    padding: 5px 2px 2px 2px;
+    box-sizing: border-box;
+    height: var(--metadata-height);
+    padding: 5px 2px 2px;
     font-size: 11px;
+    line-height: 14px;
     color: var(--text-secondary);
     min-width: 0;
   }
@@ -1287,33 +1257,20 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    cursor: grab;
     touch-action: none;
     user-select: none;
     z-index: 30;
   }
 
-  .timeline-scrubber-track.is-dragging {
+  .timeline-scrubber-track.is-dragging,
+  .timeline-scrubber-track.is-dragging .timeline-scrubber-thumb {
     cursor: grabbing;
   }
 
   .timeline-scrubber-track:focus-visible {
-    outline: 2px solid var(--selection-accent);
+    outline: 2px solid var(--border-focus);
     outline-offset: -2px;
     border-radius: var(--radius-full);
-  }
-
-  /* Suppress individual dot tooltips and pointer events while user is actively dragging, scrolling, or clicking */
-  .timeline-scrubber-track.is-dragging .timeline-month-dot {
-    pointer-events: none !important;
-  }
-
-  .timeline-scrubber-track.is-dragging .month-hover-tooltip,
-  .timeline-scrubber-track.is-scrolling .month-hover-tooltip,
-  .timeline-scrubber-track:active .month-hover-tooltip {
-    display: none !important;
-    opacity: 0 !important;
-    pointer-events: none !important;
   }
 
   .timeline-line-rail {
@@ -1339,13 +1296,19 @@
     background: #bae6fd;
     border-radius: var(--radius-full);
     box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
-    pointer-events: none;
+    cursor: grab;
     transition: background 0.15s ease;
     z-index: 35;
   }
 
-  .timeline-scrubber-thumb.is-active,
-  .timeline-scrubber-track:hover .timeline-scrubber-thumb,
+  .timeline-scrubber-thumb::before {
+    content: '';
+    position: absolute;
+    inset: -4px -7px;
+  }
+
+  .timeline-scrubber-track.is-dragging .timeline-scrubber-thumb,
+  .timeline-scrubber-thumb:hover,
   .timeline-scrubber-track:focus-visible .timeline-scrubber-thumb {
     background: #7dd3fc;
   }
@@ -1370,7 +1333,7 @@
 
   .timeline-month-dot:hover {
     transform: translate(-50%, -50%) scale(1.35);
-    z-index: 45;
+    z-index: 34;
   }
 
   /* Sleek Hover Tooltip Popover for Month Dots */
@@ -1396,7 +1359,7 @@
     z-index: 100;
   }
 
-  .timeline-month-dot:hover .month-hover-tooltip {
+  .timeline-scrubber-track:not(.is-dragging) .timeline-month-dot:hover .month-hover-tooltip {
     opacity: 1;
     transform: translateY(-50%) translateX(0) scale(1);
   }
@@ -1439,74 +1402,9 @@
     transition: all 0.18s ease;
   }
 
-  .timeline-month-dot.is-active .dot-inner-core {
-    width: 9px;
-    height: 9px;
-    background: #38bdf8;
-    box-shadow: 0 0 8px #38bdf8;
-    border-color: #ffffff;
-  }
-
   .timeline-month-dot:hover .dot-inner-core {
     background: #ffffff;
     transform: scale(1.2);
-  }
-
-  /* Floating Scrub/Scroll Date Popup Pill (Shows directly adjacent to thumb) */
-  .timeline-floating-badge {
-    position: absolute;
-    right: calc(100% + 4px);
-    transform: translateY(-50%);
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    background: rgba(18, 18, 28, 0.95);
-    backdrop-filter: blur(16px);
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    border-radius: 12px;
-    padding: 5px 12px;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.7);
-    pointer-events: none;
-    white-space: nowrap;
-    z-index: 90;
-    animation: popupIn 0.15s cubic-bezier(0.16, 1, 0.3, 1);
-  }
-
-  @keyframes popupIn {
-    from {
-      opacity: 0;
-      transform: translateY(-50%) translateX(6px) scale(0.95);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(-50%) translateX(0) scale(1);
-    }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .timeline-scrubber-track * {
-      animation: none;
-      transition: none;
-    }
-  }
-
-  .floating-badge-text {
-    font-size: 12px;
-    font-weight: 700;
-    color: #ffffff;
-    letter-spacing: -0.01em;
-  }
-
-  .badge-pointer-arrow {
-    position: absolute;
-    right: -5px;
-    top: 50%;
-    transform: translateY(-50%) rotate(45deg);
-    width: 8px;
-    height: 8px;
-    background: rgba(18, 18, 28, 0.95);
-    border-top: 1px solid rgba(255, 255, 255, 0.2);
-    border-right: 1px solid rgba(255, 255, 255, 0.2);
   }
 
   .empty-memories-state {

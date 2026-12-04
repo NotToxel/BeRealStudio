@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { openOrientationEditor } from "$lib/photoEdits";
   import { isMemoryVideo } from "$lib/memoriesStore";
   import RotateCw from "lucide-svelte/icons/rotate-cw";
@@ -15,6 +16,7 @@
     openBatchExport,
     openBatchTimezone,
     getFormattedExportFilename,
+    formatMemoryCaptureTime,
   } from '$lib/memoriesStore';
   import { exportSingleMemory, revealInFolder, isTauri } from '$lib/tauri';
   import { save } from '@tauri-apps/plugin-dialog';
@@ -34,12 +36,23 @@
   import Globe from 'lucide-svelte/icons/globe';
   import X from 'lucide-svelte/icons/circle-x';
 
-  let copiedText = '';
+  let copyToast: { title: string; text?: string } | null = null;
+  let copyToastTimer: ReturnType<typeof setTimeout>;
+  let copyAttempt = 0;
   let isExporting = false;
+  let viewportWidth = 0;
+  let viewportHeight = 0;
+  let menuWidth = 0;
+  let menuHeight = 0;
+  const edgeGap = 8;
 
   $: menuState = $contextMenuState;
   $: memory = menuState.memory;
   $: isSelected = memory ? $selectedMemoryIds.has(memory.id) : false;
+  $: left = Math.max(edgeGap, Math.min(menuState.x, viewportWidth - menuWidth - edgeGap));
+  $: top = menuState.y + menuHeight <= viewportHeight - edgeGap
+    ? Math.max(edgeGap, menuState.y)
+    : Math.max(edgeGap, menuState.y - menuHeight);
 
   function handleToggleSelection() {
     if (memory) {
@@ -120,6 +133,7 @@
         quality: 92,
         embedExif: true,
         takenAt: memory.takenAt,
+        fallbackTimezone: memory.timezoneOverride,
         latitude: memory.location ? memory.location.latitude : undefined,
         longitude: memory.location ? memory.location.longitude : undefined,
         caption: memory.caption,
@@ -132,18 +146,34 @@
     }
   }
 
-  function handleCopy(text: string, label: string) {
+  onDestroy(() => {
+    copyAttempt += 1;
+    clearTimeout(copyToastTimer);
+  });
+
+  async function handleCopy(text: string, label: string) {
     if (!text) return;
-    navigator.clipboard.writeText(text);
-    copiedText = label;
-    setTimeout(() => {
-      copiedText = '';
-      closeContextMenu();
-    }, 800);
+    const attempt = ++copyAttempt;
+    let toast: NonNullable<typeof copyToast>;
+    try {
+      await navigator.clipboard.writeText(text);
+      toast = { title: `Copied ${label}`, text };
+    } catch {
+      toast = { title: `Couldn’t copy ${label}` };
+    }
+
+    if (attempt !== copyAttempt) return;
+    clearTimeout(copyToastTimer);
+    copyToast = toast;
+    copyToastTimer = setTimeout(() => {
+      copyToast = null;
+    }, 3500);
   }
 </script>
 
 <svelte:window
+  bind:innerWidth={viewportWidth}
+  bind:innerHeight={viewportHeight}
   on:click={closeContextMenu}
   on:keydown={(e) => e.key === 'Escape' && closeContextMenu()}
 />
@@ -152,7 +182,11 @@
   <!-- Floating Context Menu Overlay -->
   <div
     class="custom-context-menu"
-    style="left: {menuState.x}px; top: {menuState.y}px;"
+    bind:offsetWidth={menuWidth}
+    bind:offsetHeight={menuHeight}
+    style:left="{left}px"
+    style:top="{Math.min(top, Math.max(edgeGap, viewportHeight - menuHeight - edgeGap))}px"
+    style:visibility={menuWidth && menuHeight ? 'visible' : 'hidden'}
     role="menu"
     tabindex="-1"
     on:click|stopPropagation
@@ -160,8 +194,7 @@
   >
     <!-- Menu Header with Date -->
     <div class="menu-header">
-      <span class="menu-header-date">{memory.dateFormatted}</span>
-      <span class="menu-header-time">{memory.timeFormatted}</span>
+      <span class="menu-header-time">{formatMemoryCaptureTime(memory)}</span>
     </div>
 
     <div class="menu-divider"></div>
@@ -316,52 +349,103 @@
         class="menu-item"
         on:click={() => handleCopy(memory?.caption || '', 'caption')}
       >
-        {#if copiedText === 'caption'}
-          <Check size={13} class="menu-item-icon text-emerald-400" />
-          <span class="text-emerald-400">Caption Copied!</span>
-        {:else}
-          <Copy size={13} class="menu-item-icon" />
-          <span>Copy Caption</span>
-        {/if}
+        <Copy size={13} class="menu-item-icon" />
+        <span>Copy Caption</span>
       </button>
     {/if}
 
     <button
       type="button"
       class="menu-item"
-      on:click={() => handleCopy(`${memory?.dateFormatted} ${memory?.timeFormatted}`, 'date')}
+      on:click={() => handleCopy(`${memory?.dateFormatted} ${memory?.timeFormatted}`, 'date & time')}
     >
-      {#if copiedText === 'date'}
-        <Check size={13} class="menu-item-icon text-emerald-400" />
-        <span class="text-emerald-400">Date Copied!</span>
-      {:else}
-        <Copy size={13} class="menu-item-icon" />
-        <span>Copy Date &amp; Time</span>
-      {/if}
+      <Copy size={13} class="menu-item-icon" />
+      <span>Copy Date &amp; Time</span>
     </button>
 
     {#if memory.location}
       <button
         type="button"
         class="menu-item"
-        on:click={() => handleCopy(`${memory?.location?.latitude}, ${memory?.location?.longitude}`, 'coords')}
+        on:click={() => handleCopy(`${memory?.location?.latitude}, ${memory?.location?.longitude}`, 'GPS coordinates')}
       >
-        {#if copiedText === 'coords'}
-          <Check size={13} class="menu-item-icon text-emerald-400" />
-          <span class="text-emerald-400">Coordinates Copied!</span>
-        {:else}
-          <Copy size={13} class="menu-item-icon" />
-          <span>Copy GPS Coordinates</span>
-        {/if}
+        <Copy size={13} class="menu-item-icon" />
+        <span>Copy GPS Coordinates</span>
       </button>
     {/if}
   </div>
 {/if}
 
+<div class="copy-toast-region" class:align-left={left + menuWidth / 2 > viewportWidth / 2} role="status">
+  {#if copyToast}
+    <div class="copy-toast">
+      <div class="copy-toast-title">
+        {#if copyToast.text}
+          <Check size={14} class="text-emerald-400" />
+        {:else}
+          <X size={14} class="text-red-400" />
+        {/if}
+        {copyToast.title}
+      </div>
+      {#if copyToast.text}
+        <div class="copy-toast-value">{copyToast.text}</div>
+      {/if}
+    </div>
+  {/if}
+</div>
+
 <style>
+  .copy-toast-region {
+    position: fixed;
+    right: 16px;
+    bottom: 16px;
+    z-index: 1001;
+    pointer-events: none;
+    max-width: min(320px, calc(100vw - 32px));
+  }
+
+  .copy-toast-region.align-left {
+    right: auto;
+    left: 16px;
+  }
+
+  .copy-toast {
+    padding: 10px 14px;
+    background: #14141d;
+    border: 1px solid var(--border-medium);
+    border-radius: var(--radius-md);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+    color: #f1f5f9;
+    font-size: 13px;
+  }
+
+  .copy-toast-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 600;
+  }
+
+  .copy-toast-value {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 4;
+    line-clamp: 4;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+    margin-top: 4px;
+    color: #cbd5e1;
+  }
+
   .custom-context-menu {
     position: fixed;
+    box-sizing: border-box;
     width: 224px;
+    max-width: calc(100vw - 16px);
+    max-height: calc(100vh - 16px);
+    overflow: auto;
+    overscroll-behavior: contain;
     background: rgba(14, 14, 20, 0.95);
     backdrop-filter: blur(24px);
     border: 1px solid var(--border-medium);
@@ -373,6 +457,10 @@
     flex-direction: column;
     gap: 2px;
     animation: menuFadeIn 0.14s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .custom-context-menu > :global(*) {
+    flex-shrink: 0;
   }
 
   @keyframes menuFadeIn {

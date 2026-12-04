@@ -1,6 +1,7 @@
 <script lang="ts">
   import NavigationState from '$components/NavigationState.svelte';
   import { onMount } from 'svelte';
+  import { cancelledOutputCount } from '$lib/jobCancellation';
   import { get } from 'svelte/store';
   import {
     currentView,
@@ -18,6 +19,10 @@
     updateActiveJobProgress,
     appendActiveJobLog,
     completeActiveJob,
+    completion,
+    cancelActiveJobById,
+    clearCancellationRequest,
+    activeFeature,
     errorActiveJob,
     recordActivity,
   } from '$lib/stores';
@@ -38,7 +43,6 @@
   import Sliders from 'lucide-svelte/icons/sliders';
   import Layers from 'lucide-svelte/icons/layers';
   import Play from 'lucide-svelte/icons/play';
-  import ArrowLeft from 'lucide-svelte/icons/arrow-left';
   import Eye from 'lucide-svelte/icons/eye';
   import Camera from 'lucide-svelte/icons/camera';
   import Sparkles from 'lucide-svelte/icons/sparkles';
@@ -498,7 +502,10 @@
   async function executeToolkitStart() {
     showOverwriteModal = false;
     const targetCount = selectedMemoriesCount || $archiveMetadata?.entryCount || 0;
-    const finalOutputPath = $toolkitConfig.outputPath;
+    const config = { ...$toolkitConfig };
+    const finalOutputPath = config.outputPath;
+    const jobDateRange = dateRangeLabel;
+    activeFeature.set('toolkit');
 
     // Create unique Active Job for parallel execution
     const job = createActiveJob({
@@ -507,7 +514,7 @@
       inputPath: $toolkitConfig.inputPath,
       outputPath: finalOutputPath,
       memoriesCount: targetCount,
-      dateRange: dateRangeLabel,
+      dateRange: jobDateRange,
     });
 
     liveLogs.set([]);
@@ -522,47 +529,70 @@
 
     const unlistenProgress = await onJobProgress(job.id, (p) => {
       updateActiveJobProgress(job.id, p);
-      progressState.set(p);
+      if (get(progressState).jobId === job.id) progressState.set(p);
     });
 
     const unlistenLog = await onJobLog(job.id, (l) => {
       appendActiveJobLog(job.id, l);
-      liveLogs.update((logs) => [...logs.slice(-499), l]);
+      if (get(progressState).jobId === job.id) liveLogs.update((logs) => [...logs.slice(-499), l]);
     });
 
-    startToolkit($toolkitConfig, job.id)
+    startToolkit(config, job.id)
       .then((res) => {
         completeActiveJob(job.id, res);
         toolkitResult.set(res);
+        const savedCount = res.filesConverted + res.combinedCreated + res.reversedCreated
+          + res.motionPhotosCreated + (res.livePhotosCreated ?? 0);
         recordActivity({
           type: 'toolkit',
           title: 'Photo Processing',
-          outputPath: finalOutputPath,
-          inputPath: $toolkitConfig.inputPath,
+          outputPath: res.outputPath,
+          inputPath: job.inputPath,
           durationSecs: res.durationSecs,
-          status: 'success',
-          itemCount: res.filesConverted,
+          status: res.filesSkipped || res.errors.length || !res.entriesProcessed ? 'warning' : 'success',
+          itemCount: savedCount,
           memoriesCount: res.entriesProcessed,
-          dateRange: dateRangeLabel,
-          details: `${dateRangeLabel} • Processed in ${res.durationSecs.toFixed(1)}s`,
+          dateRange: jobDateRange,
+          details: `${savedCount} ${savedCount === 1 ? 'output' : 'outputs'} saved · ${res.filesSkipped} skipped · ${res.errors.length} errors`,
         });
-        if (get(currentView) === 'processing') {
+        if (get(currentView) === 'processing' && get(progressState).jobId === job.id) {
+          completion.set({ type: 'toolkit', result: res, logs: get(liveLogs), createCombined: config.createCombined });
           currentView.set('complete');
         }
       })
-      .catch((e: any) => {
+      .catch((e: unknown) => {
+        const keptFiles = cancelledOutputCount(e);
+        if (keptFiles !== undefined) {
+          cancelActiveJobById(job.id);
+          if (keptFiles > 0) {
+            recordActivity({
+              type: 'toolkit',
+              title: 'Photo Processing',
+              outputPath: job.outputPath,
+              inputPath: job.inputPath,
+              durationSecs: (Date.now() - job.startTime) / 1000,
+              status: 'cancelled',
+              itemCount: keptFiles,
+              dateRange: jobDateRange,
+              details: `${keptFiles} ${keptFiles === 1 ? 'file' : 'files'} kept`,
+            });
+          }
+          if (get(currentView) === 'processing' && get(progressState).jobId === job.id) currentView.set('toolkit-config');
+          return;
+        }
         errorActiveJob(job.id, String(e));
         activeError.set({
           title: 'Processing Failed',
           message: 'An error occurred during BeReal photo processing.',
           details: String(e),
         });
-        if (get(currentView) === 'processing') {
+        if (get(currentView) === 'processing' && get(progressState).jobId === job.id) {
           currentView.set('toolkit-config');
         }
       })
       .finally(() => {
-        isProcessing.set(false);
+        clearCancellationRequest(job.id);
+        if (get(progressState).jobId === job.id) isProcessing.set(false);
         unlistenProgress();
         unlistenLog();
       });
@@ -579,10 +609,6 @@
 <div class="config-view">
   <!-- Top Bar -->
   <div class="top-nav">
-    <button type="button" class="btn btn-ghost btn-sm" on:click={() => currentView.set('home')}>
-      <ArrowLeft size={14} />
-      <span>Back to Home</span>
-    </button>
     <div class="header-titles">
       <h1 class="title-md font-bold">Photo Processing Suite</h1>
       <span class="badge badge-yellow">Live Preview</span>
@@ -1024,7 +1050,14 @@
           accentColor="cyan"
         />
         {#if $toolkitConfig.createMotionPhotos || $toolkitConfig.createLivePhotos}
-          <p class="orientation-motion-note">Saved orientation adjustments are paused for this run so stills match their moving clips. Turn off Motion and Live Photos to export adjusted still photos.</p>
+          <p class="option-note">Saved orientation adjustments are paused for this run so stills match their moving clips. Turn off Motion and Live Photos to export adjusted still photos.</p>
+        {/if}
+
+        {#if $toolkitConfig.convertFormat !== 'Jpeg'}
+          <p class="option-note">
+            Apple Live Photos use a JPEG still paired with a video. Select <strong>JPEG</strong> under
+            <strong>Target Format</strong> to enable Apple Live Photos, then turn them on to enable .pvt packaging.
+          </p>
         {/if}
 
         <Toggle
@@ -1033,7 +1066,7 @@
           tooltip="Creates a JPEG and BTS MOV in live_photos/. For the tested Photos import path, also enable the .pvt package option. Requires JPEG output, a BTS clip, and FFmpeg."
           icon={Smartphone}
           disabled={$toolkitConfig.convertFormat !== 'Jpeg'}
-          disabledReason={$toolkitConfig.convertFormat !== 'Jpeg' ? 'Requires Target Format to be JPEG' : ''}
+          disabledReason={$toolkitConfig.convertFormat !== 'Jpeg' ? 'Select JPEG under Target Format. The still image in each Live Photo is a JPEG.' : ''}
           bind:checked={$toolkitConfig.createLivePhotos}
           accentColor="rose"
         />
@@ -1045,7 +1078,7 @@
           disabled={$toolkitConfig.convertFormat !== 'Jpeg' || !$toolkitConfig.createLivePhotos}
           disabledReason={
             $toolkitConfig.convertFormat !== 'Jpeg'
-              ? 'Requires Target Format to be JPEG'
+              ? 'Select JPEG under Target Format, then turn on Apple Live Photos to enable packaging.'
               : !$toolkitConfig.createLivePhotos
               ? 'Requires "Apple Live Photos" to be enabled above'
               : ''
@@ -1481,7 +1514,7 @@
 </Modal>
 
 <style>
-  .orientation-motion-note { color: var(--text-secondary); font-size: 12px; line-height: 1.6; margin: 10px 0; }
+  .option-note { color: var(--text-secondary); font-size: 12px; line-height: 1.6; margin: 10px 0; }
   .config-view {
     display: flex;
     flex-direction: column;

@@ -16,12 +16,16 @@
   export let fill = false;
   export let expectedAspect: number | undefined = undefined;
   export let alt = 'Photo export preview';
+  export let separateInset = false;
+  export let mediaTransform: string | undefined = undefined;
+  export let animateZoom = false;
   export let onInsetClick: ((event: MouseEvent) => void) | undefined = undefined;
   export let onInsetMove: ((corner: PipCorner) => void) | undefined = undefined;
   const dispatch = createEventDispatcher<{ dimensions: { width: number; height: number } }>();
   let host: HTMLDivElement;
   let visible = false;
   let dataUrl = '';
+  let insetUrl = '';
   let error = '';
   let loading = false;
   let request = 0;
@@ -46,10 +50,10 @@
   });
   onDestroy(() => { request++; clearTimeout(timer); });
 
-  $: schedule(primaryPath, secondaryPath, kind, edits, corner, visible, native, maxSize);
-  function schedule(p: string, s: string | undefined, k: string, e: PhotoEdits, c: PipCorner, show: boolean, useNative: boolean, _maxSize: number) {
+  $: schedule(primaryPath, secondaryPath, kind, edits, corner, visible, native, maxSize, separateInset);
+  function schedule(p: string, s: string | undefined, k: string, e: PhotoEdits, c: PipCorner, show: boolean, useNative: boolean, _maxSize: number, split: boolean) {
     if (!show || !p) return;
-    const nextRenderKey = JSON.stringify([p, s, k, e.primaryRotation, e.secondaryRotation, e.frame, e.pipCorner, c, useNative, _maxSize]);
+    const nextRenderKey = JSON.stringify([p, s, k, e.primaryRotation, e.secondaryRotation, e.frame, e.pipCorner, c, useNative, _maxSize, split]);
     if (nextRenderKey === renderKey) return;
     renderKey = nextRenderKey;
     const id = ++request;
@@ -60,9 +64,9 @@
     error = '';
     timer = setTimeout(async () => {
       try {
-        const result = useNative && isTauri()
-          ? await renderPhotoPreview(p, s, k, e, c)
-          : await browserPreview(p, s, k, e, c);
+        const result = useNative && isTauri() && !split
+          ? { ...await renderPhotoPreview(p, s, k, e, c), pip: undefined }
+          : await browserPreview(p, s, k, e, c, split);
         if (id !== request) return;
         // Keep the skeleton until the replacement pixels can be displayed.
         const rendered = new Image();
@@ -70,6 +74,8 @@
         await rendered.decode();
         if (id !== request) return;
         dataUrl = result.dataUrl;
+        insetUrl = result.pip?.dataUrl ?? '';
+        inset = result.pip?.bounds ?? { x: 0, y: 0, w: 0, h: 0 };
         aspect = result.width / result.height;
         dispatch('dimensions', { width: result.width, height: result.height });
       } catch (err) {
@@ -167,11 +173,12 @@
     ctx.drawImage(img, Math.floor((c.width - w) / 2), Math.floor((c.height - h) / 2), w, h);
     return c;
   }
-  async function browserPreview(p: string, s: string | undefined, k: string, e: PhotoEdits, c: PipCorner) {
+  async function browserPreview(p: string, s: string | undefined, k: string, e: PhotoEdits, c: PipCorner, split: boolean) {
     const [pImg, sImg] = await Promise.all([load(p), s && k !== 'primary_only' ? load(s) : Promise.resolve(null)]);
     let primary = rotated(pImg, e.primaryRotation);
     const secondary = sImg ? rotated(sImg, e.secondaryRotation) : null;
     let canvas: HTMLCanvasElement;
+    let pip: { dataUrl: string; bounds: typeof inset } | undefined;
     if (k === 'secondary_only') {
       if (!secondary) throw new Error('No secondary photo available');
       canvas = framed(secondary, e.frame);
@@ -192,19 +199,30 @@
         const position = e.pipCorner || c;
         const x = position.endsWith('left') ? margin : canvas.width - w - margin;
         const y = position.startsWith('top') ? margin : canvas.height - h - margin;
-        const ctx = canvas.getContext('2d')!;
+        const insetCanvas = split ? document.createElement('canvas') : canvas;
+        if (split) {
+          insetCanvas.width = Math.ceil(w);
+          insetCanvas.height = Math.ceil(h);
+        }
+        const ctx = insetCanvas.getContext('2d')!;
+        ctx.save();
+        if (split) ctx.translate(-x, -y);
         ctx.fillStyle = 'black'; ctx.beginPath(); ctx.roundRect(x, y, w, h, radius); ctx.fill();
         ctx.save(); ctx.beginPath(); ctx.roundRect(x + border, y + border, w - 2 * border, h - 2 * border, radius - border); ctx.clip();
         ctx.drawImage(secondary, x + border, y + border, w - 2 * border, h - 2 * border); ctx.restore();
-        inset = { x: x / canvas.width * 100, y: y / canvas.height * 100, w: w / canvas.width * 100, h: h / canvas.height * 100 };
+        ctx.restore();
+        pip = {
+          dataUrl: split ? insetCanvas.toDataURL('image/png') : '',
+          bounds: { x: x / canvas.width * 100, y: y / canvas.height * 100, w: w / canvas.width * 100, h: h / canvas.height * 100 },
+        };
       }
     }
-    return { dataUrl: canvas.toDataURL('image/jpeg', 0.92), width: canvas.width, height: canvas.height };
+    return { dataUrl: canvas.toDataURL('image/jpeg', 0.92), width: canvas.width, height: canvas.height, pip };
   }
 </script>
 
 <div class="photo-preview" class:fill class:loading bind:this={host} style:aspect-ratio={fill ? undefined : loading || !dataUrl ? skeletonAspect : aspect} aria-busy={loading}>
-  {#if dataUrl}<img src={dataUrl} {alt} />{/if}
+  {#if dataUrl}<img src={dataUrl} {alt} class:animate-zoom={animateZoom} style:transform={mediaTransform} draggable="false" />{/if}
   {#if (loading || !dataUrl) && !error}
     <div class="preview-skeleton" role="status" aria-label="Loading photo preview" style:--skeleton-ratio={skeletonAspect}>
       <div class="skeleton-photo" aria-hidden="true">
@@ -220,7 +238,10 @@
     </div>
   {/if}
   {#if error}<span class="preview-message" role="status">{error}</span>{/if}
-  {#if onInsetClick && secondaryPath && !native && inset.w > 0}
+  {#if insetUrl && !onInsetClick && !loading && dataUrl}
+    <img class="static-inset" src={insetUrl} alt="" style:left="{inset.x}%" style:top="{inset.y}%" style:width="{inset.w}%" style:height="{inset.h}%" />
+  {/if}
+  {#if onInsetClick && secondaryPath && (!native || separateInset) && inset.w > 0 && !loading && dataUrl}
     <button
       type="button"
       class="inset-hit"
@@ -239,7 +260,9 @@
       aria-label="Swap camera views"
       title={onInsetMove ? 'Drag to snap to a corner · Click to swap cameras' : 'Swap camera views'}
     >
-      {#if dragPosition}
+      {#if insetUrl}
+        <img class="inset-image" src={insetUrl} alt="" draggable="false" />
+      {:else if dragPosition}
         <span
           class="inset-drag-image"
           aria-hidden="true"
@@ -247,7 +270,8 @@
           style:background-size="${10000 / inset.w}% ${10000 / inset.h}%"
           style:background-position="${100 * inset.x / (100 - inset.w)}% ${100 * inset.y / (100 - inset.h)}%"
         ></span>
-      {:else if onInsetMove && !loading}
+      {/if}
+      {#if onInsetMove && !dragPosition}
         <span class="inset-swap-hint" aria-hidden="true"><ArrowLeftRight size={16} /></span>
       {/if}
     </button>
@@ -277,8 +301,15 @@
   @keyframes preview-shimmer { to { transform: translateX(100%); } }
   @media (prefers-reduced-motion: reduce) { .skeleton-photo::after { animation: none; transform: none; opacity: .25; } }
   img { display: block; width: 100%; height: 100%; object-fit: contain; }
+  @media (prefers-reduced-motion: no-preference) {
+    .animate-zoom { transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1); }
+  }
+  .static-inset { position: absolute; pointer-events: none; }
+  .static-inset, .inset-image { object-fit: fill; }
+  .inset-image { pointer-events: none; }
   .preview-message { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 20px; color: var(--text-secondary); font-size: 12px; text-align: center; }
   .inset-hit { position: absolute; background: transparent; border: 0; border-radius: 8px; cursor: pointer; }
+  .inset-hit:has(.inset-image) { padding: 0; }
   .inset-hit.draggable { cursor: grab; touch-action: none; }
   .inset-hit.dragging { cursor: grabbing; z-index: 2; }
   .inset-drag-image { display: block; width: 100%; height: 100%; border-radius: inherit; box-shadow: 0 2px 8px #0008; pointer-events: none; }

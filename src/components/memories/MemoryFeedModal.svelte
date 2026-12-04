@@ -18,6 +18,7 @@
     showMemoryDebugBadges,
     formatMemoryLocation,
     formatMemoryTimeTag,
+    formatMemoryCaptureTime,
     showMemoryOnMap,
     getFormattedExportFilename,
   } from '$lib/memoriesStore';
@@ -177,6 +178,7 @@
         quality: isVideo ? 95 : (prefs as any).quality || 95,
         embedExif: isVideo ? true : (prefs as any).embedExif ?? true,
         takenAt: mem.takenAt,
+        fallbackTimezone: mem.timezoneOverride,
         latitude: prefs.embedGps && mem.location ? mem.location.latitude : undefined,
         longitude: prefs.embedGps && mem.location ? mem.location.longitude : undefined,
         caption: mem.caption,
@@ -304,9 +306,9 @@
                       {#if timeText}
                         <span
                           class="time-text"
-                          title={memory.isLate
-                            ? (memory.lateExact ? `${memory.lateExact} (${memory.timeFormatted})` : (memory.lateDuration ? `${memory.lateDuration} (${memory.timeFormatted})` : 'Posted late'))
-                            : `Taken at ${memory.timeFormatted}`}
+                          title={`Taken ${formatMemoryCaptureTime(memory)}${memory.isLate
+                            ? ` · ${memory.lateExact || memory.lateDuration || 'Posted late'}`
+                            : ''}`}
                         >
                           {timeText}
                         </span>

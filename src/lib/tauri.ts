@@ -1,3 +1,4 @@
+import { recordActivity } from './stores';
 import { invoke, convertFileSrc, Channel } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { open, save } from '@tauri-apps/plugin-dialog';
@@ -41,7 +42,21 @@ export async function safeInvoke<T>(cmd: string, args?: Record<string, unknown>)
 
 // Archive & Scanning
 export async function scanArchive(path: string): Promise<ArchiveInfo> {
-  return await safeInvoke<ArchiveInfo>('scan_archive', { path });
+  const info = await safeInvoke<ArchiveInfo>('scan_archive', { path });
+  const warnings = [...info.validationErrors, ...info.warnings];
+  recordActivity({
+    type: 'archive',
+    title: path.split(/[\\/]/).filter(Boolean).at(-1) || path,
+    inputPath: path,
+    outputPath: '',
+    durationSecs: 0,
+    status: !info.isValid ? 'error' : warnings.length ? 'warning' : 'success',
+    itemCount: 0,
+    memoriesCount: info.validPostCount,
+    dateRange: formatActivityDateRange(info.earliestDate, info.latestDate),
+    warnings,
+  });
+  return info;
 }
 
 export async function extractZip(zipPath: string, destDir: string): Promise<string> {
@@ -60,17 +75,69 @@ export async function readMediaFileDataUrl(filePath: string): Promise<string> {
 
 export async function exportSingleMemory(opts: ExportSinglePostOptions): Promise<string> {
   const snapshot = { ...opts, photoEdits: opts.photoEdits ?? getPhotoEdits(opts.primaryPath) };
-  return await safeInvoke<string>('export_single_memory', { opts: snapshot });
+  const outputPath = await safeInvoke<string>('export_single_memory', { opts: snapshot });
+  const extension = exportExtension(outputPath);
+  const details = opts.exportType === 'apple_live_photo' ? 'Apple Live Photo (JPG + MOV)'
+    : opts.exportType === 'apple_live_photo_pvt' ? 'Apple Live Photo (PVT)'
+    : opts.exportType === 'motion_photo' ? 'Motion Photo'
+    : extension;
+  recordActivity({
+    type: 'memory-export',
+    title: 'Memory Export',
+    outputPath,
+    inputPath: '',
+    durationSecs: 0,
+    status: 'success',
+    itemCount: 1,
+    dateRange: formatActivityDateRange(opts.takenAt),
+    details,
+  });
+  return outputPath;
 }
 
 export async function exportSelectedMemories(opts: BatchExportOptions): Promise<BatchExportResult> {
   const snapshot = { ...opts, items: opts.items.map(item => ({ ...item, photoEdits: item.photoEdits ?? getPhotoEdits(item.primaryPath) })) };
-  return await safeInvoke<BatchExportResult>('export_selected_memories', { opts: snapshot });
+  const result = await safeInvoke<BatchExportResult>('export_selected_memories', { opts: snapshot });
+  const formats = new Set(result.exportedPaths.map(exportExtension).filter(Boolean));
+  recordBatchExport(result, opts.outputDir, opts.items, [...formats].join(' / '));
+  return result;
 }
 
 export async function exportSelectedMemoriesZip(opts: BatchZipExportOptions): Promise<BatchExportResult> {
   const snapshot = { ...opts, items: opts.items.map(item => ({ ...item, photoEdits: item.photoEdits ?? getPhotoEdits(item.primaryPath) })) };
-  return await safeInvoke<BatchExportResult>('export_selected_memories_zip', { opts: snapshot });
+  const result = await safeInvoke<BatchExportResult>('export_selected_memories_zip', { opts: snapshot });
+  recordBatchExport(result, opts.outputZipPath, opts.items, 'ZIP');
+  return result;
+}
+
+function exportExtension(path: string) {
+  return path.match(/\.([^.\\/]+)$/)?.[1]?.toUpperCase();
+}
+
+function formatActivityDateRange(start?: string, end?: string) {
+  const first = start?.slice(0, 10);
+  const last = end?.slice(0, 10);
+  return first && last && first !== last ? `${first} – ${last}` : first || last;
+}
+
+function recordBatchExport(
+  result: BatchExportResult,
+  outputPath: string,
+  items: BatchExportOptions['items'],
+  format: string,
+) {
+  const dates = items.flatMap((item) => item.takenAt ? [item.takenAt] : []).sort();
+  recordActivity({
+    type: 'memory-export',
+    title: 'Memories Export',
+    outputPath: result.successCount ? outputPath : '',
+    inputPath: '',
+    durationSecs: 0,
+    status: !result.successCount ? 'error' : result.errorCount ? 'warning' : 'success',
+    itemCount: result.successCount,
+    dateRange: formatActivityDateRange(dates[0], dates.at(-1)),
+    details: [format, `${result.successCount} of ${result.totalRequested} memories exported`].filter(Boolean).join(' · '),
+  });
 }
 
 export function inspectPhotoPaths(paths: string[], includeContent = false): Promise<PhotoInspection[]> {
@@ -150,8 +217,8 @@ export async function cancelRecapper(): Promise<void> {
   return await safeInvoke<void>('cancel_recapper');
 }
 
-export async function cancelJob(jobId: string): Promise<boolean> {
-  return await safeInvoke<boolean>('cancel_job', { jobId });
+export async function cancelJob(jobId: string, deleteFiles: boolean): Promise<boolean> {
+  return await safeInvoke<boolean>('cancel_job', { jobId, deleteFiles });
 }
 
 export async function listActiveJobs(): Promise<string[]> {
@@ -237,10 +304,6 @@ export async function getDebugLogs(): Promise<LogEvent[]> {
 
 export async function clearDebugLogs(): Promise<void> {
   return await safeInvoke<void>('clear_debug_logs');
-}
-
-export async function cleanupCancelledOutput(path: string): Promise<void> {
-  return await safeInvoke<void>('cleanup_cancelled_output', { path });
 }
 
 export async function checkHardwareAcceleration(): Promise<HardwareAccelerationInfo> {

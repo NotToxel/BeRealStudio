@@ -9,10 +9,22 @@ use tauri::{AppHandle, Emitter};
 
 use crate::pipeline::types::{LogEvent, LogLevel, ProgressEvent};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Cancellation {
+    KeepOutput,
+    DiscardOutput,
+}
+
+struct Job {
+    abort: Arc<AtomicBool>,
+    cancellation: Option<Cancellation>,
+}
+
+#[derive(Clone)]
 pub struct AppState {
     pub log_buffer: Arc<Mutex<Vec<LogEvent>>>,
     pub abort_flag: Arc<Mutex<bool>>,
-    pub active_jobs: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
+    active_jobs: Arc<Mutex<HashMap<String, Job>>>,
 }
 
 impl AppState {
@@ -27,22 +39,23 @@ impl AppState {
     pub fn register_job(&self, job_id: &str) -> Arc<AtomicBool> {
         let flag = Arc::new(AtomicBool::new(false));
         if let Ok(mut map) = self.active_jobs.lock() {
-            map.insert(job_id.to_string(), flag.clone());
+            map.insert(job_id.to_string(), Job { abort: flag.clone(), cancellation: None });
         }
         flag
     }
 
-    pub fn unregister_job(&self, job_id: &str) {
-        if let Ok(mut map) = self.active_jobs.lock() {
-            map.remove(job_id);
-        }
+    pub fn finish_job(&self, job_id: &str) -> Option<Cancellation> {
+        self.active_jobs.lock().ok()?.remove(job_id)?.cancellation
     }
 
-    pub fn cancel_job(&self, job_id: &str) -> bool {
-        if let Ok(map) = self.active_jobs.lock() {
-            if let Some(flag) = map.get(job_id) {
-                flag.store(true, Ordering::SeqCst);
-                return true;
+    pub fn cancel_job(&self, job_id: &str, cancellation: Cancellation) -> bool {
+        if let Ok(mut map) = self.active_jobs.lock() {
+            if let Some(job) = map.get_mut(job_id) {
+                if job.cancellation.is_none() {
+                    job.cancellation = Some(cancellation);
+                    job.abort.store(true, Ordering::SeqCst);
+                    return true;
+                }
             }
         }
         false
@@ -59,11 +72,6 @@ impl AppState {
     pub fn request_abort(&self) {
         if let Ok(mut flag) = self.abort_flag.lock() {
             *flag = true;
-        }
-        if let Ok(map) = self.active_jobs.lock() {
-            for flag in map.values() {
-                flag.store(true, Ordering::SeqCst);
-            }
         }
     }
 
@@ -181,9 +189,7 @@ impl ProgressEmitter {
 
     pub fn is_aborted(&self) -> bool {
         if let Some(ref jflag) = self.job_abort_flag {
-            if jflag.load(Ordering::SeqCst) {
-                return true;
-            }
+            return jflag.load(Ordering::SeqCst);
         }
         self.abort_flag.lock().map(|f| *f).unwrap_or(false)
     }

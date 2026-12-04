@@ -81,6 +81,7 @@
   function handleDisconnectArchive() {
     closeArchiveMenu();
     explorerData.set(null);
+    lastScannedArchivePath.set('');
   }
 
   function getBasename(path: string): string {
@@ -114,7 +115,7 @@
     const target = path.trim();
     selectedPathInput = target;
     lastScannedArchivePath.set(target);
-    await loadMemories(target);
+    await loadMemories(target, true);
   }
 </script>
 
@@ -125,10 +126,7 @@
   <div class="memories-sticky-header">
     <div class="view-header-bar">
       <div class="header-left">
-        <div class="view-title-pill">
-          <Sparkles size={16} class="text-sky-400" />
-          <span class="title-text">Memories Explorer</span>
-        </div>
+        <h1 class="title-md font-bold">Memories Explorer</h1>
 
         <!-- Segmented View Tabs -->
         <div class="segmented-view-picker">
@@ -509,19 +507,6 @@
     align-items: center;
     gap: 16px;
     flex-wrap: wrap;
-  }
-
-  .view-title-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .title-text {
-    font-size: 20px;
-    font-weight: 800;
-    color: #ffffff;
-    letter-spacing: -0.02em;
   }
 
   /* Segmented Pill Tabs (Memories | Calendar) */

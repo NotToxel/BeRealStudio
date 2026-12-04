@@ -4,9 +4,9 @@
     selectedMemoryIds,
     selectedMemories,
     updateMemoriesTimezone,
-    clearSelection,
   } from '$lib/memoriesStore';
   import { listCommonTimezones } from '$lib/tauri';
+  import { getSystemTimezone, withSystemTimezone } from '$lib/timezones';
   import type { TimezoneOption } from '$lib/types';
   import X from 'lucide-svelte/icons/circle-x';
   import Globe from 'lucide-svelte/icons/globe';
@@ -17,12 +17,20 @@
   export let onClose: () => void;
 
   let timezones: TimezoneOption[] = [];
-  let selectedTz = 'Europe/London';
+  let selectedTz = getSystemTimezone();
   let searchQuery = '';
   let isSaving = false;
 
-  $: count = $selectedMemoryIds.size;
-  $: missingLocCount = $selectedMemories.filter((m) => !m.location).length;
+  $: eligible = $selectedMemories.filter((memory) => !memory.timezone);
+  $: count = eligible.length;
+  $: gpsCount = $selectedMemories.length - count;
+  $: if (isOpen) {
+    const current = eligible[0]?.timezoneOverride;
+    selectedTz = current && eligible.every((memory) => memory.timezoneOverride === current)
+      ? current
+      : getSystemTimezone();
+    searchQuery = '';
+  }
 
   $: filteredTzList = timezones.filter((tz) => {
     if (!searchQuery) return true;
@@ -32,18 +40,14 @@
 
   onMount(async () => {
     try {
-      timezones = await listCommonTimezones();
-      if (timezones.length > 0) {
-        // Default to London or first
-        const hasLondon = timezones.find((t) => t.value === 'Europe/London');
-        selectedTz = hasLondon ? hasLondon.value : timezones[0].value;
-      }
+      timezones = withSystemTimezone(await listCommonTimezones());
     } catch (e) {
       console.error('Failed to load timezones:', e);
     }
   });
 
   function handleApply() {
+    if (!count) return;
     isSaving = true;
     updateMemoriesTimezone($selectedMemoryIds, selectedTz);
     isSaving = false;
@@ -63,9 +67,9 @@
         <div class="header-titles">
           <h2 class="modal-title">Set Capture Timezone</h2>
           <p class="modal-subtitle">
-            Configure timezone attribute for {count} selected {count === 1 ? 'memory' : 'memories'}
-            {#if missingLocCount > 0}
-              ({missingLocCount} missing GPS)
+            {count} selected {count === 1 ? 'photo needs' : 'photos need'} a fallback time zone.
+            {#if gpsCount > 0}
+              {gpsCount} {gpsCount === 1 ? 'photo uses its' : 'photos use their'} GPS time zone.
             {/if}
           </p>
         </div>
@@ -115,7 +119,7 @@
         <button type="button" class="btn-cancel" on:click={onClose}>
           Cancel
         </button>
-        <button type="button" class="btn-apply" on:click={handleApply} disabled={isSaving}>
+        <button type="button" class="btn-apply" on:click={handleApply} disabled={isSaving || !count}>
           <Check size={14} />
           <span>Apply to {count} {count === 1 ? 'Photo' : 'Photos'}</span>
         </button>

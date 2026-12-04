@@ -1,6 +1,10 @@
 <script lang="ts">
+  import { explorerData, memoriesLoadError } from '$lib/memoriesStore';
   import {
+    activeJobs,
+    activityHistory,
     currentView,
+    lastScannedArchivePath,
     activeFeature,
     toolkitConfig,
     recapperConfig,
@@ -11,6 +15,13 @@
   import Film from 'lucide-svelte/icons/film';
   import Calendar from 'lucide-svelte/icons/calendar';
   import ArrowRight from 'lucide-svelte/icons/arrow-right';
+
+
+  $: canResume = Boolean($explorerData || ($lastScannedArchivePath && !$memoriesLoadError));
+  $: runningJobs = $activeJobs.filter((job) => job.status === 'running').length;
+  $: latestExport = $activityHistory.find((item) =>
+    item.type !== 'archive' && item.outputPath && (item.status === 'success' || item.status === 'warning')
+  );
 
   function openToolkit() {
     activeFeature.set('toolkit');
@@ -58,9 +69,17 @@
 </script>
 
 <div class="home-container">
-  <header class="home-intro">
-    <h1>Your BeReal archive<span>.</span></h1>
-    <p>Revisit the everyday moments you captured, from both sides of the camera.</p>
+  <header>
+    <h1>Your BeReal archive</h1>
+    <p>
+      {canResume
+        ? 'Return to your feed, calendar, or map.'
+        : 'Choose your BeReal export ZIP or extracted folder to start browsing.'}
+    </p>
+    <button type="button" class="btn btn-primary archive-action" onclick={openMemories}>
+      {canResume ? 'Resume browsing' : 'Open an archive'}
+      <ArrowRight size={16} aria-hidden="true" />
+    </button>
   </header>
 
   <div class="workflow-list">
@@ -75,17 +94,31 @@
       </button>
     {/each}
   </div>
+
+  {#if runningJobs || latestExport}
+    <section class="home-activity" aria-labelledby="home-activity-title">
+      <div class="activity-heading">
+        <h2 id="home-activity-title" class="title-md">Activity</h2>
+        <button type="button" class="btn btn-ghost btn-sm" onclick={() => currentView.set('activity')}>
+          View Activity
+          <ArrowRight size={14} aria-hidden="true" />
+        </button>
+      </div>
+      {#if runningJobs}
+        <p>{runningJobs} {runningJobs === 1 ? 'job running' : 'jobs running'}</p>
+      {/if}
+      {#if latestExport}
+        <p class="latest-export">Latest export · <strong>{latestExport.title}</strong></p>
+      {/if}
+    </section>
+  {/if}
 </div>
 
 <style>
   .home-container {
     max-width: 840px;
     margin-inline: auto;
-    padding-block: clamp(16px, 6vh, 72px) 32px;
-  }
-
-  .home-intro {
-    margin-bottom: clamp(20px, 4vh, 40px);
+    padding-block: clamp(24px, 9vh, 96px) 32px;
   }
 
   h1 {
@@ -96,19 +129,41 @@
     text-wrap: balance;
   }
 
-  h1 span {
-    color: var(--accent-yellow);
-  }
-
-  .home-intro p {
+  p {
     margin-top: 12px;
-    max-width: 65ch;
     font-size: 15px;
     color: var(--text-secondary);
   }
 
+  .archive-action {
+    margin-top: 22px;
+  }
+
+  .home-activity {
+    margin-top: clamp(32px, 7vh, 64px);
+    padding-top: 16px;
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  .activity-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .latest-export {
+    overflow-wrap: anywhere;
+  }
+
+  strong {
+    color: var(--text-main);
+  }
+
   .workflow-list {
     display: grid;
+    margin-top: clamp(20px, 4vh, 40px);
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-lg);
     background: var(--bg-card);
@@ -185,5 +240,4 @@
   .workflow:focus-visible .workflow-arrow {
     color: var(--workflow-color);
   }
-
 </style>

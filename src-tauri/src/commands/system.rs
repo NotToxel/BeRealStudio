@@ -64,8 +64,18 @@ pub fn list_common_timezones() -> Vec<TimezoneOption> {
 }
 
 #[tauri::command]
-pub async fn cancel_job(job_id: String, state: State<'_, AppState>) -> Result<bool, String> {
-    Ok(state.cancel_job(&job_id))
+pub async fn cancel_job(
+    job_id: String,
+    delete_files: Option<bool>,
+    state: State<'_, AppState>,
+) -> Result<bool, String> {
+    use crate::state::Cancellation;
+    let cancellation = if delete_files.unwrap_or(false) {
+        Cancellation::DiscardOutput
+    } else {
+        Cancellation::KeepOutput
+    };
+    Ok(state.cancel_job(&job_id, cancellation))
 }
 
 #[tauri::command]
@@ -244,34 +254,5 @@ pub async fn check_destination_status(path: String) -> Result<DestinationStatus,
         is_file: false,
         file_count: conflicting_count,
     })
-}
-
-#[tauri::command]
-pub async fn cleanup_cancelled_output(path: String) -> Result<(), String> {
-    let p = std::path::Path::new(&path);
-    if !p.exists() {
-        return Ok(());
-    }
-
-    if p.is_file() {
-        let _ = std::fs::remove_file(p);
-        return Ok(());
-    }
-
-    if p.is_dir() {
-        let singles = p.join("singles");
-        let combined = p.join("combined");
-        let reversed = p.join("combined_reversed");
-        if singles.exists() { let _ = std::fs::remove_dir_all(singles); }
-        if combined.exists() { let _ = std::fs::remove_dir_all(combined); }
-        if reversed.exists() { let _ = std::fs::remove_dir_all(reversed); }
-
-        if let Ok(entries) = std::fs::read_dir(p) {
-            if entries.count() == 0 {
-                let _ = std::fs::remove_dir(p);
-            }
-        }
-    }
-    Ok(())
 }
 

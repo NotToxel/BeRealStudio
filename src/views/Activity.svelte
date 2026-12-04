@@ -1,10 +1,11 @@
 <script lang="ts">
+  import { requestJobCancellation } from '$lib/jobCancellation';
   import NavigationState from '$components/NavigationState.svelte';
   import { slide, fade } from 'svelte/transition';
   import {
     currentView,
     activeJobs,
-    cancelActiveJobById,
+    cancellingJobs,
     removeActiveJob,
     activityHistory,
     clearActivityHistory,
@@ -14,9 +15,11 @@
     liveLogs,
     activeFeature,
   } from '$lib/stores';
-  import { showInFolder, openFile, cancelJob, cancelToolkit, cancelRecapper, cleanupCancelledOutput } from '$lib/tauri';
+  import { showInFolder, openFile, cancelToolkit, cancelRecapper } from '$lib/tauri';
   import Modal from '$components/Modal.svelte';
   import type { ActiveJob } from '$lib/types';
+  import Archive from 'lucide-svelte/icons/archive';
+  import Download from 'lucide-svelte/icons/download';
   import History from 'lucide-svelte/icons/history';
   import FolderOpen from 'lucide-svelte/icons/folder-open';
   import Play from 'lucide-svelte/icons/play';
@@ -39,6 +42,7 @@
   import Layers from 'lucide-svelte/icons/layers';
   import Maximize2 from 'lucide-svelte/icons/maximize-2';
 
+  let cancellationError = '';
   let showClearConfirm = false;
   let expandedLogs: Record<string, boolean> = {};
   let jobToCancel: ActiveJob | null = null;
@@ -97,23 +101,27 @@
     }
   }
 
+  function openHistoryDialog(dialog: HTMLDialogElement) {
+    const trigger = document.activeElement;
+    dialog.showModal();
+    dialog.querySelector('button')?.focus();
+    return {
+      destroy() {
+        dialog.close();
+        if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus();
+      },
+    };
+  }
+
   function handleClearAll() {
     clearActivityHistory();
     showClearConfirm = false;
   }
 
   async function handleCancelSpecificJob(job: ActiveJob) {
+    cancellationError = '';
     if (job.type === 'recapper') {
-      try {
-        await cancelJob(job.id);
-        if (job.outputPath) {
-          await cleanupCancelledOutput(job.outputPath);
-        }
-      } catch (e) {
-        console.warn(`Failed to cancel job ${job.id}:`, e);
-      } finally {
-        cancelActiveJobById(job.id);
-      }
+      cancellationError = await requestJobCancellation(job.id, true);
     } else {
       jobToCancel = job;
       showJobCancelModal = true;
@@ -124,18 +132,8 @@
     if (!jobToCancel) return;
     const job = jobToCancel;
     showJobCancelModal = false;
-    if (!$activeJobs.some(current => current.id === job.id && current.status === 'running')) return;
-    try {
-      await cancelJob(job.id);
-      if (deleteFiles && job.outputPath) {
-        await cleanupCancelledOutput(job.outputPath);
-      }
-    } catch (e) {
-      console.warn(`Failed to cancel toolkit job ${job.id}:`, e);
-    } finally {
-      cancelActiveJobById(job.id);
-      jobToCancel = null;
-    }
+    jobToCancel = null;
+    cancellationError = await requestJobCancellation(job.id, deleteFiles);
   }
 
   async function handleCancelLegacy() {
@@ -169,9 +167,9 @@
       <span>Back to Home</span>
     </button>
     <div class="header-titles">
-      <h1 class="title-md font-bold">Activity &amp; Generation History</h1>
+      <h1 class="title-md font-bold">Activity History</h1>
       <span class="badge badge-sky tabular-nums">
-        {$activityHistory.length} {$activityHistory.length === 1 ? 'Run' : 'Runs'}
+        {$activityHistory.length} {$activityHistory.length === 1 ? 'entry' : 'entries'}
       </span>
     </div>
     {#if $activityHistory.length > 0}
@@ -179,7 +177,7 @@
         type="button"
         class="btn btn-ghost btn-sm text-muted hover:text-red-400"
         on:click={() => (showClearConfirm = true)}
-        title="Clear All Generation History"
+        title="Clear All Activity History"
       >
         <Trash2 size={13} />
         <span>Clear History</span>
@@ -187,27 +185,33 @@
     {/if}
   </div>
 
-  <!-- Clear Confirmation Dialog Modal -->
+  {#if cancellationError}
+    <p class="text-rose-400 text-sm" role="alert">{cancellationError}</p>
+  {/if}
+
   {#if showClearConfirm}
-    <div class="modal-backdrop">
-      <div class="modal-card">
-        <div class="modal-head">
-          <AlertTriangle size={20} class="text-amber-400" />
-          <h3 class="title-sm font-bold text-white">Clear Activity History?</h3>
-        </div>
-        <p class="modal-body text-secondary text-sm">
-          Are you sure you want to clear all generation logs and activity records? Your actual output files on disk will NOT be deleted.
-        </p>
-        <div class="modal-actions">
-          <button type="button" class="btn btn-secondary btn-sm" on:click={() => (showClearConfirm = false)}>
-            Cancel
-          </button>
-          <button type="button" class="btn btn-danger btn-sm" on:click={handleClearAll}>
-            Yes, Clear History
-          </button>
-        </div>
+    <dialog
+      class="clear-history-dialog modal-card"
+      aria-labelledby="clear-history-title"
+      use:openHistoryDialog
+      on:cancel|preventDefault={() => (showClearConfirm = false)}
+    >
+      <div class="modal-head">
+        <AlertTriangle size={20} class="text-amber-400" />
+        <h3 id="clear-history-title" class="title-sm font-bold text-white">Clear Activity History?</h3>
       </div>
-    </div>
+      <p class="modal-body text-secondary text-sm">
+        Clear all activity records? Output files will stay on disk.
+      </p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary btn-sm" on:click={() => (showClearConfirm = false)}>
+          Cancel
+        </button>
+        <button type="button" class="btn btn-danger btn-sm" on:click={handleClearAll}>
+          Yes, Clear History
+        </button>
+      </div>
+    </dialog>
   {/if}
 
   <!-- Active Concurrent Jobs Queue -->
@@ -304,10 +308,11 @@
                 <button
                   type="button"
                   class="btn btn-danger btn-sm"
+                  disabled={$cancellingJobs.has(job.id)}
                   on:click={() => handleCancelSpecificJob(job)}
                 >
                   <XCircle size={13} />
-                  <span>Cancel</span>
+                  <span>{$cancellingJobs.has(job.id) ? 'Cancelling…' : 'Cancel'}</span>
                 </button>
               </div>
             </div>
@@ -416,7 +421,7 @@
               <div class="recent-job-titles">
                 <span class="font-semibold text-white text-sm">{job.title}</span>
                 <span class="text-xs text-muted tabular-nums">
-                  {job.status === 'completed' ? 'Finished successfully' : job.status === 'cancelled' ? 'Cancelled by user' : job.errorMessage || 'Error encountered'} &bull; {getRelativeTime(job.startTime)}
+                  {job.status === 'completed' ? (job.result?.errors.length || job.result?.filesSkipped ? 'Finished with issues' : job.result?.entriesProcessed === 0 ? 'No matching memories' : 'Finished successfully') : job.status === 'cancelled' ? 'Cancelled by user' : job.errorMessage || 'Error encountered'} &bull; {getRelativeTime(job.startTime)}
                 </span>
               </div>
             </div>
@@ -453,9 +458,9 @@
       <div class="empty-icon-circle">
         <History size={28} class="text-secondary" />
       </div>
-      <h2 class="title-sm font-semibold text-white">No Output Generations Yet</h2>
+      <h2 class="title-sm font-semibold text-white">No Activity Yet</h2>
       <p class="empty-desc text-secondary text-sm">
-        Whenever you process photos or generate a recap video, your outputs, timestamps, and quick file links will be logged here.
+        Archive imports, Memories exports, photo processing, and recap videos will appear here.
       </p>
       <div class="empty-actions">
         <button type="button" class="btn btn-accent-yellow btn-sm" on:click={() => currentView.set('toolkit-config')}>
@@ -473,17 +478,21 @@
       <div class="section-header">
         <div class="section-header-left">
           <History size={16} class="text-secondary" />
-          <h2 class="title-sm font-bold text-white">Archived Generation History</h2>
+          <h2 class="title-sm font-bold text-white">History</h2>
         </div>
       </div>
 
-      {#each $activityHistory as item}
+      {#each $activityHistory as item (item.id)}
         <div class="activity-card card">
           <div class="activity-head">
             <div class="type-group">
-              <div class="type-icon {item.type === 'toolkit' ? 'icon-yellow' : 'icon-violet'}">
+              <div class="type-icon {item.type === 'recapper' ? 'icon-violet' : 'icon-yellow'}">
                 {#if item.type === 'toolkit'}
                   <Camera size={16} />
+                {:else if item.type === 'archive'}
+                  <Archive size={16} />
+                {:else if item.type === 'memory-export'}
+                  <Download size={16} />
                 {:else}
                   <Film size={16} />
                 {/if}
@@ -491,9 +500,9 @@
               <div class="type-titles">
                 <div class="flex items-center gap-2 flex-wrap">
                   <span class="activity-title font-semibold text-white">{item.title}</span>
-                  {#if item.memoriesCount}
+                  {#if item.memoriesCount !== undefined}
                     <span class="badge badge-yellow tabular-nums text-xs">
-                      <Camera size={11} /> {item.memoriesCount} Memories
+                      <Camera size={11} /> {item.memoriesCount} {item.memoriesCount === 1 ? 'Memory' : 'Memories'}
                     </span>
                   {/if}
                   {#if item.dateRange}
@@ -511,13 +520,28 @@
             </div>
 
             <div class="head-right">
-              {#if item.status === 'cancelled'}
+              {#if item.status === 'warning'}
+                <span class="badge badge-yellow">
+                  {item.type === 'archive' ? 'Archive has warnings' : 'Finished with issues'}
+                </span>
+              {:else if item.status === 'cancelled'}
                 <span class="badge badge-error tabular-nums">
                   <XCircle size={11} /> Cancelled
                 </span>
+              {:else if item.status === 'error'}
+                <span class="badge badge-error">
+                  {item.type === 'archive' ? 'Validation failed' : 'Failed'}
+                </span>
               {:else}
                 <span class="badge badge-success tabular-nums">
-                  <CheckCircle size={11} /> {item.itemCount} {item.itemCount === 1 ? 'Item' : 'Items'}
+                  <CheckCircle size={11} />
+                  {#if item.type === 'archive'}
+                    Archive validated
+                  {:else if item.type === 'memory-export'}
+                    Exported
+                  {:else}
+                    Saved
+                  {/if}
                 </span>
               {/if}
               <button
@@ -537,22 +561,32 @@
             </div>
           {/if}
 
-          <!-- Paths & Quick Open Links -->
-          <div class="paths-box">
-            <div class="path-row">
-              <span class="path-label">Output:</span>
-              <span class="path-val tabular-nums" title={item.outputPath}>{item.outputPath}</span>
-            </div>
-            {#if item.inputPath}
-              <div class="path-row">
-                <span class="path-label">Source:</span>
-                <span class="path-val tabular-nums text-muted" title={item.inputPath}>{item.inputPath}</span>
-              </div>
-            {/if}
-          </div>
+          {#if item.warnings?.length}
+            <ul class="activity-details activity-warnings text-xs text-secondary">
+              {#each item.warnings as warning}
+                <li>{warning}</li>
+              {/each}
+            </ul>
+          {/if}
 
-          <!-- Quick Action Buttons -->
-          {#if item.status !== 'cancelled' && item.itemCount > 0}
+          {#if item.outputPath || item.inputPath}
+            <div class="paths-box">
+              {#if item.outputPath}
+                <div class="path-row">
+                  <span class="path-label">Output:</span>
+                  <span class="path-val tabular-nums" title={item.outputPath}>{item.outputPath}</span>
+                </div>
+              {/if}
+              {#if item.inputPath}
+                <div class="path-row">
+                  <span class="path-label">Source:</span>
+                  <span class="path-val tabular-nums text-muted" title={item.inputPath}>{item.inputPath}</span>
+                </div>
+              {/if}
+            </div>
+          {/if}
+
+          {#if item.outputPath && item.itemCount > 0}
             <div class="card-actions">
               <button
                 type="button"
@@ -560,10 +594,10 @@
                 on:click={() => handleOpen(item.outputPath)}
               >
                 <FolderOpen size={13} />
-                <span>Show in File Explorer</span>
+                <span>Show in Folder</span>
               </button>
 
-              {#if item.type === 'recapper' || item.outputPath.endsWith('.mp4')}
+              {#if item.type === 'recapper' || item.outputPath.toLowerCase().endsWith('.mp4')}
                 <button
                   type="button"
                   class="btn btn-accent-violet btn-sm"
@@ -573,12 +607,6 @@
                   <span>Play Video Directly</span>
                 </button>
               {/if}
-            </div>
-          {:else if item.status === 'cancelled'}
-            <div class="card-actions">
-              <span class="text-xs text-muted tabular-nums">
-                Cancelled by user &bull; Output files cleaned up
-              </span>
             </div>
           {/if}
         </div>
@@ -596,7 +624,7 @@
 
     <div class="py-2 flex flex-col gap-3">
       <p class="text-secondary text-sm">
-        This operation will be stopped immediately. What would you like to do with the files that have already been generated in the output folder?
+        After processing stops, choose whether to keep the files generated by this job.
       </p>
       {#if jobToCancel}
         <div class="p-2 bg-black/40 border border-white/10 rounded tabular-nums text-xs text-muted break-all">
@@ -667,7 +695,7 @@
   }
 
   .empty-desc {
-    max-width: 440px;
+    max-width: min(440px, calc(100vw - 32px));
     line-height: 1.5;
   }
 
@@ -780,6 +808,12 @@
     border-radius: var(--radius-sm);
     border: 1px solid rgba(255, 255, 255, 0.03);
     width: fit-content;
+  }
+
+  .activity-warnings {
+    list-style: disc;
+    padding-inline-start: 24px;
+    overflow-wrap: anywhere;
   }
 
   .paths-box {
@@ -1142,16 +1176,15 @@
   }
 
   /* Modal Backdrop */
-  .modal-backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.7);
+  .clear-history-dialog {
+    width: min(460px, calc(100vw - 32px));
+    margin: auto;
+    color: var(--text-primary);
+  }
+
+  .clear-history-dialog::backdrop {
+    background: rgb(0 0 0 / 72%);
     backdrop-filter: blur(8px);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: 999;
-    padding: 20px;
   }
 
   .modal-card {
@@ -1159,7 +1192,7 @@
     border: 1px solid var(--border-medium);
     border-radius: var(--radius-lg);
     padding: 24px;
-    max-width: 440px;
+    max-width: min(440px, calc(100vw - 32px));
     width: 100%;
     display: flex;
     flex-direction: column;

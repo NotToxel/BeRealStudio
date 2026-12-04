@@ -11,7 +11,7 @@ export type ViewMode =
 
 export interface ActivityRecord {
   id: string;
-  type: 'toolkit' | 'recapper';
+  type: 'toolkit' | 'recapper' | 'archive' | 'memory-export';
   title: string;
   timestamp: string;
   outputPath: string;
@@ -22,6 +22,7 @@ export interface ActivityRecord {
   memoriesCount?: number;
   dateRange?: string;
   details?: string;
+  warnings?: string[];
 }
 
 export type MediaFilter = 'All' | 'PhotosOnly' | 'VideosOnly';
@@ -300,6 +301,7 @@ export interface ExplorerMemory {
   btsPath?: string;
   isVideo: boolean;
   timezone?: string;
+  timezoneOverride?: string;
   width?: number;
   height?: number;
   rawJson?: string;

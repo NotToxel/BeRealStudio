@@ -14,7 +14,6 @@
     openBatchTimezone,
     closeBatchTimezone,
   } from '$lib/memoriesStore';
-  import { currentView, recapperConfig } from '$lib/stores';
   import BatchExportModal from '$components/memories/BatchExportModal.svelte';
   import BatchTimezoneModal from '$components/memories/BatchTimezoneModal.svelte';
 
@@ -98,7 +97,7 @@
         type="button"
         class="dock-btn btn-secondary"
         on:click={handleSetTimezone}
-        title="Assign capture timezone to selected photos lacking GPS or needing correction"
+        title="Set a fallback time zone for photos without a GPS-derived zone"
       >
         <Globe size={13} class="text-amber-400" />
         <span>Timezone</span>
@@ -141,11 +140,13 @@
 {/if}
 
 <!-- Modals mounted for Dock triggers -->
-<BatchExportModal
-  isOpen={$isBatchExportModalOpen}
-  onClose={() => closeBatchExport()}
-  defaultAsZip={$isBatchZipExport}
-/>
+{#if $isBatchExportModalOpen}
+  <BatchExportModal
+    isOpen
+    onClose={closeBatchExport}
+    defaultAsZip={$isBatchZipExport}
+  />
+{/if}
 
 <BatchTimezoneModal
   isOpen={$isBatchTimezoneModalOpen}

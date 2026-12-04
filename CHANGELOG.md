@@ -2,6 +2,16 @@
 
 This page highlights changes people will notice when using BeReal Studio. For the full story behind a release, see its [release notes](docs/releases/).
 
+## 2.8.0 — Photo corrections, archive reopening & export activity
+
+- Rotate either camera in a still photo, adjust the composition, and review locally generated orientation suggestions. Photo edits carry through supported exports.
+- Reopen previously indexed archives faster, with automatic index refresh when a ZIP is replaced.
+- Restore views and dialogs with Back and Forward, and export or import app preferences in Settings.
+- Follow running jobs on Home and find completed outputs and warnings in Activity. Choose whether to keep generated files when cancelling a Photo Toolkit job.
+- Recap font sizes, timezone choices, and Memories selection controls are easier to use.
+
+[Read the complete v2.8.0 release notes](docs/releases/v2.8.0.md) · [See all changes since v2.6.0](https://github.com/NotToxel/BeRealStudio/compare/v2.6.0...v2.8.0)
+
 ## 2.7.1 — Multi-selection, parallel batch export & local timezone attribution
 
 ### Select and export memories in bulk

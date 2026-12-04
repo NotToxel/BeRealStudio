@@ -1,7 +1,8 @@
 import { navigation } from './navigation';
+import { getSystemTimezone } from './timezones';
 import { writable, derived, get } from 'svelte/store';
 import type { ExplorerData, ExplorerMemory, ExplorerFilterState, PipCorner } from './types';
-import { loadExplorerMemories, readMediaFileDataUrl, convertFileSrc, isTauri } from './tauri';
+import { loadExplorerMemories, scanArchive, readMediaFileDataUrl, convertFileSrc, isTauri } from './tauri';
 import { lastScannedArchivePath, currentArchive } from './stores';
 
 export const initialFilterState: ExplorerFilterState = {
@@ -382,11 +383,19 @@ export function clearSelection() {
 
 // Batch update timezone override on in-memory explorer data
 export function updateMemoriesTimezone(ids: Set<string>, timezone: string) {
+  const clock = new Intl.DateTimeFormat('en-GB', {
+    timeZone: timezone,
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  });
   explorerData.update((data) => {
     if (!data) return data;
     const memories = data.memories.map((m) => {
-      if (ids.has(m.id)) {
-        return { ...m, timezone };
+      if (ids.has(m.id) && !m.timezone) {
+        const takenAt = new Date(m.takenAt);
+        const timeFormatted = Number.isNaN(takenAt.getTime()) ? m.timeFormatted : clock.format(takenAt);
+        return { ...m, timezoneOverride: timezone, timeFormatted };
       }
       return m;
     });
@@ -587,7 +596,7 @@ export const memoriesByDate = derived(filteredMemories, ($memories) => {
 /**
  * Load memories from the given path (or fallback to last scanned path).
  */
-export async function loadMemories(path?: string): Promise<boolean> {
+export async function loadMemories(path?: string, recordImport = false): Promise<boolean> {
   const targetPath = path || get(lastScannedArchivePath);
   if (!targetPath) {
     memoriesLoadError.set('No BeReal archive or folder selected.');
@@ -615,6 +624,9 @@ export async function loadMemories(path?: string): Promise<boolean> {
     const data = await loadExplorerMemories(targetPath);
     memoriesLoadProgress.set({ percentage: 100, stage: 'Memories loaded!' });
     explorerData.set(data);
+    if (path && recordImport) {
+      void scanArchive(targetPath).catch((error) => console.warn('Could not validate imported archive:', error));
+    }
 
     // Default calendar month to latest month in dataset
     if (data.uniqueMonths.length > 0) {
@@ -741,16 +753,10 @@ export function openContextMenu(e: MouseEvent, memory: ExplorerMemory) {
   e.preventDefault();
   e.stopPropagation();
 
-  // Clamp coordinates to viewport dimensions
-  const menuWidth = 230;
-  const menuHeight = 280;
-  const x = Math.min(e.clientX, window.innerWidth - menuWidth - 10);
-  const y = Math.min(e.clientY, window.innerHeight - menuHeight - 10);
-
   contextMenuState.set({
     isOpen: true,
-    x: Math.max(10, x),
-    y: Math.max(10, y),
+    x: e.clientX,
+    y: e.clientY,
     memory,
   });
 }
@@ -1090,12 +1096,13 @@ export function closeBatchTimezone() {
  */
 export function getMemoryFilenamePrefix(memory: ExplorerMemory): string {
   // If memory has an explicit timezone override or custom timezone set, localize using Intl
-  if (memory.timezone) {
+  const timezone = memory.timezoneOverride ?? memory.timezone;
+  if (timezone) {
     try {
       const d = new Date(memory.takenAt);
       if (!isNaN(d.getTime())) {
         const formatter = new Intl.DateTimeFormat('en-CA', {
-          timeZone: memory.timezone,
+          timeZone: timezone,
           year: 'numeric',
           month: '2-digit',
           day: '2-digit',
@@ -1139,6 +1146,28 @@ export function getMemoryFilenamePrefix(memory: ExplorerMemory): string {
   const d = String(memory.day || 1).padStart(2, '0');
   const time = (memory.timeFormatted || '12:00').replace(':', '-');
   return `${y}-${m}-${d}T${time}-00`;
+}
+
+export function formatMemoryCaptureTime(memory: ExplorerMemory): string {
+  const timezone = memory.timezoneOverride ?? memory.timezone ?? getSystemTimezone();
+  const takenAt = new Date(memory.takenAt);
+  if (Number.isNaN(takenAt.getTime())) return timezone;
+
+  try {
+    const formatter = new Intl.DateTimeFormat(undefined, {
+      timeZone: timezone,
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      timeZoneName: 'longOffset',
+    });
+    return `${formatter.format(takenAt)} (${timezone})`;
+  } catch {
+    return `${memory.timeFormatted} (${timezone})`;
+  }
 }
 
 /**

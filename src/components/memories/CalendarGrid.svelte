@@ -15,7 +15,6 @@
     showMemoryDebugBadges,
     memoryHeaderSettings,
     selectedMemoryIds,
-    lastSelectedMemoryId,
     selectedCount,
     lastSelectedCalendarDate,
     toggleMemorySelection,
@@ -270,40 +269,6 @@
       selectCalendarDateRange(dateStr, isFiltering ? $memoriesByDate : ($memoriesByDate.size > 0 ? $memoriesByDate : $rawMemoriesByDate), isFiltering ? undefined : $rawMemoriesByDate);
     } else {
       toggleDateSelection(dateStr, posts);
-    }
-  }
-
-  function handleDayContextMenu(dateStr: string, primaryPost: any, targetPosts: any[], e: MouseEvent) {
-    e.preventDefault();
-    e.stopPropagation();
-
-    if (!targetPosts || targetPosts.length === 0) {
-      if (primaryPost) openContextMenu(e, primaryPost);
-      return;
-    }
-
-    if (e.shiftKey) {
-      selectCalendarDateRange(dateStr, isFiltering ? $memoriesByDate : ($memoriesByDate.size > 0 ? $memoriesByDate : $rawMemoriesByDate), isFiltering ? undefined : $rawMemoriesByDate);
-    } else if (e.ctrlKey || e.metaKey) {
-      toggleDateSelection(dateStr, targetPosts);
-    } else {
-      // If none of this day's posts are selected, select all target posts on this day!
-      const anySelected = targetPosts.some((m) => $selectedMemoryIds.has(m.id));
-      if (!anySelected) {
-        selectedMemoryIds.update((ids) => {
-          const next = new Set(ids);
-          for (const m of targetPosts) next.add(m.id);
-          return next;
-        });
-        lastSelectedCalendarDate.set(dateStr);
-        if (targetPosts.length > 0) {
-          lastSelectedMemoryId.set(targetPosts[0].id);
-        }
-      }
-    }
-
-    if (primaryPost) {
-      openContextMenu(e, primaryPost);
     }
   }
 
@@ -581,7 +546,7 @@
           on:mouseenter={() => { if (hasRawPost) hoveredDateStr = dateStr; }}
           on:mouseleave={() => { if (hoveredDateStr === dateStr) hoveredDateStr = null; }}
           on:click={(e) => hasRawPost && primaryPost && handleDayCardClick(dayNum, primaryPost, targetPosts, dateStr, e)}
-          on:contextmenu={(e) => hasRawPost && primaryPost && handleDayContextMenu(dateStr, primaryPost, targetPosts, e)}
+          on:contextmenu={(e) => hasRawPost && primaryPost && openContextMenu(e, primaryPost)}
           on:keydown={(e) => hasRawPost && primaryPost && (e.key === 'Enter' || e.key === ' ') && handleDayCardClick(dayNum, primaryPost, targetPosts, dateStr, e as any)}
           aria-label={hasRawPost && primaryPost ? `BeReal from ${primaryPost.dateFormatted}, ${isOnTime ? 'On Time' : 'Late'}` : `Day ${dayNum}`}
         >

@@ -63,7 +63,8 @@
   let measuredAspect: number | undefined;
   $: edits = $savedPhotoEdits && $activePhotoArchive && primarySrc ? getPhotoEdits(primarySrc) : { primaryRotation: 0, secondaryRotation: 0, frame: 'auto' as const };
   $: if (primarySrc && $savedPhotoEdits) pipCorner = getPhotoEdits(primarySrc).pipCorner || 'top-left';
-  $: photoMode = !isBaseVideo && !isPipVideo && !isPlayingBts;
+  $: isPhotoPair = !isBaseVideo && !isPipVideo;
+  $: photoMode = isPhotoPair && !isPlayingBts;
   $: photoSwapped = swapped && !!secondarySrc;
   $: displayEdits = photoSwapped ? { ...edits, primaryRotation: edits.secondaryRotation, secondaryRotation: edits.primaryRotation, pipCorner } : { ...edits, pipCorner };
   $: sourceAspect = photoSwapped ? undefined : primaryAspect;
@@ -451,6 +452,8 @@
   let canvasWrapEl: HTMLElement | null = null;
   let firstCanvasClick = -Infinity;
   let animateZoom = false;
+  $: mediaTransform = zoomLevel > 1.01 ? `translate3d(${panX}px, ${panY}px, 0) scale(${zoomLevel})` : undefined;
+  $: showFrameActions = interactive && size === 'lg' && !!(btsSrc || (photoMode && secondarySrc));
 
   // Reset zoom on media or perspective switch
   $: {
@@ -605,7 +608,7 @@
   class="bereal-frame-container size-{size}"
   class:interactive
   class:is-hovered={isHovered}
-  style={photoMode ? `aspect-ratio: ${photoAspect};` : ''}
+  style:aspect-ratio={isPhotoPair ? photoAspect : undefined}
   on:mouseenter={handleMouseEnter}
   on:mouseleave={handleMouseLeave}
   role="region"
@@ -620,7 +623,8 @@
     class:is-panning={isPanning}
     class:animate-zoom={animateZoom}
     role="presentation"
-    style={zoomLevel > 1.01 ? `transform: translate3d(${panX}px, ${panY}px, 0) scale(${zoomLevel}); transform-origin: center center; will-change: transform; cursor: ${isPanning ? 'grabbing' : 'grab'};` : ''}
+    style:transform={photoMode ? undefined : mediaTransform}
+    style:cursor={mediaTransform ? (isPanning ? 'grabbing' : 'grab') : undefined}
     on:wheel={handleWheelZoom}
     on:dblclick={handleDoubleClickZoom}
     on:pointerdown={handlePanPointerDown}
@@ -665,7 +669,7 @@
         <track kind="captions" />
       </video>
     {:else if photoMode && primarySrc}
-      <PhotoPreview primaryPath={(photoSwapped ? secondarySrc : primarySrc) || primarySrc} secondaryPath={secondarySrc ? (photoSwapped ? primarySrc : secondarySrc) : undefined} edits={displayEdits} native={false} maxSize={size === 'lg' ? 900 : size === 'md' ? 400 : 200} {alt} expectedAspect={expectedPhotoAspect} onInsetClick={interactive || allowPreviewSwap ? toggleSwap : undefined} onInsetMove={interactive ? (corner) => pipCorner = corner : undefined} on:dimensions={(event) => measuredAspect = event.detail.width / event.detail.height} />
+      <PhotoPreview primaryPath={(photoSwapped ? secondarySrc : primarySrc) || primarySrc} secondaryPath={secondarySrc ? (photoSwapped ? primarySrc : secondarySrc) : undefined} edits={displayEdits} native={false} maxSize={size === 'lg' ? 900 : size === 'md' ? 400 : 200} {alt} expectedAspect={expectedPhotoAspect} separateInset={size === 'lg'} {mediaTransform} {animateZoom} onInsetClick={interactive || allowPreviewSwap ? toggleSwap : undefined} onInsetMove={interactive ? (corner) => pipCorner = corner : undefined} on:dimensions={(event) => measuredAspect = event.detail.width / event.detail.height} />
     {:else if largeImage}
       <img
         src={largeImage}
@@ -876,11 +880,10 @@
       </div>
     {/if}
 
-    {#if interactive && size === 'lg' && (btsSrc || (photoMode && secondarySrc))}
+    {#if showFrameActions}
       <div
         class="frame-actions"
-        class:above-playback={hasVideoContent}
-        class:above-zoom={zoomLevel > 1.01}
+        class:above-playback={hasVideoContent || !!btsSrc}
       >
         {#if photoMode && secondarySrc}
           <button
@@ -968,7 +971,7 @@
 
     <!-- Interactive Floating Zoom Toolbar (Only shown when zoomed in) -->
     {#if zoomLevel > 1.01}
-      <div class="zoom-floating-controls is-zoomed">
+      <div class="zoom-floating-controls is-zoomed" class:above-actions={showFrameActions}>
         <button
           type="button"
           class="zoom-btn"
@@ -1062,10 +1065,6 @@
 
   .frame-actions.above-playback {
     bottom: 48px;
-  }
-
-  .frame-actions.above-zoom {
-    bottom: 84px;
   }
 
   .photo-corner-control {
@@ -1741,6 +1740,10 @@
 
   .size-lg .zoom-floating-controls {
     bottom: 44px;
+  }
+
+  .size-lg .zoom-floating-controls.above-actions {
+    bottom: 88px;
   }
 
   .playback-play-btn,

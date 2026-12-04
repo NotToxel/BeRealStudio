@@ -30,33 +30,19 @@ use crate::{
 /// Main Tauri command: run the photo toolkit processing pipeline.
 #[tauri::command]
 pub async fn start_toolkit(
-    config: ToolkitConfig,
+    mut config: ToolkitConfig,
     job_id: Option<String>,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<ProcessingResult, String> {
-    let log_buf = state.log_buffer.clone();
-    let abort_flag = state.abort_flag.clone();
-
-    let (emitter, jid_clean) = if let Some(jid) = job_id {
-        let job_flag = state.register_job(&jid);
-        let em = ProgressEmitter::with_job(app.clone(), log_buf, abort_flag, job_flag, jid.clone(), "toolkit");
-        (em, Some(jid))
-    } else {
-        state.clear_abort();
-        let em = ProgressEmitter::new(app.clone(), log_buf, abort_flag, "toolkit");
-        (em, None)
-    };
-
-    let res = tauri::async_runtime::spawn_blocking(move || run_toolkit(config, emitter))
-        .await
-        .map_err(|e| format!("Task execution failed: {}", e))?;
-
-    if let Some(ref jid) = jid_clean {
-        state.unregister_job(jid);
-    }
-
-    res.map_err(|e| e.to_string())
+    let destination = config.output_path.clone();
+    crate::job_output::run(
+        app, state.inner().clone(), job_id, "toolkit", destination, true,
+        move |output_path, emitter| {
+            config.output_path = output_path;
+            run_toolkit(config, emitter)
+        },
+    ).await
 }
 
 /// Check whether running this toolkit export will actually overwrite any existing files on disk.

@@ -1,8 +1,10 @@
 <script lang="ts">
+  import { normalizeRecapFontSize } from '$lib/recapFontSize';
   import { onDestroy, onMount } from 'svelte';
   import { currentView, toolkitConfig, recapperConfig, activityHistory, processingSettingsSaveStatus, registerNativeActivitySync } from '$lib/stores';
   import { isTauri, loadSettings, saveSettings, detectFfmpeg, loadActivityHistory, saveActivityHistory, clearNativeActivityHistory } from '$lib/tauri';
   import NavigationScope from '$components/NavigationScope.svelte';
+  import ViewLoading from '$components/ViewLoading.svelte';
   import Home from '../views/Home.svelte';
 
   const viewLoaders = {
@@ -16,6 +18,15 @@
   };
 
   type DeferredView = keyof typeof viewLoaders;
+  const viewLabels: Record<DeferredView, string> = {
+    'toolkit-config': 'Photos',
+    'recapper-config': 'Recap',
+    processing: 'Processing',
+    complete: 'Results',
+    activity: 'Activity',
+    settings: 'Settings',
+    about: 'About',
+  };
   type ViewComponent = Awaited<ReturnType<(typeof viewLoaders)[DeferredView]>>['default'];
   const loadedViews: Partial<Record<DeferredView, ViewComponent>> = {};
 
@@ -91,7 +102,7 @@
       if (cached) {
         const parsed = JSON.parse(cached);
         if (parsed.toolkit) toolkitConfig.update((c) => ({ ...c, ...parsed.toolkit }));
-        if (parsed.recapper) recapperConfig.update((c) => ({ ...c, ...parsed.recapper }));
+        if (parsed.recapper) recapperConfig.update((c) => ({ ...c, ...parsed.recapper, fontSize: normalizeRecapFontSize(parsed.recapper.fontSize ?? c.fontSize) }));
       }
     } catch {}
 
@@ -106,7 +117,7 @@
           toolkitConfig.update((current) => ({ ...current, ...savedSettings.toolkit }));
         }
         if (savedSettings.recapper) {
-          recapperConfig.update((current) => ({ ...current, ...savedSettings.recapper }));
+          recapperConfig.update((current) => ({ ...current, ...savedSettings.recapper, fontSize: normalizeRecapFontSize(savedSettings.recapper.fontSize ?? current.fontSize) }));
         }
       }
     } catch (e) {
@@ -169,7 +180,7 @@
   <div class="retained-view-stage" class:is-active={$currentView === 'memories'} aria-hidden={$currentView !== 'memories'} inert={$currentView !== 'memories'}>
     <NavigationScope name="memories">
       {#await memoriesView}
-        <p class="view-status" role="status">Loading Memories…</p>
+        <ViewLoading name="Memories" />
       {:then view}
         <svelte:component this={view.default} />
       {:catch}
@@ -188,7 +199,7 @@
         <svelte:component this={loadedViews[$currentView]} />
       {:else}
         {#await loadView($currentView)}
-          <p class="view-status" role="status">Loading view…</p>
+          <ViewLoading name={viewLabels[$currentView]} />
         {:then component}
           <svelte:component this={component} />
         {:catch}

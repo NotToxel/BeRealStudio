@@ -32,7 +32,7 @@
 </script>
 
 <div class="stepper-component accent-{accentColor}">
-  <span class="label">{label}</span>
+  <span class="label" aria-hidden="true">{label}</span>
 
   <div class="controls-row">
     {#if presets.length > 0}
@@ -55,7 +55,7 @@
         type="button"
         class="btn-step"
         on:click={decrement}
-        title="Decrease Value"
+        aria-label="Decrease {label}"
         disabled={value <= min}
       >
         <Minus size={11} />
@@ -64,6 +64,7 @@
       <div class="input-wrap">
         <input
           type="number"
+          aria-label={label}
           class="num-input tabular-nums"
           bind:value
           {min}
@@ -81,7 +82,7 @@
         type="button"
         class="btn-step"
         on:click={increment}
-        title="Increase Value"
+        aria-label="Increase {label}"
         disabled={value >= max}
       >
         <Plus size={11} />
