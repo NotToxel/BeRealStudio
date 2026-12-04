@@ -65,7 +65,7 @@
     <div class="stage-info">
       <div class="title-row">
         <span class="stage-name">{stageLabel(stage)}</span>
-        <span class="badge badge-yellow stage-pill font-mono">{stage}</span>
+        <span class="badge badge-yellow stage-pill tabular-nums">{stage}</span>
       </div>
       {#if currentFile}
         <span class="file-name" title={currentFile}>{currentFile}</span>
@@ -75,7 +75,7 @@
       {#if total > 0}
         <span class="fraction">{current} / {total} items</span>
       {/if}
-      <span class="percent font-mono">{percentage.toFixed(2)}%</span>
+      <span class="percent tabular-nums">{percentage.toFixed(2)}%</span>
     </div>
   </div>
 
@@ -110,7 +110,7 @@
             <span class="stage-step-name">{st.name}</span>
           </div>
 
-          <span class="stage-pct-label font-mono">
+          <span class="stage-pct-label tabular-nums">
             {stageProgress.toFixed(1)}%
           </span>
         </div>
@@ -171,7 +171,7 @@
 
   .file-name {
     font-size: 12px;
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     color: var(--text-muted);
     max-width: 420px;
     overflow: hidden;
@@ -189,14 +189,14 @@
   .fraction {
     font-size: 13px;
     color: var(--text-secondary);
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
   }
 
   .percent {
     font-size: 22px;
     font-weight: 800;
     color: #ffe600;
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     text-shadow: 0 0 16px rgba(255, 230, 0, 0.4);
   }
 

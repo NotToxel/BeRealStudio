@@ -212,6 +212,7 @@
         <!-- Config Body -->
         <div class="modal-body custom-thick-scrollbar">
           <!-- Target Mode Tabs -->
+          <p class="saved-orientation-note">Still-photo exports use each memory’s saved camera rotations, frame and inset corner. The corner below is the default for memories without a saved placement. Motion and Live Photos keep their original layout to match the video.</p>
           <div class="config-section">
             <span class="section-label">Export Destination Format</span>
             <div class="target-mode-tabs">
@@ -244,7 +245,7 @@
             <div class="path-picker-row">
               <input
                 type="text"
-                class="path-input font-mono"
+                class="path-input tabular-nums"
                 readonly
                 placeholder={outputMode === 'zip' ? 'Click Choose to pick .zip save location...' : 'Click Choose to select destination directory...'}
                 value={outputMode === 'zip' ? outputZipPath : outputFolder}
@@ -433,6 +434,7 @@
 {/if}
 
 <style>
+  .saved-orientation-note { color: var(--text-secondary); font-size: 12px; line-height: 1.6; margin-bottom: 20px; }
   .modal-backdrop {
     position: fixed;
     inset: 0;

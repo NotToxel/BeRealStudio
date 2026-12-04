@@ -1,4 +1,5 @@
 <script lang="ts">
+  import NavigationState from '$components/NavigationState.svelte';
   import { slide } from 'svelte/transition';
   import type { LocationRule } from '$lib/types';
   import { openUrl } from '$lib/tauri';
@@ -188,6 +189,8 @@
   }
 </script>
 
+<NavigationState name="location-rules" bind:value={isExpanded} initial={false} layer={true} />
+
 <div class="rule-editor card">
   <!-- Collapsible Header -->
   <button
@@ -200,9 +203,9 @@
       <MapPin size={15} class="text-sky-400" />
       <span class="title-sm font-semibold">Advanced Location Formatting Rules</span>
       {#if matchRules.length > 0}
-        <span class="badge badge-sky font-mono">{matchRules.length} custom rule{matchRules.length > 1 ? 's' : ''}</span>
+        <span class="badge badge-sky tabular-nums">{matchRules.length} custom rule{matchRules.length > 1 ? 's' : ''}</span>
       {:else}
-        <span class="badge badge-neutral font-mono">Default fallback only</span>
+        <span class="badge badge-neutral tabular-nums">Default fallback only</span>
       {/if}
     </div>
 
@@ -324,7 +327,7 @@
 
               <input
                 type="text"
-                class="input-text input-val font-mono"
+                class="input-text input-val tabular-nums"
                 list={field === 'country_code' ? 'iso-country-codes' : undefined}
                 value={val}
                 placeholder={field === 'country_code'
@@ -352,7 +355,7 @@
                 <input
                   id="format-{idx}"
                   type="text"
-                  class="input-text input-format font-mono"
+                  class="input-text input-format tabular-nums"
                   bind:value={rule.format}
                   placeholder="{'{city}, {state}'}"
                 />
@@ -378,7 +381,7 @@
             <div class="preview-line">
               <Sparkles size={11} class="text-sky-400" />
               <span class="preview-label">Sample result ({sampleData.city}, {sampleData.country_code.toUpperCase()}):</span>
-              <span class="preview-value font-mono">{simulateFormatting(rule)}</span>
+              <span class="preview-value tabular-nums">{simulateFormatting(rule)}</span>
             </div>
           </div>
         {/each}
@@ -399,7 +402,7 @@
               <input
                 id="format-default"
                 type="text"
-                class="input-text input-format font-mono"
+                class="input-text input-format tabular-nums"
                 bind:value={defaultRule.format}
                 placeholder="{'{city}, {country}'}"
               />
@@ -423,7 +426,7 @@
           <div class="preview-line">
             <Sparkles size={11} class="text-sky-400" />
             <span class="preview-label">Sample result (fallback):</span>
-            <span class="preview-value font-mono">{simulateFormatting(defaultRule)}</span>
+            <span class="preview-value tabular-nums">{simulateFormatting(defaultRule)}</span>
           </div>
         </div>
       </div>
@@ -569,7 +572,7 @@
     background: #181822;
     padding: 1px 4px;
     border-radius: 3px;
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     color: #38bdf8;
   }
 
@@ -790,7 +793,7 @@
   .token-pill {
     padding: 2px 6px;
     font-size: 10.5px;
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     color: var(--text-secondary);
     background: #181822;
     border: 1px solid var(--border-subtle);

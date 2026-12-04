@@ -34,7 +34,7 @@
   let isDraggingScrubber = false;
   let scrollHideTimer: any = null;
   let scrollThumbTopPercent = 0;
-  let monthPositions: { key: string; title: string; topPercent: number; offsetTop: number }[] = [];
+  $: activeScrubIndex = Math.max(0, monthGroups.findIndex((group) => group.key === activeScrubKey));
 
   interface MonthGroup {
     key: string;
@@ -77,10 +77,10 @@
     calcPositionsTimer = setTimeout(() => {
       if (typeof requestAnimationFrame !== 'undefined') {
         requestAnimationFrame(() => {
-          calculateMonthPositions();
+          updateActiveMonth();
         });
       } else {
-        calculateMonthPositions();
+        updateActiveMonth();
       }
     }, 60);
   }
@@ -178,31 +178,6 @@
       isShiftHeld = false;
       hoveredMemoryId = null;
     }
-  }
-
-  function calculateMonthPositions() {
-    if (!scrollContainer) return;
-    const { scrollHeight, clientHeight } = scrollContainer;
-    const maxScroll = Math.max(1, scrollHeight - clientHeight);
-
-    const positions: { key: string; title: string; topPercent: number; offsetTop: number }[] = [];
-
-    for (let i = 0; i < monthGroups.length; i++) {
-      const group = monthGroups[i];
-      const el = document.getElementById(`month-group-${group.key}`);
-      const topPercent = monthGroups.length > 1 ? (i / (monthGroups.length - 1)) * 92 + 4 : 50;
-      const sectionTop = el ? el.offsetTop : (i / Math.max(1, monthGroups.length - 1)) * maxScroll;
-
-      positions.push({
-        key: group.key,
-        title: group.title,
-        topPercent,
-        offsetTop: sectionTop,
-      });
-    }
-
-    monthPositions = positions;
-    updateActiveMonth();
   }
 
   let scrollRafPending = false;
@@ -303,33 +278,38 @@
 
     const el = document.getElementById(`month-group-${key}`);
     if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      el.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
     }
   }
 
-  function jumpToNearestMonthFromPct(pct: number, smooth: boolean = false) {
-    if (monthGroups.length === 0 || !scrollContainer) return;
-    if (monthGroups.length === 1) {
-      scrollToMonth(monthGroups[0].key, monthGroups[0].title);
-      return;
-    }
-    const stepPct = 92 / (monthGroups.length - 1);
-    const nearestIdx = Math.max(0, Math.min(monthGroups.length - 1, Math.round((pct - 4) / stepPct)));
-    const targetGroup = monthGroups[nearestIdx];
+  function scrubToMonth(index: number) {
+    const targetIndex = Math.max(0, Math.min(monthGroups.length - 1, index));
+    const targetGroup = monthGroups[targetIndex];
     if (!targetGroup) return;
 
     activeScrubMonth = targetGroup.title;
     activeScrubKey = targetGroup.key;
-    scrollThumbTopPercent = 4 + (nearestIdx / (monthGroups.length - 1)) * 92;
+    scrollThumbTopPercent = 4 + (targetIndex / (monthGroups.length - 1)) * 92;
 
-    const el = document.getElementById(`month-group-${targetGroup.key}`);
-    if (el) {
-      if (smooth) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      } else {
-        el.scrollIntoView({ behavior: 'auto', block: 'start' });
-      }
+    document.getElementById(`month-group-${targetGroup.key}`)
+      ?.scrollIntoView({ behavior: 'auto', block: 'start' });
+  }
+
+  function handleTrackKeyDown(e: KeyboardEvent) {
+    if (e.target !== scrubberTrackEl) return;
+    let index = activeScrubIndex;
+    switch (e.key) {
+      case 'ArrowDown':
+      case 'ArrowRight': index++; break;
+      case 'ArrowUp':
+      case 'ArrowLeft': index--; break;
+      case 'Home': index = 0; break;
+      case 'End': index = monthGroups.length - 1; break;
+      default: return;
     }
+    e.preventDefault();
+    scrubToMonth(index);
   }
 
   let dragStartY = 0;
@@ -337,7 +317,9 @@
   let activeDotTarget: { key: string; title: string } | null = null;
 
   function handleTrackPointerDown(e: PointerEvent) {
-    if (e.button !== 0 || !scrubberTrackEl) return;
+    if (e.button !== 0 || !e.isPrimary || !scrubberTrackEl) return;
+    e.preventDefault();
+    scrubberTrackEl.focus({ preventScroll: true });
     dragStartY = e.clientY;
     hasDragged = false;
 
@@ -363,7 +345,7 @@
   }
 
   function handleTrackPointerMove(e: PointerEvent) {
-    if (!isDraggingScrubber) return;
+    if (!isDraggingScrubber || !e.isPrimary) return;
     if (Math.abs(e.clientY - dragStartY) > 3) {
       hasDragged = true;
       activeDotTarget = null;
@@ -374,12 +356,12 @@
   }
 
   function handleTrackPointerUp(e: PointerEvent) {
-    if (!isDraggingScrubber) return;
+    if (!isDraggingScrubber || !e.isPrimary) return;
     try {
       scrubberTrackEl?.releasePointerCapture(e.pointerId);
     } catch {}
 
-    if (!hasDragged && activeDotTarget) {
+    if (e.type === 'pointerup' && !hasDragged && activeDotTarget) {
       scrollToMonth(activeDotTarget.key, activeDotTarget.title);
     }
 
@@ -396,23 +378,17 @@
     scrollContainer.scrollTop += e.deltaY;
   }
 
-  function handleScrubberMove(e: PointerEvent | MouseEvent | TouchEvent) {
-    if (!scrubberTrackEl || !scrollContainer || monthGroups.length === 0) return;
+  function handleScrubberMove(e: PointerEvent) {
+    if (!scrubberTrackEl || monthGroups.length < 2) return;
     const rect = scrubberTrackEl.getBoundingClientRect();
-    const clientY = 'touches' in e ? e.touches[0].clientY : (e as MouseEvent).clientY;
-    const offsetY = Math.max(0, Math.min(rect.height, clientY - rect.top));
-    const ratio = offsetY / rect.height; // 0..1
-    const pct = ratio * 92 + 4; // 4%..96%
-
-    // Snap to nearest discrete month
-    jumpToNearestMonthFromPct(pct, false);
+    if (!rect.height) return;
+    const percent = ((e.clientY - rect.top) / rect.height) * 100;
+    scrubToMonth(Math.round(((percent - 4) / 92) * (monthGroups.length - 1)));
   }
 
   onMount(() => {
-    calculateMonthPositions();
-    const resizeObserver = new ResizeObserver(() => {
-      calculateMonthPositions();
-    });
+    updateActiveMonth();
+    const resizeObserver = new ResizeObserver(updateActiveMonth);
     if (scrollContainer) {
       resizeObserver.observe(scrollContainer);
     }
@@ -444,7 +420,9 @@
   {:else}
     <div
       bind:this={scrollContainer}
+      data-navigation-scroll="memories-grid"
       class="memories-scroll-viewport custom-thick-scrollbar"
+      class:has-timeline={monthGroups.length >= 2}
       on:scroll={handleScroll}
     >
       <div class="memories-groups-container">
@@ -513,7 +491,7 @@
                   </button>
 
                   {#if hoveredMemoryId === memory.id && previewRange.memoryIds.size > 1 && previewRange.memoryIds.has(memory.id)}
-                    <div class="grid-range-preview-pill" class:is-deselect={previewRange.isDeselect}>
+                    <div class="grid-range-preview-pill">
                       <span>{previewRange.isDeselect ? '− Deselect' : '+ Select'} {previewRange.count} {previewRange.count === 1 ? 'photo' : 'photos'}</span>
                     </div>
                   {/if}
@@ -596,7 +574,7 @@
                           <div class="loc-rich-tooltip" role="tooltip">
                             <div class="loc-tooltip-title">{memory.locationName || 'Location'}</div>
                             {#if memory.location}
-                              <div class="loc-tooltip-coords font-mono">
+                              <div class="loc-tooltip-coords tabular-nums">
                                 {memory.location.latitude.toFixed(4)}°, {memory.location.longitude.toFixed(4)}°
                               </div>
                               <div class="loc-tooltip-action">Click to view on map</div>
@@ -625,7 +603,12 @@
         role="slider"
         tabindex="0"
         aria-label="Timeline Month Scrubber"
-        aria-valuenow={Math.round(scrollThumbTopPercent)}
+        aria-orientation="vertical"
+        aria-valuemin={1}
+        aria-valuemax={monthGroups.length}
+        aria-valuenow={activeScrubIndex + 1}
+        aria-valuetext={activeScrubMonth || monthGroups[0].title}
+        on:keydown={handleTrackKeyDown}
         on:pointerdown={handleTrackPointerDown}
         on:pointermove={handleTrackPointerMove}
         on:pointerup={handleTrackPointerUp}
@@ -641,19 +624,17 @@
           class="timeline-scrubber-thumb"
           class:is-active={isScrolling || isDraggingScrubber}
           style="top: {Math.max(3, Math.min(97, scrollThumbTopPercent))}%;"
-        >
-          <div class="thumb-inner-capsule"></div>
-        </div>
+        ></div>
 
         <!-- Aligned Month Dot Markers along Rail (Evenly Distributed 4%..96%) -->
-        {#each monthPositions as pos}
-          {@const grp = monthGroups.find((g) => g.key === pos.key)}
-          {@const postCount = grp?.memories.length || 0}
+        {#each monthGroups as pos, index (pos.key)}
+          {@const postCount = pos.memories.length}
           <button
             type="button"
             class="timeline-month-dot"
             class:is-active={activeScrubKey === pos.key}
-            style="top: {pos.topPercent}%;"
+            style="top: {4 + (index / (monthGroups.length - 1)) * 92}%;"
+            tabindex="-1"
             data-month-key={pos.key}
             data-month-title={pos.title}
             aria-label="Jump to {pos.title}"
@@ -705,17 +686,19 @@
     height: 100%;
     overflow-y: auto;
     overflow-x: hidden;
-    padding-right: 36px;
     padding-bottom: 24px;
     position: relative;
-    scrollbar-width: none;
-    -ms-overflow-style: none;
     scroll-behavior: auto;
     overscroll-behavior-y: contain;
     -webkit-overflow-scrolling: touch;
   }
 
-  .memories-scroll-viewport::-webkit-scrollbar {
+  .memories-scroll-viewport.has-timeline {
+    padding-right: 42px;
+    scrollbar-width: none;
+  }
+
+  .memories-scroll-viewport.has-timeline::-webkit-scrollbar {
     display: none;
     width: 0;
     height: 0;
@@ -769,25 +752,31 @@
 
   .memories-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-    gap: 14px;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, clamp(134px, 17vw, 205px)), 1fr));
+    gap: clamp(8px, 1.2vw, 16px);
     width: 100%;
   }
 
   .grid-card-wrap {
+    --selection-accent: color-mix(in srgb, var(--accent-yellow) 45%, white);
     position: relative;
     cursor: pointer;
     border-radius: 18px;
-    transition: transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.22s ease;
+    transition: transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1);
     outline: none;
     content-visibility: auto;
     contain-intrinsic-size: auto 240px;
   }
 
   .grid-card-wrap:hover {
-    transform: translateY(-4px) scale(1.02);
-    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.7);
+    --thumbnail-outline: 1px solid var(--border-focus);
+    --thumbnail-outline-offset: -1px;
     z-index: 5;
+  }
+
+  .grid-card-wrap > :global(.bereal-frame-container) {
+    outline: var(--thumbnail-outline, none);
+    outline-offset: var(--thumbnail-outline-offset, 0);
   }
 
   .grid-card-wrap:active {
@@ -795,25 +784,39 @@
     transition: transform 0.08s ease;
   }
 
-  .grid-card-wrap:focus-visible {
-    box-shadow: 0 0 0 3px #38bdf8;
+  .grid-card-wrap.is-selected {
+    --thumbnail-outline: 2px solid var(--selection-accent);
+    --thumbnail-outline-offset: -2px;
   }
 
-  .grid-card-wrap.is-selected {
-    box-shadow: 0 0 0 2.5px #ffe600, 0 8px 24px rgba(255, 230, 0, 0.25) !important;
+  .grid-card-wrap.is-selected > :global(.bereal-frame-container) {
+    transform: perspective(900px) rotateX(5deg) scale(0.96);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .grid-card-wrap > :global(.bereal-frame-container) {
+      transition: transform 0.15s ease-out;
+    }
   }
 
   .grid-card-wrap.is-range-preview {
-    box-shadow: 0 0 0 2.5px #38bdf8, 0 8px 24px rgba(56, 189, 248, 0.35) !important;
+    --thumbnail-outline: 1px dashed var(--selection-accent);
+    --thumbnail-outline-offset: -1px;
     transform: translateY(-2px) scale(1.01);
     z-index: 8;
   }
 
   .grid-card-wrap.is-range-deselect-preview {
-    box-shadow: 0 0 0 2.5px #f43f5e, 0 8px 24px rgba(244, 63, 94, 0.35) !important;
+    --thumbnail-outline: 1px dashed var(--selection-accent);
+    --thumbnail-outline-offset: -1px;
     opacity: 0.72;
     transform: scale(0.98);
     z-index: 8;
+  }
+
+  .grid-card-wrap:focus-visible {
+    --thumbnail-outline: 2px solid var(--selection-accent);
+    --thumbnail-outline-offset: -3px;
   }
 
   .card-select-checkbox {
@@ -837,6 +840,12 @@
     backdrop-filter: blur(4px);
   }
 
+  .card-select-checkbox::after {
+    content: '';
+    position: absolute;
+    inset: -6px;
+  }
+
   .grid-card-wrap:hover .card-select-checkbox,
   .card-select-checkbox.force-visible,
   .card-select-checkbox.is-checked {
@@ -851,25 +860,22 @@
   }
 
   .card-select-checkbox.is-checked {
-    background: #ffe600;
-    border-color: #ffe600;
+    background: var(--selection-accent);
+    border-color: transparent;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
   }
 
-  .card-select-checkbox.is-preview-select {
-    opacity: 1 !important;
-    border-color: #38bdf8 !important;
-    background: rgba(56, 189, 248, 0.3) !important;
-    color: #ffffff !important;
-    transform: scale(1) !important;
+  .card-select-checkbox.is-preview-select,
+  .card-select-checkbox.is-preview-deselect {
+    opacity: 1;
+    border: 2px dashed var(--selection-accent);
+    background: rgba(0, 0, 0, 0.75);
+    color: var(--selection-accent);
+    transform: scale(1);
   }
 
   .card-select-checkbox.is-preview-deselect {
-    opacity: 1 !important;
-    border-color: #f43f5e !important;
-    background: rgba(244, 63, 94, 0.35) !important;
-    color: #ffffff !important;
-    transform: scale(1) !important;
+    opacity: 0.65;
   }
 
   .grid-range-preview-pill {
@@ -877,8 +883,8 @@
     bottom: 34px;
     left: 50%;
     transform: translateX(-50%);
-    background: rgba(14, 165, 233, 0.95);
-    color: #ffffff;
+    background: var(--selection-accent);
+    color: #15151f;
     font-size: 10px;
     font-weight: 700;
     padding: 3px 8px;
@@ -888,10 +894,6 @@
     white-space: nowrap;
     z-index: 40;
     animation: gridRangePillFadeIn 0.15s ease-out;
-  }
-
-  .grid-range-preview-pill.is-deselect {
-    background: rgba(225, 29, 72, 0.95);
   }
 
   @keyframes gridRangePillFadeIn {
@@ -1122,7 +1124,7 @@
     font-size: 11.5px;
     font-weight: 700;
     color: #ffffff;
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
   }
 
   .tooltip-subtag {
@@ -1163,7 +1165,7 @@
 
   .loc-tooltip-coords {
     font-size: 10px;
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     color: #38bdf8;
   }
 
@@ -1284,15 +1286,20 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    cursor: ns-resize;
+    cursor: grab;
+    touch-action: none;
     user-select: none;
     z-index: 30;
   }
 
-  /* Suppress floating thumb badge if user is hovering over any month dot */
-  .timeline-scrubber-track:has(.timeline-month-dot:hover) .timeline-floating-badge {
-    display: none !important;
-    opacity: 0 !important;
+  .timeline-scrubber-track.is-dragging {
+    cursor: grabbing;
+  }
+
+  .timeline-scrubber-track:focus-visible {
+    outline: 2px solid var(--selection-accent);
+    outline-offset: -2px;
+    border-radius: var(--radius-full);
   }
 
   /* Suppress individual dot tooltips and pointer events while user is actively dragging, scrolling, or clicking */
@@ -1310,60 +1317,36 @@
 
   .timeline-line-rail {
     position: absolute;
-    top: 8px;
-    bottom: 8px;
+    top: 4%;
+    bottom: 4%;
     width: 3px;
     background: rgba(255, 255, 255, 0.16);
     border-radius: 999px;
-    transition: background 0.15s ease, width 0.15s ease;
-  }
-
-  .timeline-line-rail::before,
-  .timeline-line-rail::after {
-    content: '';
-    position: absolute;
-    left: 50%;
-    transform: translateX(-50%);
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: rgba(255, 255, 255, 0.35);
-    border: 1px solid rgba(255, 255, 255, 0.6);
-    box-shadow: 0 0 6px rgba(0, 0, 0, 0.8);
-  }
-
-  .timeline-line-rail::before {
-    top: -4px;
-  }
-
-  .timeline-line-rail::after {
-    bottom: -4px;
+    transition: background 0.15s ease;
   }
 
   .timeline-scrubber-track:hover .timeline-line-rail {
     background: rgba(255, 255, 255, 0.32);
-    width: 4px;
   }
 
   .timeline-scrubber-thumb {
     position: absolute;
     left: 50%;
     transform: translate(-50%, -50%);
-    width: 14px;
-    height: 24px;
-    background: #f4f4f5;
-    border-radius: 12px;
-    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.6), 0 0 0 2px rgba(255, 255, 255, 0.3);
+    width: 10px;
+    height: 22px;
+    background: #bae6fd;
+    border-radius: var(--radius-full);
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
     pointer-events: none;
-    transition: transform 0.1s ease, background 0.15s ease;
+    transition: background 0.15s ease;
     z-index: 35;
   }
 
   .timeline-scrubber-thumb.is-active,
-  .timeline-scrubber-track:hover .timeline-scrubber-thumb {
-    background: #38bdf8;
-    box-shadow: 0 4px 16px rgba(56, 189, 248, 0.5), 0 0 0 2px #38bdf8;
-    transform: translate(-50%, -50%) scale(1.15);
+  .timeline-scrubber-track:hover .timeline-scrubber-thumb,
+  .timeline-scrubber-track:focus-visible .timeline-scrubber-thumb {
+    background: #7dd3fc;
   }
 
   .timeline-month-dot {
@@ -1471,7 +1454,7 @@
   /* Floating Scrub/Scroll Date Popup Pill (Shows directly adjacent to thumb) */
   .timeline-floating-badge {
     position: absolute;
-    right: 28px;
+    right: calc(100% + 4px);
     transform: translateY(-50%);
     display: inline-flex;
     align-items: center;
@@ -1496,6 +1479,13 @@
     to {
       opacity: 1;
       transform: translateY(-50%) translateX(0) scale(1);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .timeline-scrubber-track * {
+      animation: none;
+      transition: none;
     }
   }
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import NavigationState from '$components/NavigationState.svelte';
   import {
     explorerFilter,
     explorerData,
@@ -88,6 +89,9 @@
   $: countShown = $filteredMemories.length;
   $: counts = $explorerFilterCounts;
 </script>
+
+<NavigationState name="filter-menu" bind:value={activeOpenDropdown} initial={null} layer={true} />
+<NavigationState name="advanced-filters" bind:value={showAdvanced} initial={false} layer={true} />
 
 <svelte:window on:click={closeDropdowns} />
 
@@ -770,7 +774,7 @@
     display: flex;
     flex-direction: column;
     gap: 10px;
-    background: #111117;
+    background: var(--bg-card);
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-lg);
     padding: 10px 14px;
@@ -779,7 +783,7 @@
   .main-filter-row {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 8px 12px;
     flex-wrap: wrap;
   }
 
@@ -788,10 +792,10 @@
     display: flex;
     align-items: center;
     flex: 1;
-    min-width: 240px;
+    min-width: min(100%, 220px);
   }
 
-  :global(.search-icon) {
+  .search-input-wrap > :global(.search-icon) {
     position: absolute;
     left: 12px;
     pointer-events: none;
@@ -803,7 +807,7 @@
     padding: 0 34px 0 34px;
     background: #09090d;
     border: 1px solid var(--border-medium);
-    border-radius: var(--radius-full);
+    border-radius: var(--radius-md);
     color: #ffffff;
     font-size: 12.5px;
     outline: none;
@@ -912,7 +916,7 @@
     border-radius: var(--radius-full);
     background: rgba(255, 255, 255, 0.08);
     color: var(--text-muted);
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
   }
 
   .filter-chip.active .chip-count-badge {
@@ -1278,7 +1282,7 @@
 
   .item-count {
     font-size: 10px;
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     color: var(--text-muted);
     background: rgba(255, 255, 255, 0.06);
     padding: 1px 5px;

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import NavigationState from '$components/NavigationState.svelte';
   import { fade, scale } from 'svelte/transition';
 
   export let open: boolean = false;
@@ -18,6 +19,8 @@
     }
   }
 </script>
+
+<NavigationState name="modal:{title}" bind:value={open} initial={false} layer={true} />
 
 <svelte:window on:keydown={handleKeyDown} />
 
@@ -80,18 +83,22 @@
     background: rgba(0, 0, 0, 0.72);
     backdrop-filter: blur(8px);
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     justify-content: center;
     z-index: 999;
-    padding: 20px;
+    padding: clamp(10px, 3vw, 24px);
+    overflow: auto;
+    overscroll-behavior: contain;
   }
 
   .modal-card {
-    background: #121217;
+    background: var(--bg-card);
     border: 1px solid var(--border-medium);
     border-radius: var(--radius-lg);
-    padding: 22px;
+    padding: clamp(14px, 2.5vw, 22px);
     width: 100%;
+    min-width: 0;
+    margin-block: auto;
     display: flex;
     flex-direction: column;
     gap: 14px;
@@ -117,6 +124,8 @@
     border: none;
     color: var(--text-secondary);
     padding: 6px;
+    min-width: 32px;
+    min-height: 32px;
     border-radius: var(--radius-sm);
     cursor: pointer;
     display: flex;
@@ -143,6 +152,7 @@
     display: flex;
     align-items: center;
     justify-content: flex-end;
+    flex-wrap: wrap;
     gap: 8px;
     margin-top: 4px;
     padding-top: 10px;

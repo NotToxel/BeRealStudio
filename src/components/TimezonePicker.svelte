@@ -1,4 +1,5 @@
 <script lang="ts">
+  import NavigationState from '$components/NavigationState.svelte';
   import { onMount, tick } from 'svelte';
   import { listCommonTimezones } from '$lib/tauri';
   import type { TimezoneOption } from '$lib/types';
@@ -114,6 +115,8 @@
     }
   }
 </script>
+
+<NavigationState name="timezone:{label}" bind:value={isOpen} initial={false} layer={true} />
 
 <svelte:window on:click={handleOutsideClick} on:keydown={handleKeydown} />
 

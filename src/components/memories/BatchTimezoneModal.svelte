@@ -100,7 +100,7 @@
               {/if}
             </div>
             <div class="tz-info">
-              <span class="tz-value-tag font-mono">{tz.value}</span>
+              <span class="tz-value-tag tabular-nums">{tz.value}</span>
               <span class="tz-label-text">{tz.label}</span>
             </div>
           </button>
@@ -211,7 +211,7 @@
     padding: 12px 20px 8px 20px;
   }
 
-  :global(.search-icon) {
+  .search-box > :global(.search-icon) {
     position: absolute;
     left: 32px;
     top: 50%;

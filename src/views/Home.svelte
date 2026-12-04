@@ -7,7 +7,7 @@
     getPreferredRecapInputFolder,
     getSensibleRecapOutputPath,
   } from '$lib/stores';
-  import Camera from 'lucide-svelte/icons/camera';
+  import Images from 'lucide-svelte/icons/images';
   import Film from 'lucide-svelte/icons/film';
   import Calendar from 'lucide-svelte/icons/calendar';
   import ArrowRight from 'lucide-svelte/icons/arrow-right';
@@ -31,268 +31,159 @@
     activeFeature.set('recapper');
     currentView.set('recapper-config');
   }
+
+  const workflows = [
+    {
+      title: 'Explore memories',
+      description: 'Browse your feed, calendar, and map, or search captions.',
+      icon: Calendar,
+      tone: 'memories',
+      open: openMemories,
+    },
+    {
+      title: 'Process photos',
+      description: 'Restore metadata, convert formats, and combine both camera angles.',
+      icon: Images,
+      tone: 'photos',
+      open: openToolkit,
+    },
+    {
+      title: 'Create a recap',
+      description: 'Turn your photos into a vertical video synced to music.',
+      icon: Film,
+      tone: 'recap',
+      open: openRecapper,
+    },
+  ];
 </script>
 
 <div class="home-container">
-  <!-- Hero Section -->
-  <div class="hero">
-    <h1 class="hero-title">
-      Your BeReal Archive,<br />
-      <span class="gradient-text-yellow">Unified &amp; Perfected.</span>
-    </h1>
+  <header class="home-intro">
+    <h1>Your BeReal archive<span>.</span></h1>
+    <p>Revisit the everyday moments you captured, from both sides of the camera.</p>
+  </header>
 
-    <p class="hero-subtitle text-secondary">
-      Explore your authentic memories timeline &amp; calendar, composite dual-camera photos, and render music-synchronized recap videos.
-    </p>
-  </div>
-
-  <!-- 3 Main Action Cards Grid -->
-  <div class="cards-grid">
-    <!-- Card 1: Photo Processing -->
-    <button type="button" class="feature-card card-toolkit card-clickable text-left" on:click={openToolkit}>
-      <div class="card-top-row">
-        <div class="card-icon icon-yellow">
-          <Camera size={24} />
-        </div>
-      </div>
-
-      <div class="card-body">
-        <h2 class="title-md font-bold text-white">Photo Processing Suite</h2>
-        <p class="card-desc text-secondary">
-          Extract EXIF timestamps, convert formats, composite Picture-in-Picture photos, and mux motion photos.
-        </p>
-      </div>
-
-      <div class="card-footer">
-        <span class="card-action-btn action-yellow">
-          Process Photos <ArrowRight size={14} />
+  <div class="workflow-list">
+    {#each workflows as { title, description, icon: Icon, tone, open } (tone)}
+      <button type="button" class="workflow {tone}" onclick={open}>
+        <span class="workflow-icon"><Icon size={21} strokeWidth={1.75} /></span>
+        <span class="workflow-copy">
+          <span class="workflow-title">{title}</span>
+          <span class="workflow-description">{description}</span>
         </span>
-      </div>
-    </button>
-
-    <!-- Card 2: Memories Explorer -->
-    <button type="button" class="feature-card card-memories card-clickable text-left" on:click={openMemories}>
-      <div class="card-top-row">
-        <div class="card-icon icon-sky">
-          <Calendar size={24} />
-        </div>
-      </div>
-
-      <div class="card-body">
-        <h2 class="title-md font-bold text-white">Memories &amp; Calendar</h2>
-        <p class="card-desc text-secondary">
-          Browse your authentic mobile BeReal feed, calendar view, search captions, and swap dual-camera perspectives.
-        </p>
-      </div>
-
-      <div class="card-footer">
-        <span class="card-action-btn action-cyan">
-          Explore Memories <ArrowRight size={14} />
-        </span>
-      </div>
-    </button>
-
-    <!-- Card 3: Recap Video -->
-    <button type="button" class="feature-card card-recapper card-clickable text-left" on:click={openRecapper}>
-      <div class="card-top-row">
-        <div class="card-icon icon-violet">
-          <Film size={24} />
-        </div>
-      </div>
-
-      <div class="card-body">
-        <h2 class="title-md font-bold text-white">Recap Video Generator</h2>
-        <p class="card-desc text-secondary">
-          Render a music-synchronized vertical video slideshow with live typography preview and reverse geocoding.
-        </p>
-      </div>
-
-      <div class="card-footer">
-        <span class="card-action-btn action-violet">
-          Create Recap <ArrowRight size={14} />
-        </span>
-      </div>
-    </button>
+        <span class="workflow-arrow"><ArrowRight size={19} /></span>
+      </button>
+    {/each}
   </div>
 </div>
 
 <style>
   .home-container {
-    display: flex;
-    flex-direction: column;
-    gap: 36px;
-    padding: 18px 0 40px 0;
+    max-width: 840px;
+    margin-inline: auto;
+    padding-block: clamp(16px, 6vh, 72px) 32px;
   }
 
-  .hero {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    max-width: 740px;
+  .home-intro {
+    margin-bottom: clamp(20px, 4vh, 40px);
   }
 
-  .hero-title {
-    font-size: 38px;
-    font-weight: 800;
-    line-height: 1.15;
+  h1 {
+    font-size: clamp(32px, 5vw, 56px);
+    font-weight: 700;
     letter-spacing: -0.035em;
-    color: #ffffff;
+    line-height: 1.1;
+    text-wrap: balance;
   }
 
-  .hero-subtitle {
+  h1 span {
+    color: var(--accent-yellow);
+  }
+
+  .home-intro p {
+    margin-top: 12px;
+    max-width: 65ch;
     font-size: 15px;
-    line-height: 1.5;
-    max-width: 600px;
+    color: var(--text-secondary);
   }
 
-  .cards-grid {
+  .workflow-list {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-    gap: 20px;
-  }
-
-  .feature-card {
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-    padding: 28px;
-    background: #111116;
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-lg);
-    transition: all var(--transition-normal);
-    text-align: left;
-    color: inherit;
+    background: var(--bg-card);
+  }
+
+  .workflow {
+    display: grid;
+    grid-template-columns: 42px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: clamp(10px, 2vw, 22px);
+    padding: 16px clamp(12px, 2.4vw, 24px);
+    text-align: start;
     cursor: pointer;
-    position: relative;
+    transition: background var(--transition-fast);
   }
 
-  .card-toolkit:hover {
-    border-color: rgba(255, 230, 0, 0.4);
-    box-shadow: 0 8px 30px rgba(255, 230, 0, 0.08);
-    transform: translateY(-2px);
-    background: #15151c;
+  .workflow + .workflow {
+    border-top: 1px solid var(--border-subtle);
   }
 
-  .card-memories:hover {
-    border-color: rgba(56, 189, 248, 0.45);
-    box-shadow: 0 8px 30px rgba(56, 189, 248, 0.12);
-    transform: translateY(-2px);
-    background: #15151c;
+  .workflow:first-child {
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   }
 
-  .card-recapper:hover {
-    border-color: rgba(139, 92, 246, 0.45);
-    box-shadow: 0 8px 30px rgba(139, 92, 246, 0.12);
-    transform: translateY(-2px);
-    background: #15151c;
+  .workflow:last-child {
+    border-radius: 0 0 var(--radius-lg) var(--radius-lg);
   }
 
-  .card-top-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
+  .workflow:hover,
+  .workflow:focus-visible {
+    background: var(--bg-card-hover);
   }
 
-  .card-icon {
-    width: 50px;
-    height: 50px;
+  .workflow:focus-visible {
+    outline-offset: -3px;
+  }
+
+  .memories { --workflow-color: #7dd3fc; }
+  .photos { --workflow-color: var(--accent-yellow); }
+  .recap { --workflow-color: #c4b5fd; }
+
+  .workflow-icon {
+    display: grid;
+    place-items: center;
+    width: 42px;
+    height: 42px;
     border-radius: var(--radius-md);
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    background: var(--bg-card-subtle);
+    color: var(--workflow-color);
   }
 
-  .icon-yellow {
-    background: rgba(255, 230, 0, 0.12);
-    color: #ffe600;
-    border: 1px solid rgba(255, 230, 0, 0.25);
+  .workflow-copy {
+    display: grid;
+    gap: 2px;
   }
 
-  .icon-sky {
-    background: rgba(56, 189, 248, 0.12);
-    color: #38bdf8;
-    border: 1px solid rgba(56, 189, 248, 0.25);
+  .workflow-title {
+    font-weight: 650;
+    font-size: 16px;
   }
 
-  .icon-violet {
-    background: rgba(139, 92, 246, 0.12);
-    color: #c084fc;
-    border: 1px solid rgba(139, 92, 246, 0.25);
+  .workflow-description {
+    color: var(--text-secondary);
   }
 
-  .card-body {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    flex: 1;
+  .workflow-arrow {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    color: var(--text-muted);
   }
 
-  .card-desc {
-    font-size: 13.5px;
-    line-height: 1.5;
+  .workflow:hover .workflow-arrow,
+  .workflow:focus-visible .workflow-arrow {
+    color: var(--workflow-color);
   }
 
-  .card-footer {
-    padding-top: 8px;
-  }
-
-  .card-action-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 16px;
-    border-radius: var(--radius-full);
-    font-size: 13px;
-    font-weight: 700;
-    letter-spacing: -0.01em;
-    transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-  }
-
-  .action-yellow {
-    background: rgba(255, 230, 0, 0.1);
-    border: 1px solid rgba(255, 230, 0, 0.3);
-    color: #ffe600;
-  }
-
-  .feature-card:hover .action-yellow {
-    background: #ffe600;
-    color: #09090b;
-    border-color: #ffe600;
-    box-shadow: 0 4px 14px rgba(255, 230, 0, 0.35);
-    transform: translateX(2px);
-  }
-
-  .action-cyan {
-    background: rgba(56, 189, 248, 0.1);
-    border: 1px solid rgba(56, 189, 248, 0.3);
-    color: #38bdf8;
-  }
-
-  .feature-card:hover .action-cyan {
-    background: #38bdf8;
-    color: #09090b;
-    border-color: #38bdf8;
-    box-shadow: 0 4px 14px rgba(56, 189, 248, 0.35);
-    transform: translateX(2px);
-  }
-
-  .action-violet {
-    background: rgba(139, 92, 246, 0.1);
-    border: 1px solid rgba(139, 92, 246, 0.3);
-    color: #c084fc;
-  }
-
-  .feature-card:hover .action-violet {
-    background: #a855f7;
-    color: #ffffff;
-    border-color: #a855f7;
-    box-shadow: 0 4px 14px rgba(168, 85, 247, 0.35);
-    transform: translateX(2px);
-  }
-
-  @media (max-width: 768px) {
-    .cards-grid {
-      grid-template-columns: 1fr;
-    }
-  }
 </style>

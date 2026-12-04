@@ -1,4 +1,5 @@
 <script lang="ts">
+  import NavigationState from '$components/NavigationState.svelte';
   import { onMount } from 'svelte';
   import { get } from 'svelte/store';
   import {
@@ -568,7 +569,12 @@
 
     currentView.set('processing');
   }
+  let previewPanel: HTMLElement;
 </script>
+
+<NavigationState name="missing-files" bind:value={showMissingDetails} initial={false} layer={true} />
+
+<NavigationState group="photo-preview" name="photo-preview-tab" bind:value={previewTab} initial={'standard'} layer={false} />
 
 <div class="config-view">
   <!-- Top Bar -->
@@ -581,6 +587,14 @@
       <h1 class="title-md font-bold">Photo Processing Suite</h1>
       <span class="badge badge-yellow">Live Preview</span>
     </div>
+    <button
+      type="button"
+      class="btn btn-secondary btn-sm preview-shortcut"
+      on:click={() => {
+        previewPanel.focus({ preventScroll: true });
+        previewPanel.scrollIntoView({ block: 'start' });
+      }}
+    >Preview &amp; export</button>
   </div>
 
   <div class="main-layout">
@@ -669,7 +683,7 @@
                     <Camera size={12} class="text-amber-400" />
                     <span class="meta-label">Total Memories</span>
                   </div>
-                  <strong class="text-amber-400 font-mono">{$archiveMetadata.validPostCount}</strong>
+                  <strong class="text-amber-400 tabular-nums">{$archiveMetadata.validPostCount}</strong>
                 </div>
 
                 <!-- 2. BTS Videos -->
@@ -678,7 +692,7 @@
                     <Clapperboard size={12} class="text-sky-400" />
                     <span class="meta-label">BTS Videos</span>
                   </div>
-                  <strong class="text-sky-400 font-mono">{$archiveMetadata.btsCount}</strong>
+                  <strong class="text-sky-400 tabular-nums">{$archiveMetadata.btsCount}</strong>
                 </div>
 
                 <!-- 3. Dual Videos -->
@@ -687,7 +701,7 @@
                     <Film size={12} class="text-indigo-400" />
                     <span class="meta-label">Dual Videos</span>
                   </div>
-                  <strong class="text-indigo-400 font-mono">
+                  <strong class="text-indigo-400 tabular-nums">
                     {$archiveMetadata.primaryVideoCount + $archiveMetadata.secondaryVideoCount}
                   </strong>
                 </div>
@@ -698,7 +712,7 @@
                     <MapPin size={12} class="text-emerald-400" />
                     <span class="meta-label">With GPS</span>
                   </div>
-                  <strong class="text-emerald-400 font-mono">{$archiveMetadata.withLocationCount}</strong>
+                  <strong class="text-emerald-400 tabular-nums">{$archiveMetadata.withLocationCount}</strong>
                 </div>
 
                 <!-- 5. Captions -->
@@ -707,13 +721,13 @@
                     <MessageSquare size={12} class="text-purple-400" />
                     <span class="meta-label">With Captions</span>
                   </div>
-                  <strong class="text-purple-300 font-mono">{$archiveMetadata.withCaptionCount}</strong>
+                  <strong class="text-purple-300 tabular-nums">{$archiveMetadata.withCaptionCount}</strong>
                 </div>
 
                 <!-- Span info full row -->
                 <div class="meta-span-row">
                   <span class="meta-label">Date Span:</span>
-                  <span class="meta-span-val font-mono">
+                  <span class="meta-span-val tabular-nums">
                     {formatDisplayDate($archiveMetadata.earliestDate)} &rarr; {formatDisplayDate($archiveMetadata.latestDate)}
                   </span>
                   {#if $archiveMetadata.retakeStats}
@@ -746,7 +760,7 @@
                     <div class="missing-files-list">
                       <div class="missing-files-title">Sample missing files &amp; associated timestamps:</div>
                       {#each $archiveMetadata.missingFilesSample as sample}
-                        <div class="missing-file-item font-mono">
+                        <div class="missing-file-item tabular-nums">
                           {#if sample.timestamp}
                             <span class="mf-time" title="Capture Timestamp">
                               <Clock size={11} />
@@ -801,35 +815,35 @@
                   </div>
                   <ol class="gdpr-step-list">
                     <li>
-                      <span class="step-badge font-mono">1</span>
+                      <span class="step-badge tabular-nums">1</span>
                       <span>Tap your <strong>Profile icon</strong> in the bottom-right corner.</span>
                     </li>
                     <li>
-                      <span class="step-badge font-mono">2</span>
+                      <span class="step-badge tabular-nums">2</span>
                       <span>Tap the <strong>Settings icon</strong> in the top-right corner.</span>
                     </li>
                     <li>
-                      <span class="step-badge font-mono">3</span>
+                      <span class="step-badge tabular-nums">3</span>
                       <span>Tap <strong>Help</strong> &rarr; Select <strong>Contact Us</strong>.</span>
                     </li>
                     <li>
-                      <span class="step-badge font-mono">4</span>
+                      <span class="step-badge tabular-nums">4</span>
                       <span>Select <strong>Ask a Question</strong> &rarr; <strong>Troubleshooting</strong> &rarr; <strong>Other</strong>.</span>
                     </li>
                     <li>
-                      <span class="step-badge font-mono">5</span>
+                      <span class="step-badge tabular-nums">5</span>
                       <span>Tap <strong>Contact Us</strong> at the bottom of the article.</span>
                     </li>
                     <li>
-                      <span class="step-badge font-mono">6</span>
+                      <span class="step-badge tabular-nums">6</span>
                       <span>Select Topic: <strong>"I'd like to request a copy of my data"</strong>.</span>
                     </li>
                     <li>
-                      <span class="step-badge font-mono">7</span>
+                      <span class="step-badge tabular-nums">7</span>
                       <span>Type a message with at least <strong>10 characters</strong> and submit your request.</span>
                     </li>
                     <li>
-                      <span class="step-badge font-mono">8</span>
+                      <span class="step-badge tabular-nums">8</span>
                       <span>BeReal will email you a secure download link containing your raw archive ZIP.</span>
                     </li>
                   </ol>
@@ -956,15 +970,15 @@
             <HardDrive size={13} class="text-amber-400 flex-shrink-0" />
             <div class="callout-text">
               <span class="text-muted">Est. Size:</span>
-              <strong class="font-mono text-amber-300">~{outputSizeEstimate.formattedAvgPerPhoto}</strong>
+              <strong class="tabular-nums text-amber-300">~{outputSizeEstimate.formattedAvgPerPhoto}</strong>
               <span class="text-muted">/ photo</span>
               <span class="callout-sep">•</span>
               <span class="text-muted">Batch:</span>
-              <strong class="font-mono text-amber-300">~{outputSizeEstimate.formattedTotal}</strong>
+              <strong class="tabular-nums text-amber-300">~{outputSizeEstimate.formattedTotal}</strong>
               <span class="text-muted text-xs">({outputSizeEstimate.photoFileCount} photos)</span>
             </div>
           </div>
-          <span class="callout-pill font-mono text-xs">
+          <span class="callout-pill tabular-nums text-xs">
             {outputSizeEstimate.resolutionText}
           </span>
         </div>
@@ -1099,7 +1113,7 @@
             <div class="field-group">
               <div class="field-label-row">
                 <span class="label">Perspective Output</span>
-                <span class="badge badge-yellow text-xs font-mono">
+                <span class="badge badge-yellow text-xs tabular-nums">
                   {compositePerspective === 'reversed_only'
                     ? 'Reversed Only'
                     : compositePerspective === 'both'
@@ -1155,7 +1169,7 @@
     </div>
 
     <!-- Right Column: Live Output Preview Panel -->
-    <div class="preview-column">
+    <section class="preview-column" bind:this={previewPanel} tabindex="-1" aria-label="Photo preview">
       <div class="card preview-sticky-card">
         <div class="preview-header">
           <div class="title-group">
@@ -1164,18 +1178,13 @@
               {isCompositing ? 'Compositing Preview' : 'Metadata Preview'}
             </span>
           </div>
-          <div class="preview-header-badges">
-            <span class="badge badge-size-pill font-mono" title="Estimated processing output footprint on disk">
-              ~{outputSizeEstimate.formattedTotal}
-            </span>
-            <span class="badge badge-yellow format-badge font-mono">
-              {$toolkitConfig.convertFormat === 'Jpeg'
-                ? `JPEG ${$toolkitConfig.quality}%`
-                : $toolkitConfig.convertFormat === 'Png'
-                ? 'PNG Lossless'
-                : 'WebP Lossless'}
-            </span>
-          </div>
+          <span class="badge badge-yellow format-badge tabular-nums">
+            {$toolkitConfig.convertFormat === 'Jpeg'
+              ? `JPEG ${$toolkitConfig.quality}%`
+              : $toolkitConfig.convertFormat === 'Png'
+              ? 'PNG Lossless'
+              : 'WebP Lossless'}
+          </span>
         </div>
 
         {#if isCompositing}
@@ -1245,7 +1254,7 @@
             </div>
 
             <!-- Dynamic Canvas Spec Overlay (Resolution & Aspect Ratio) -->
-            <div class="canvas-spec-overlay font-mono">
+            <div class="canvas-spec-overlay tabular-nums">
               <span>{outputSizeEstimate.resolutionText}</span>
               <span class="spec-dot">•</span>
               <span>{outputSizeEstimate.aspectRatioText}</span>
@@ -1260,7 +1269,7 @@
                   <Camera size={12} />
                   <span>primary/</span>
                 </div>
-                <div class="canvas-spec-overlay standalone-spec font-mono">
+                <div class="canvas-spec-overlay standalone-spec tabular-nums">
                   <span>{outputSizeEstimate.resolutionText}</span>
                 </div>
               </div>
@@ -1273,7 +1282,7 @@
                   <Camera size={12} />
                   <span>secondary/</span>
                 </div>
-                <div class="canvas-spec-overlay standalone-spec font-mono">
+                <div class="canvas-spec-overlay standalone-spec tabular-nums">
                   <span>{outputSizeEstimate.resolutionText}</span>
                 </div>
               </div>
@@ -1287,39 +1296,37 @@
           <div class="size-panel-header">
             <div class="size-hero">
               <span class="size-hero-label">Estimated Output Size</span>
-              <div class="size-hero-num-row">
-                <span class="size-hero-val font-mono">~{outputSizeEstimate.formattedTotal}</span>
-                <span class="size-hero-avg font-mono text-muted">
-                  (~{outputSizeEstimate.formattedAvgPerPhoto} / photo)
-                </span>
-              </div>
+              <span class="size-hero-val tabular-nums">~{outputSizeEstimate.formattedTotal}</span>
+              <span class="size-hero-avg tabular-nums text-muted">
+                (~{outputSizeEstimate.formattedAvgPerPhoto} / photo)
+              </span>
             </div>
             <div class="size-pill-stack">
               <div class="spec-mini-pill">
                 <span class="pill-k">Files</span>
-                <span class="pill-v font-mono">{outputSizeEstimate.totalFileCount}</span>
+                <span class="pill-v tabular-nums">{outputSizeEstimate.totalFileCount}</span>
               </div>
               <div class="spec-mini-pill">
                 <span class="pill-k">Canvas</span>
-                <span class="pill-v font-mono">{outputSizeEstimate.resolutionText}</span>
+                <span class="pill-v tabular-nums">{outputSizeEstimate.resolutionText}</span>
               </div>
             </div>
           </div>
 
           {#if outputSizeEstimate.hasExtraBreakdown}
             <div class="size-breakdown-bar">
-              <div class="breakdown-chip font-mono text-xs">
+              <div class="breakdown-chip tabular-nums text-xs">
                 <span class="b-dot dot-yellow"></span>
                 <span>Photos: ~{outputSizeEstimate.breakdown.photosFormatted}</span>
               </div>
               {#if outputSizeEstimate.breakdown.motionOrLiveBytes > 0}
-                <div class="breakdown-chip font-mono text-xs">
+                <div class="breakdown-chip tabular-nums text-xs">
                   <span class="b-dot dot-cyan"></span>
                   <span>Live / BTS: ~{outputSizeEstimate.breakdown.motionOrLiveFormatted}</span>
                 </div>
               {/if}
               {#if outputSizeEstimate.breakdown.videosBytes > 0}
-                <div class="breakdown-chip font-mono text-xs">
+                <div class="breakdown-chip tabular-nums text-xs">
                   <span class="b-dot dot-purple"></span>
                   <span>Dual Videos: ~{outputSizeEstimate.breakdown.videosFormatted}</span>
                 </div>
@@ -1332,7 +1339,7 @@
         <div class="preview-info-box">
           <div class="info-row">
             <span class="info-label">Target Folder:</span>
-            <code class="info-path-val font-mono">
+            <code class="info-path-val tabular-nums">
               {#if isCompositing}
                 {#if compositePerspective === 'reversed_only'}
                   combined_reversed/
@@ -1430,7 +1437,7 @@
           </button>
         </div>
       </div>
-    </div>
+    </section>
   </div>
 </div>
 
@@ -1446,9 +1453,9 @@
     </div>
     <div class="overwrite-modal-text">
       <p class="text-white font-semibold">
-        The destination folder already contains <strong class="text-amber-400 font-mono">{overwriteFileCount}</strong> existing files:
+        The destination folder already contains <strong class="text-amber-400 tabular-nums">{overwriteFileCount}</strong> existing files:
       </p>
-      <p class="text-secondary text-xs font-mono path-preview-box">
+      <p class="text-secondary text-xs tabular-nums path-preview-box">
         {$toolkitConfig.outputPath}
       </p>
       <p class="text-muted text-xs">
@@ -1482,6 +1489,8 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 12px;
   }
 
   .header-titles {
@@ -1490,10 +1499,14 @@
     gap: 10px;
   }
 
+  .preview-shortcut {
+    display: none;
+  }
+
   .main-layout {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 340px;
-    gap: 20px;
+    grid-template-columns: minmax(0, 1fr) clamp(272px, 29vw, 352px);
+    gap: var(--workspace-gap);
     align-items: start;
   }
 
@@ -1519,7 +1532,7 @@
 
   .options-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
     gap: 12px;
     align-items: start;
   }
@@ -1586,7 +1599,7 @@
 
   .pill-ext {
     font-size: 10px;
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     color: var(--text-muted);
   }
 
@@ -2083,6 +2096,8 @@
   .preview-column {
     position: sticky;
     top: 14px;
+    min-width: 0;
+    scroll-margin-top: 14px;
   }
 
   .preview-sticky-card {
@@ -2092,34 +2107,15 @@
     background: #111115;
     padding: 14px 16px;
     border-radius: var(--radius-lg);
-    border: 1px solid rgba(255, 230, 0, 0.25);
-    box-shadow: 0 8px 32px rgba(255, 230, 0, 0.08);
+    border: 1px solid var(--border-medium);
   }
 
   .preview-header {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    gap: 8px;
-    flex-wrap: nowrap;
-  }
-
-  .preview-header-badges {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex-shrink: 0;
-  }
-
-  .badge-size-pill {
-    background: rgba(16, 185, 129, 0.16);
-    color: #34d399;
-    border: 1px solid rgba(16, 185, 129, 0.35);
-    font-size: 10.5px;
-    font-weight: 700;
-    padding: 2px 7px;
-    border-radius: var(--radius-sm);
-    letter-spacing: 0.02em;
+    gap: 12px;
+    flex-wrap: wrap;
   }
 
   .preview-dot {
@@ -2127,7 +2123,6 @@
     height: 8px;
     background: #ffe600;
     border-radius: 50%;
-    box-shadow: 0 0 8px rgba(255, 230, 0, 0.8);
     flex-shrink: 0;
   }
 
@@ -2577,16 +2572,17 @@
 
   .size-panel-header {
     display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 10px;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 8px 12px;
   }
 
   .size-hero {
     display: flex;
     flex-direction: column;
-    gap: 1px;
-    min-width: 0;
+    flex: 1 0 auto;
+    gap: 4px;
+    max-width: 100%;
   }
 
   .size-hero-label {
@@ -2597,16 +2593,10 @@
     color: var(--text-muted);
   }
 
-  .size-hero-num-row {
-    display: flex;
-    align-items: baseline;
-    gap: 6px;
-    flex-wrap: wrap;
-  }
-
   .size-hero-val {
     font-size: 20px;
     font-weight: 800;
+    line-height: 1.15;
     color: #ffe600;
     letter-spacing: -0.02em;
     text-shadow: 0 0 16px rgba(255, 230, 0, 0.3);
@@ -2618,14 +2608,15 @@
 
   .size-pill-stack {
     display: flex;
+    flex-wrap: wrap;
     gap: 6px;
-    align-items: center;
   }
 
   .spec-mini-pill {
     display: flex;
     flex-direction: column;
-    align-items: flex-end;
+    align-items: flex-start;
+    gap: 2px;
     background: rgba(255, 255, 255, 0.04);
     border: 1px solid rgba(255, 255, 255, 0.08);
     padding: 2.5px 7px;
@@ -2645,12 +2636,13 @@
     font-weight: 600;
     color: var(--text-main);
     line-height: 1.2;
+    white-space: nowrap;
   }
 
   .size-breakdown-bar {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px 12px;
+    gap: 4px 12px;
     padding-top: 7px;
     border-top: 1px solid rgba(255, 255, 255, 0.06);
   }
@@ -2823,7 +2815,7 @@
 
   .feature-status-badge {
     font-size: 9.5px;
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     font-weight: 700;
     padding: 1px 4px;
     border-radius: 3px;
@@ -2974,9 +2966,18 @@
     font-weight: 600;
   }
 
-  @media (max-width: 900px) {
+  @media (max-height: 700px) {
+    .preview-column {
+      position: static;
+    }
+  }
+
+  @media (max-width: 860px) {
+    .preview-shortcut {
+      display: inline-flex;
+    }
     .main-layout {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
     }
     .preview-column {
       position: static;

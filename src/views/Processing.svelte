@@ -20,7 +20,6 @@
   import AlertTriangle from 'lucide-svelte/icons/triangle-alert';
   import Trash2 from 'lucide-svelte/icons/trash-2';
   import Check from 'lucide-svelte/icons/check';
-  import { onMount } from 'svelte';
   import ProgressBar from '$components/ProgressBar.svelte';
   import LogConsole from '$components/LogConsole.svelte';
 
@@ -28,12 +27,6 @@
   $: currentOutputPath = isRecapper ? $recapperConfig.outputPath : $toolkitConfig.outputPath;
 
   let showCancelModal = false;
-
-  onMount(() => {
-    if (!$isProcessing) {
-      currentView.set(isRecapper ? 'recapper-config' : 'toolkit-config');
-    }
-  });
 
   function handleCancelClick() {
     if (isRecapper) {
@@ -44,6 +37,7 @@
   }
 
   async function handleCancelRecapper() {
+    if (!$isProcessing) return;
     try {
       await cancelRecapper();
       if (currentOutputPath) {
@@ -59,6 +53,7 @@
 
   async function handleConfirmCancel(deleteFiles: boolean) {
     showCancelModal = false;
+    if (!$isProcessing) return;
     try {
       await cancelToolkit();
       if (deleteFiles && currentOutputPath) {
@@ -91,17 +86,21 @@
   <div class="header card">
     <div class="spinner-group">
       <div class="loader-wrap" class:loader-wrap-purple={isRecapper}>
-        <Loader2 size={32} class="animate-spin {isRecapper ? 'text-purple-400' : 'text-amber-400'}" />
+        {#if $isProcessing}
+          <Loader2 size={32} class="animate-spin {isRecapper ? 'text-purple-400' : 'text-amber-400'}" />
+        {:else}
+          <Check size={32} class={isRecapper ? 'text-purple-400' : 'text-amber-400'} />
+        {/if}
       </div>
       <div class="title-info">
         <div class="stage-row">
           <h1 class="title-md font-bold text-white">
-            {$activeFeature === 'toolkit' ? 'Processing Photos & Restoring EXIF...' : 'Generating Recap Video...'}
+            {!$isProcessing ? 'No operation running' : $activeFeature === 'toolkit' ? 'Processing Photos & Restoring EXIF...' : 'Generating Recap Video...'}
           </h1>
           <span class="badge {isRecapper ? 'badge-purple' : 'badge-yellow'}">{$progressState.stage}</span>
         </div>
         <p class="text-secondary text-sub">
-          {$progressState.current} of {$progressState.total} items &bull; <strong class="text-white font-mono">{$progressState.percentage.toFixed(2)}%</strong> completed
+          {$progressState.current} of {$progressState.total} items &bull; <strong class="text-white tabular-nums">{$progressState.percentage.toFixed(2)}%</strong> completed
         </p>
       </div>
     </div>
@@ -109,10 +108,10 @@
     <div class="actions-group">
       <button type="button" class="btn btn-secondary btn-sm" on:click={handleRunInBackground} title="Continue working while processing runs in background">
         <Minimize2 size={14} />
-        <span>Hide to Background</span>
+        <span>{$isProcessing ? 'Hide to Background' : 'Return to Configuration'}</span>
       </button>
 
-      <button type="button" class="btn btn-danger btn-sm" on:click={handleCancelClick}>
+      <button type="button" class="btn btn-danger btn-sm" on:click={handleCancelClick} disabled={!$isProcessing}>
         <XCircle size={14} />
         <span>Cancel Operation</span>
       </button>
@@ -131,7 +130,7 @@
       <p class="text-secondary text-sm">
         Processing will be stopped immediately. What would you like to do with the files that have already been generated in the output folder?
       </p>
-      <div class="dest-preview-box font-mono text-xs text-muted">
+      <div class="dest-preview-box tabular-nums text-xs text-muted">
         {currentOutputPath}
       </div>
     </div>
@@ -159,7 +158,7 @@
         <FolderOpen size={16} class={isRecapper ? 'text-purple-400' : 'text-amber-400'} />
         <div class="dest-text-group">
           <span class="dest-label">Output Destination:</span>
-          <span class="dest-path font-mono text-muted">{currentOutputPath}</span>
+          <span class="dest-path tabular-nums text-muted">{currentOutputPath}</span>
         </div>
       </div>
       <button
@@ -238,7 +237,7 @@
 
   .text-sub {
     font-size: 12.5px;
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
   }
 
   .actions-group {

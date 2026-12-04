@@ -1,4 +1,5 @@
 <script lang="ts">
+  import NavigationState from '$components/NavigationState.svelte';
   import {
     explorerData,
     calendarCurrentMonth,
@@ -346,13 +347,16 @@
   }
 </script>
 
+<NavigationState name="calendar-picker" bind:value={isPickerOpen} initial={false} layer={true} />
+<NavigationState group="calendar-picker" name="calendar-picker-year" bind:value={pickerYear} initial={2024} layer={false} />
+
 <svelte:window
   on:keydown={handleKeydown}
   on:keyup={handleKeyup}
   on:blur={() => { isShiftHeld = false; hoveredDateStr = null; }}
 />
 
-<div class="calendar-view-container" bind:this={calendarContainerEl}>
+<div class="calendar-view-container" bind:this={calendarContainerEl} data-navigation-scroll="calendar">
   <!-- Sticky Top Header containing BOTH Month Navigation and Weekday Headers in a solid opaque header -->
   <div class="calendar-sticky-topbar">
     <!-- Month Switcher Header with Centered Nav Cluster -->
@@ -725,13 +729,14 @@
 
 <style>
   .calendar-view-container {
+    --calendar-inset: clamp(8px, 1.6vw, 18px);
     display: flex;
     flex-direction: column;
     gap: 14px;
     background: #0d0d12;
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-lg);
-    padding: 0 18px 24px 18px;
+    padding: 0 var(--calendar-inset) 24px;
     height: 100%;
     overflow-y: auto;
     overflow-x: hidden;
@@ -743,8 +748,8 @@
     top: 0;
     z-index: 35;
     background: #0d0d12;
-    padding: 14px 18px 8px 18px;
-    margin: 0 -18px;
+    padding: 14px var(--calendar-inset) 8px;
+    margin-inline: calc(-1 * var(--calendar-inset));
     border-bottom: 1px solid rgba(255, 255, 255, 0.08);
     display: flex;
     flex-direction: column;
@@ -755,6 +760,8 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px;
     position: relative;
   }
 
@@ -1054,8 +1061,8 @@
 
   .days-matrix-grid {
     display: grid;
-    grid-template-columns: repeat(7, 1fr);
-    gap: 8px;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: clamp(4px, 0.8vw, 8px);
     border-radius: 14px;
   }
 
@@ -1073,6 +1080,11 @@
     outline: none;
     box-sizing: border-box;
     transition: transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.25s ease, border-color 0.25s ease, opacity 0.25s ease, filter 0.25s ease;
+  }
+
+  .day-cell.has-memory:focus-visible {
+    outline: 2px solid var(--accent-yellow);
+    outline-offset: 1px;
   }
 
   /* Crisp white outline for On-Time BeReals ONLY */
@@ -1272,7 +1284,7 @@
     align-items: center;
     gap: 4px;
     font-size: 10.5px;
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     color: #38bdf8;
     white-space: nowrap;
   }

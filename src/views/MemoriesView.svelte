@@ -1,4 +1,5 @@
 <script lang="ts">
+  import NavigationState from '$components/NavigationState.svelte';
   import { onMount } from 'svelte';
   import {
     explorerData,
@@ -105,13 +106,15 @@
   });
 
   async function handleLoadArchive(path: string) {
-    if (!path || !path.trim()) return;
+    if (!path.trim() || $isLoadingMemories) return;
     const target = path.trim();
     selectedPathInput = target;
     lastScannedArchivePath.set(target);
     await loadMemories(target);
   }
 </script>
+
+<NavigationState name="archive-menu" bind:value={isArchiveMenuOpen} initial={false} layer={true} />
 
 <div class="memories-view-container">
   <!-- Sticky Top Header & Filter Controls (Remains visible and accessible on scroll) -->
@@ -275,7 +278,7 @@
             <h3 class="loading-title">Loading Your BeReal Memories...</h3>
             <p class="loading-subtitle">{$memoriesLoadProgress.stage}</p>
           </div>
-          <span class="loading-pct-badge font-mono">{$memoriesLoadProgress.percentage}%</span>
+          <span class="loading-pct-badge tabular-nums">{$memoriesLoadProgress.percentage}%</span>
         </div>
 
         <div class="loading-track">
@@ -479,10 +482,10 @@
     position: sticky;
     top: -18px;
     z-index: 60;
-    padding: 10px 0 12px 0;
+    padding: 6px 0 10px;
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 9px;
     margin-bottom: 4px;
   }
 
@@ -554,7 +557,10 @@
   .header-right {
     display: flex;
     align-items: center;
-    gap: 10px;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-width: 0;
   }
 
   .header-action-btn {
@@ -611,6 +617,13 @@
     transition: all var(--transition-fast);
   }
 
+  .archive-name-text {
+    max-width: clamp(100px, 17vw, 220px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   .archive-info-badge:hover,
   .archive-info-badge.is-active {
     color: #ffffff;
@@ -638,7 +651,7 @@
     position: absolute;
     top: calc(100% + 8px);
     right: 0;
-    width: 290px;
+    width: min(290px, calc(100vw - 2 * var(--workspace-gutter)));
     background: #121218;
     border: 1px solid var(--border-medium);
     border-radius: var(--radius-md);
@@ -649,6 +662,35 @@
     gap: 3px;
     z-index: 100;
     animation: menuFadeIn 0.15s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  @media (max-width: 760px) {
+    .view-header-bar {
+      gap: 8px;
+    }
+
+    .header-left {
+      gap: 8px 12px;
+    }
+
+    .header-right {
+      width: 100%;
+    }
+
+    .archive-menu-container {
+      margin-inline-start: auto;
+    }
+
+    .segment-btn {
+      padding-inline: 10px;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .memories-view-container,
+    .archive-dropdown-menu {
+      animation: none;
+    }
   }
 
   @keyframes menuFadeIn {
@@ -679,7 +721,7 @@
 
   .dropdown-path {
     font-size: 11.5px;
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     color: var(--text-secondary);
     white-space: nowrap;
     overflow: hidden;
@@ -906,7 +948,7 @@
     border: 1px solid rgba(56, 189, 248, 0.22);
     border-radius: var(--radius-full);
     font-size: 12px;
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     color: #38bdf8;
     max-width: 320px;
     overflow: hidden;

@@ -1,21 +1,44 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
-  import { currentView, toolkitConfig, recapperConfig, activityHistory, registerNativeActivitySync } from '$lib/stores';
-  import { loadSettings, saveSettings, detectFfmpeg, loadActivityHistory, saveActivityHistory, clearNativeActivityHistory } from '$lib/tauri';
-  import { fly } from 'svelte/transition';
-  import { cubicOut } from 'svelte/easing';
+  import { onDestroy, onMount } from 'svelte';
+  import { currentView, toolkitConfig, recapperConfig, activityHistory, processingSettingsSaveStatus, registerNativeActivitySync } from '$lib/stores';
+  import { isTauri, loadSettings, saveSettings, detectFfmpeg, loadActivityHistory, saveActivityHistory, clearNativeActivityHistory } from '$lib/tauri';
+  import NavigationScope from '$components/NavigationScope.svelte';
   import Home from '../views/Home.svelte';
-  import ToolkitConfig from '../views/ToolkitConfig.svelte';
-  import RecapperConfig from '../views/RecapperConfig.svelte';
-  import MemoriesView from '../views/MemoriesView.svelte';
-  import Processing from '../views/Processing.svelte';
-  import Complete from '../views/Complete.svelte';
-  import Settings from '../views/Settings.svelte';
-  import Activity from '../views/Activity.svelte';
-  import About from '../views/About.svelte';
+
+  const viewLoaders = {
+    'toolkit-config': () => import('../views/ToolkitConfig.svelte'),
+    'recapper-config': () => import('../views/RecapperConfig.svelte'),
+    processing: () => import('../views/Processing.svelte'),
+    complete: () => import('../views/Complete.svelte'),
+    activity: () => import('../views/Activity.svelte'),
+    settings: () => import('../views/Settings.svelte'),
+    about: () => import('../views/About.svelte'),
+  };
+
+  type DeferredView = keyof typeof viewLoaders;
+  type ViewComponent = Awaited<ReturnType<(typeof viewLoaders)[DeferredView]>>['default'];
+  const loadedViews: Partial<Record<DeferredView, ViewComponent>> = {};
+
+  function loadView(view: DeferredView) {
+    return viewLoaders[view]().then(({ default: component }) => {
+      loadedViews[view] = component;
+      return component;
+    });
+  }
+
+  let memoriesView: ReturnType<typeof loadMemoriesView> | undefined;
+  function loadMemoriesView() {
+    return import('../views/MemoriesView.svelte');
+  }
+
+  $: if ($currentView === 'memories' && !memoriesView) {
+    memoriesView = loadMemoriesView();
+  }
 
   let isHydrated = false;
-  let saveTimer: ReturnType<typeof setTimeout> | null = null;
+  let saveTimer: ReturnType<typeof setTimeout> | undefined;
+  let settingsRevision = 0;
+  let pendingWrite = Promise.resolve();
 
   function persistSettingsNow() {
     if (!isHydrated || !$toolkitConfig || !$recapperConfig) return;
@@ -25,13 +48,43 @@
       lastInputPath: $toolkitConfig.inputPath,
       lastOutputPath: $toolkitConfig.outputPath,
     };
-    saveSettings(payload).catch(() => {});
+    clearTimeout(saveTimer);
+    saveTimer = undefined;
+    const revision = ++settingsRevision;
+    const snapshot = JSON.stringify(payload);
+    processingSettingsSaveStatus.set('saving');
+
+    let cacheSaved = false;
     try {
-      localStorage.setItem('bereal_studio_live_settings', JSON.stringify(payload));
+      localStorage.setItem('bereal_studio_live_settings', snapshot);
+      cacheSaved = true;
     } catch {}
+
+    pendingWrite = pendingWrite.then(async () => {
+      if (revision !== settingsRevision) return;
+      try {
+        if (isTauri()) {
+          await saveSettings(JSON.parse(snapshot));
+        } else if (!cacheSaved) {
+          throw new Error('Local settings storage is unavailable.');
+        }
+        if (revision === settingsRevision) processingSettingsSaveStatus.set('saved');
+      } catch (error) {
+        console.warn('Could not save processing settings:', error);
+        if (revision === settingsRevision) processingSettingsSaveStatus.set('error');
+      }
+    });
   }
 
+  onDestroy(() => {
+    flushScheduledSettings();
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('retry-processing-settings', persistSettingsNow);
+    }
+  });
+
   onMount(async () => {
+    window.addEventListener('retry-processing-settings', persistSettingsNow);
     // Immediate hydration from fast browser storage
     try {
       const cached = localStorage.getItem('bereal_studio_live_settings');
@@ -89,51 +142,60 @@
         const { loadAllDemoData } = await import('$lib/devMode');
         loadAllDemoData();
       }
-      const requestedView = urlParams.get('view') as any;
-      if (requestedView && ['home', 'toolkit-config', 'recapper-config', 'memories', 'activity', 'settings', 'about', 'processing', 'complete'].includes(requestedView)) {
-        currentView.set(requestedView);
-      }
     }
   });
 
-  // Continuous auto-save whenever any option, slider, toggle, or field changes
+  function scheduleSettingsSave() {
+    settingsRevision++;
+    processingSettingsSaveStatus.set('saving');
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(persistSettingsNow, 200);
+  }
+
+  function flushScheduledSettings() {
+    if (saveTimer !== undefined) persistSettingsNow();
+  }
+
+  // Coalesce rapid updates and serialize native writes.
   $: if (isHydrated && $toolkitConfig && $recapperConfig) {
-    if (saveTimer) clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => {
-      persistSettingsNow();
-    }, 200);
+    scheduleSettingsSave();
   }
 </script>
 
-<svelte:window on:beforeunload={persistSettingsNow} />
+<svelte:window on:beforeunload={flushScheduledSettings} />
 
-<!-- Retained Memories View (Kept alive in DOM for 0ms instantaneous tab switching) -->
-<div class="retained-view-stage" class:is-active={$currentView === 'memories'} aria-hidden={$currentView !== 'memories'}>
-  <MemoriesView />
-</div>
+<!-- Retain Memories after its first visit so switching tabs keeps the grid and scroll position. -->
+{#if memoriesView}
+  <div class="retained-view-stage" class:is-active={$currentView === 'memories'} aria-hidden={$currentView !== 'memories'} inert={$currentView !== 'memories'}>
+    <NavigationScope name="memories">
+      {#await memoriesView}
+        <p class="view-status" role="status">Loading Memories…</p>
+      {:then view}
+        <svelte:component this={view.default} />
+      {:catch}
+        <p class="view-status" role="alert">Could not load Memories.</p>
+      {/await}
+    </NavigationScope>
+  </div>
+{/if}
 
-<!-- Dynamic Views Stage (Home, Configs, Settings, Activity, About) -->
-{#if $currentView !== 'memories'}
+{#if $currentView === 'home'}
+  <NavigationScope name="home"><Home /></NavigationScope>
+{:else if $currentView !== 'memories'}
   {#key $currentView}
-    <div class="view-transition-stage" in:fly={{ y: 6, duration: 180, easing: cubicOut }}>
-      {#if $currentView === 'home'}
-        <Home />
-      {:else if $currentView === 'toolkit-config'}
-        <ToolkitConfig />
-      {:else if $currentView === 'recapper-config'}
-        <RecapperConfig />
-      {:else if $currentView === 'processing'}
-        <Processing />
-      {:else if $currentView === 'complete'}
-        <Complete />
-      {:else if $currentView === 'activity'}
-        <Activity />
-      {:else if $currentView === 'settings'}
-        <Settings />
-      {:else if $currentView === 'about'}
-        <About />
+    <NavigationScope name={$currentView}>
+      {#if loadedViews[$currentView]}
+        <svelte:component this={loadedViews[$currentView]} />
+      {:else}
+        {#await loadView($currentView)}
+          <p class="view-status" role="status">Loading view…</p>
+        {:then component}
+          <svelte:component this={component} />
+        {:catch}
+          <p class="view-status" role="alert">Could not load this view.</p>
+        {/await}
       {/if}
-    </div>
+    </NavigationScope>
   {/key}
 {/if}
 
@@ -158,8 +220,8 @@
     opacity: 1;
   }
 
-  .view-transition-stage {
-    width: 100%;
-    height: 100%;
+  .view-status {
+    padding: 1rem;
+    color: var(--text-muted);
   }
 </style>

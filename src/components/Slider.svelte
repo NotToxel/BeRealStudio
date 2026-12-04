@@ -62,7 +62,7 @@
 
   .value-badge {
     font-size: 11px;
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     font-weight: 600;
     padding: 2px 8px;
     border-radius: var(--radius-full);

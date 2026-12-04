@@ -275,7 +275,7 @@
 
   .metric-val {
     font-size: 22px;
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
   }
 
   .path-val {

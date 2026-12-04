@@ -169,11 +169,11 @@
       <span class="timeline-label">Timeline Pacing &amp; Hold Dynamics:</span>
       <div class="timeline-badges">
         {#if startPadding > 0}
-          <span class="pad-badge pad-start font-mono">Start Hold: {startPadding.toFixed(1)}s</span>
+          <span class="pad-badge pad-start tabular-nums">Start Hold: {startPadding.toFixed(1)}s</span>
         {/if}
-        <span class="mode-badge font-mono" style="color: {accent};">{mode} Curve</span>
+        <span class="mode-badge tabular-nums" style="color: {accent};">{mode} Curve</span>
         {#if endPadding > 0}
-          <span class="pad-badge pad-end font-mono">End Hold: {endPadding.toFixed(1)}s</span>
+          <span class="pad-badge pad-end tabular-nums">End Hold: {endPadding.toFixed(1)}s</span>
         {/if}
       </div>
     </div>
@@ -200,7 +200,7 @@
         >
           <div class="pad-block-content">
             <span class="pad-block-tag">START</span>
-            <span class="pad-block-val font-mono">{startPadding.toFixed(1)}s</span>
+            <span class="pad-block-val tabular-nums">{startPadding.toFixed(1)}s</span>
           </div>
         </div>
       {/if}
@@ -229,7 +229,7 @@
         >
           <div class="pad-block-content">
             <span class="pad-block-tag">END</span>
-            <span class="pad-block-val font-mono">{endPadding.toFixed(1)}s</span>
+            <span class="pad-block-val tabular-nums">{endPadding.toFixed(1)}s</span>
           </div>
         </div>
       {/if}
@@ -399,7 +399,7 @@
 
   .pad-block-tag {
     font-size: 8px;
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     font-weight: 700;
     letter-spacing: 0.04em;
   }

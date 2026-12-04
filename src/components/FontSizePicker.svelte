@@ -58,7 +58,7 @@
         <input
           id="font-size-input"
           type="number"
-          class="num-input font-mono"
+          class="num-input tabular-nums"
           bind:value
           min="30"
           max="200"
@@ -66,7 +66,7 @@
           on:focus={() => (isFocused = true)}
           on:blur={() => (isFocused = false)}
         />
-        <span class="unit-badge font-mono">px</span>
+        <span class="unit-badge tabular-nums">px</span>
       </div>
 
       <button

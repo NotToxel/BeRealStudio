@@ -15,6 +15,8 @@ export default defineConfig(async () => ({
   clearScreen: false,
   // 2. tauri expects a fixed port, fail if that port is not available
   server: {
+    // Shared app metadata (package.json) is imported by the navigation bar.
+    fs: { allow: ['.'] },
     port: 1420,
     strictPort: true,
     host: host || false,

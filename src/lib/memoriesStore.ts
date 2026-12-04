@@ -1,3 +1,4 @@
+import { navigation } from './navigation';
 import { writable, derived, get } from 'svelte/store';
 import type { ExplorerData, ExplorerMemory, ExplorerFilterState, PipCorner } from './types';
 import { loadExplorerMemories, readMediaFileDataUrl, convertFileSrc, isTauri } from './tauri';
@@ -23,14 +24,23 @@ export const initialFilterState: ExplorerFilterState = {
 // ─── Core Stores ──────────────────────────────────────────────────────────────
 
 export const explorerData = writable<ExplorerData | null>(null);
+let previousArchiveData: ExplorerData | null = null;
+explorerData.subscribe(data => {
+  // Replacing or disconnecting an archive must not resurrect its old dialogs.
+  if (Boolean(data) !== Boolean(previousArchiveData) || data?.mediaBasePath !== previousArchiveData?.mediaBasePath || data?.userName !== previousArchiveData?.userName) {
+    navigation.invalidate(key => key.startsWith('memories:') || key.startsWith('app:memory-menu:') || key.startsWith('app:orientation-') ||
+      ['explorer-filter', 'calendar-month', 'feed', 'feed-index', 'context-menu', 'memory-export', 'batch-export', 'batch-timezone', 'map-focus', 'orientation-editor', 'orientation-review'].includes(key));
+  }
+  previousArchiveData = data;
+});
 export const isLoadingMemories = writable<boolean>(false);
 export const memoriesLoadProgress = writable<{ percentage: number; stage: string }>({ percentage: 0, stage: 'Preparing archive...' });
 export const memoriesLoadError = writable<string | null>(null);
 
-export const activeExplorerView = writable<'grid' | 'calendar' | 'map'>('grid');
-export const mapFocusMemory = writable<ExplorerMemory | null>(null);
-export const activeFeedMemory = writable<ExplorerMemory | null>(null);
-export const activeFeedIndex = writable<number | null>(null);
+export const activeExplorerView = navigation.store<'grid' | 'calendar' | 'map'>('explorer-view', 'grid');
+export const mapFocusMemory = navigation.store<ExplorerMemory | null>('map-focus', null);
+export const activeFeedMemory = navigation.store<ExplorerMemory | null>('feed', null, true, undefined, 'feed');
+export const activeFeedIndex = navigation.store<number | null>('feed-index', null, false, undefined, 'feed');
 
 export function showMemoryOnMap(memory: ExplorerMemory) {
   if (!memory.location) return;
@@ -38,27 +48,34 @@ export function showMemoryOnMap(memory: ExplorerMemory) {
   activeExplorerView.set('map');
 }
 
-export const explorerFilter = writable<ExplorerFilterState>({ ...initialFilterState });
+export const explorerFilter = navigation.store<ExplorerFilterState>('explorer-filter', { ...initialFilterState }, false, (previous, next) => {
+  const { searchQuery: before, ...previousFilters } = previous;
+  const { searchQuery: after, ...nextFilters } = next;
+  return before !== after && JSON.stringify(previousFilters) === JSON.stringify(nextFilters) ? 300 : 0;
+}, 'filters');
 
-function matchesMemorySearch(m: ExplorerMemory, query: string): boolean {
-  const q = query.toLowerCase().trim();
-  if (!q) return true;
+const memorySearchFields = new WeakMap<ExplorerMemory, string[]>();
 
-  const captionMatch = m.caption ? m.caption.toLowerCase().includes(q) : false;
-  const locationMatch =
-    (m.suburb ? m.suburb.toLowerCase().includes(q) : false) ||
-    (m.city ? m.city.toLowerCase().includes(q) : false) ||
-    (m.country ? m.country.toLowerCase().includes(q) : false) ||
-    (m.locationName && !m.locationName.includes('°') && !/^-?\d+(\.\d+)?,\s*-?\d+/.test(m.locationName)
-      ? m.locationName.toLowerCase().includes(q)
-      : false);
+function hasSearchableLocationName(name?: string | null): name is string {
+  return !!name && !name.includes('°') && !/^-?\d+(\.\d+)?,\s*-?\d+/.test(name);
+}
 
-  const isoDate = `${m.year}-${String(m.month).padStart(2, '0')}-${String(m.day).padStart(2, '0')}`;
-  const isoDateTime = m.takenAt.replace(/(\.\d{3})?Z$/, '').replace(/([+-]\d{2}:?\d{2})$/, '');
-  const dateMatch = [m.dateFormatted, m.monthKey, isoDate, isoDateTime, m.takenAt, m.timeFormatted]
-    .some((value) => value.toLowerCase().includes(q));
+function matchesMemorySearch(memory: ExplorerMemory, query: string): boolean {
+  if (!query) return true;
 
-  return captionMatch || locationMatch || dateMatch;
+  let fields = memorySearchFields.get(memory);
+  if (!fields) {
+    const isoDate = `${memory.year}-${String(memory.month).padStart(2, '0')}-${String(memory.day).padStart(2, '0')}`;
+    const isoDateTime = memory.takenAt.replace(/(\.\d{3})?Z$/, '').replace(/([+-]\d{2}:?\d{2})$/, '');
+    fields = [
+      memory.caption, memory.suburb, memory.city, memory.country,
+      hasSearchableLocationName(memory.locationName) ? memory.locationName : null,
+      memory.dateFormatted, memory.monthKey, isoDate, isoDateTime, memory.takenAt, memory.timeFormatted,
+    ].flatMap(value => value ? [value.toLowerCase()] : []);
+    memorySearchFields.set(memory, fields);
+  }
+
+  return fields.some(field => field.includes(query));
 }
 
 // Global Audio settings (default muted state and volume level)
@@ -130,7 +147,7 @@ export function isMemoryVideo(m?: ExplorerMemory | null): boolean {
 
 export function hasMemoryLocation(m: ExplorerMemory): boolean {
   const hasCoords = !!m.location && (m.location.latitude !== 0 || m.location.longitude !== 0);
-  const hasName = !!m.locationName && !m.locationName.includes('°') && !/^-?\d+(\.\d+)?,\s*-?\d+/.test(m.locationName);
+  const hasName = hasSearchableLocationName(m.locationName);
   const hasRegion = !!m.city || !!m.country || !!m.suburb;
   return hasCoords || hasName || hasRegion;
 }
@@ -184,7 +201,7 @@ export function toggleBtsOnlyFilter() {
 }
 
 // Current month viewed in the Calendar view ("YYYY-MM")
-export const calendarCurrentMonth = writable<string>('');
+export const calendarCurrentMonth = navigation.store<string>('calendar-month', '', false, undefined, 'calendar');
 
 // ─── Multi-Selection Store ───────────────────────────────────────────────────
 
@@ -377,96 +394,6 @@ export function updateMemoriesTimezone(ids: Set<string>, timezone: string) {
   });
 }
 
-// ─── Derived Filtered Memories Store ──────────────────────────────────────────
-
-export const filteredMemories = derived<[typeof explorerData, typeof explorerFilter], ExplorerMemory[]>(
-  [explorerData, explorerFilter],
-  ([$data, $filter]) => {
-    if (!$data || !$data.memories) return [];
-
-    return $data.memories.filter((m: ExplorerMemory) => {
-      // 1. Text search
-      if (!matchesMemorySearch(m, $filter.searchQuery)) return false;
-
-      // 2. Year filter
-      if ($filter.selectedYear !== 'all' && m.year !== $filter.selectedYear) {
-        return false;
-      }
-
-      // 3. Month filter
-      if ($filter.selectedMonth !== 'all' && m.monthKey !== $filter.selectedMonth) {
-        return false;
-      }
-
-      // 4. Country filter
-      if ($filter.selectedCountry !== 'all' && m.country !== $filter.selectedCountry) {
-        return false;
-      }
-
-      // 5. City filter
-      if ($filter.selectedCity !== 'all' && m.city !== $filter.selectedCity) {
-        return false;
-      }
-
-      // 6. Suburb filter
-      if ($filter.selectedSuburb !== 'all' && m.suburb !== $filter.selectedSuburb) {
-        return false;
-      }
-
-      // 7. Location filter ('all' | 'include' | 'exclude')
-      const locFilter = $filter.locationFilter ?? ($filter.hasLocationOnly ? 'include' : 'all');
-      if (locFilter === 'include' && !hasMemoryLocation(m)) return false;
-      if (locFilter === 'exclude' && hasMemoryLocation(m)) return false;
-
-      // 8. BTS filter ('all' | 'include' | 'exclude')
-      const btsFilter = $filter.btsFilter ?? ($filter.hasBtsOnly ? 'include' : 'all');
-      if (btsFilter === 'include' && !hasMemoryBts(m)) return false;
-      if (btsFilter === 'exclude' && hasMemoryBts(m)) return false;
-
-      // 9. Caption filter ('all' | 'include' | 'exclude')
-      const capFilter = $filter.captionFilter ?? ($filter.hasCaptionOnly ? 'include' : 'all');
-      if (capFilter === 'include' && !hasMemoryCaption(m)) return false;
-      if (capFilter === 'exclude' && hasMemoryCaption(m)) return false;
-
-      // 10. Media filter ('all' | 'include' = videos only | 'exclude' = photos only)
-      const medFilter = $filter.mediaFilter ?? ($filter.hasVideoOnly ? 'include' : 'all');
-      if (medFilter === 'include' && !isMemoryVideo(m)) return false;
-      if (medFilter === 'exclude' && isMemoryVideo(m)) return false;
-
-      return true;
-    });
-  }
-);
-
-// Helper for cross-dimension facet count calculation
-function matchesFacet(m: ExplorerMemory, filter: ExplorerFilterState, ignoreDim?: 'year' | 'month' | 'country' | 'city' | 'suburb'): boolean {
-  if (!matchesMemorySearch(m, filter.searchQuery)) return false;
-  if (ignoreDim !== 'year' && filter.selectedYear !== 'all' && m.year !== filter.selectedYear) return false;
-  if (ignoreDim !== 'month' && filter.selectedMonth !== 'all' && m.monthKey !== filter.selectedMonth) return false;
-  if (ignoreDim !== 'country' && filter.selectedCountry !== 'all' && m.country !== filter.selectedCountry) return false;
-  if (ignoreDim !== 'city' && filter.selectedCity !== 'all' && m.city !== filter.selectedCity) return false;
-  if (ignoreDim !== 'suburb' && filter.selectedSuburb !== 'all' && m.suburb !== filter.selectedSuburb) return false;
-
-  const locFilter = filter.locationFilter ?? (filter.hasLocationOnly ? 'include' : 'all');
-  if (locFilter === 'include' && !hasMemoryLocation(m)) return false;
-  if (locFilter === 'exclude' && hasMemoryLocation(m)) return false;
-
-  const btsFilter = filter.btsFilter ?? (filter.hasBtsOnly ? 'include' : 'all');
-  if (btsFilter === 'include' && !hasMemoryBts(m)) return false;
-  if (btsFilter === 'exclude' && hasMemoryBts(m)) return false;
-
-  const capFilter = filter.captionFilter ?? (filter.hasCaptionOnly ? 'include' : 'all');
-  if (capFilter === 'include' && !hasMemoryCaption(m)) return false;
-  if (capFilter === 'exclude' && hasMemoryCaption(m)) return false;
-
-  const medFilter = filter.mediaFilter ?? (filter.hasVideoOnly ? 'include' : 'all');
-  if (medFilter === 'include' && !isMemoryVideo(m)) return false;
-  if (medFilter === 'exclude' && isMemoryVideo(m)) return false;
-
-  return true;
-}
-
-// ─── Derived Location & Date Counts Store (Live Compound Counts) ──────────────────
 export interface ExplorerFilterCounts {
   byYear: Map<number, number>;
   byMonth: Map<string, number>;
@@ -485,128 +412,120 @@ export interface ExplorerFilterCounts {
   btsCount: number;
 }
 
-export const explorerFilterCounts = derived(
-  [explorerData, explorerFilter],
-  ([$data, $filter]): ExplorerFilterCounts => {
-    const counts: ExplorerFilterCounts = {
-      byYear: new Map(),
-      byMonth: new Map(),
-      byCountry: new Map(),
-      byCity: new Map(),
-      bySuburb: new Map(),
-      locationWithCount: 0,
-      locationWithoutCount: 0,
-      videoCount: 0,
-      photoCount: 0,
-      btsWithCount: 0,
-      btsWithoutCount: 0,
-      captionWithCount: 0,
-      captionWithoutCount: 0,
-      locationCount: 0,
-      btsCount: 0,
-    };
-
-    if (!$data || !$data.memories) return counts;
-
-    for (const m of $data.memories) {
-      if (matchesFacet(m, $filter, 'year')) {
-        counts.byYear.set(m.year, (counts.byYear.get(m.year) || 0) + 1);
-      }
-      if (matchesFacet(m, $filter, 'month')) {
-        counts.byMonth.set(m.monthKey, (counts.byMonth.get(m.monthKey) || 0) + 1);
-      }
-      if (m.country && matchesFacet(m, $filter, 'country')) {
-        counts.byCountry.set(m.country, (counts.byCountry.get(m.country) || 0) + 1);
-      }
-      if (m.city && matchesFacet(m, $filter, 'city')) {
-        counts.byCity.set(m.city, (counts.byCity.get(m.city) || 0) + 1);
-      }
-      if (m.suburb && matchesFacet(m, $filter, 'suburb')) {
-        counts.bySuburb.set(m.suburb, (counts.bySuburb.get(m.suburb) || 0) + 1);
-      }
-
-      // Live counts for quick chips taking into account text search and date/region filters
-      if (!matchesMemorySearch(m, $filter.searchQuery)) continue;
-      if ($filter.selectedYear !== 'all' && m.year !== $filter.selectedYear) continue;
-      if ($filter.selectedMonth !== 'all' && m.monthKey !== $filter.selectedMonth) continue;
-      if ($filter.selectedCountry !== 'all' && m.country !== $filter.selectedCountry) continue;
-      if ($filter.selectedCity !== 'all' && m.city !== $filter.selectedCity) continue;
-      if ($filter.selectedSuburb !== 'all' && m.suburb !== $filter.selectedSuburb) continue;
-
-      if (hasMemoryLocation(m)) {
-        counts.locationWithCount++;
-        counts.locationCount++;
-      } else {
-        counts.locationWithoutCount++;
-      }
-
-      if (isMemoryVideo(m)) {
-        counts.videoCount++;
-      } else {
-        counts.photoCount++;
-      }
-
-      if (hasMemoryBts(m)) {
-        counts.btsWithCount++;
-        counts.btsCount++;
-      } else {
-        counts.btsWithoutCount++;
-      }
-
-      if (hasMemoryCaption(m)) {
-        counts.captionWithCount++;
-      } else {
-        counts.captionWithoutCount++;
-      }
-    }
-
-    return counts;
-  }
-);
-
-// Group cities by country for rich-looking dropdown menus (Live Filtered)
 export interface CountryCityGroup {
   country: string;
   totalPosts: number;
   cities: { name: string; count: number }[];
 }
 
-export const citiesByCountry = derived(
-  [explorerData, explorerFilter],
-  ([$data, $filter]): CountryCityGroup[] => {
-    if (!$data || !$data.memories) return [];
-    const countryMap = new Map<string, Map<string, number>>();
+const YEAR = 1;
+const MONTH = 2;
+const COUNTRY = 4;
+const CITY = 8;
+const SUBURB = 16;
 
-    for (const m of $data.memories) {
-      if (!matchesFacet(m, $filter, 'city')) continue;
+function increment<Key>(counts: Map<Key, number>, key: Key) {
+  counts.set(key, (counts.get(key) ?? 0) + 1);
+}
 
-      const country = m.country || 'Other';
-      const city = m.city || (m.locationName ? m.locationName.split(',')[0].trim() : '');
-      if (!city) continue;
+function matchesQuickFilter(filter: 'all' | 'include' | 'exclude', hasValue: boolean) {
+  return filter === 'all' || (filter === 'include') === hasValue;
+}
 
-      if (!countryMap.has(country)) {
-        countryMap.set(country, new Map());
-      }
-      const cityMap = countryMap.get(country)!;
-      cityMap.set(city, (cityMap.get(city) || 0) + 1);
+const explorerResults = derived([explorerData, explorerFilter], ([$data, filter]) => {
+  const memories: ExplorerMemory[] = [];
+  const cityCountsByCountry = new Map<string, Map<string, number>>();
+  const counts: ExplorerFilterCounts = {
+    byYear: new Map(),
+    byMonth: new Map(),
+    byCountry: new Map(),
+    byCity: new Map(),
+    bySuburb: new Map(),
+    locationWithCount: 0,
+    locationWithoutCount: 0,
+    videoCount: 0,
+    photoCount: 0,
+    btsWithCount: 0,
+    btsWithoutCount: 0,
+    captionWithCount: 0,
+    captionWithoutCount: 0,
+    locationCount: 0,
+    btsCount: 0,
+  };
+
+  const query = filter.searchQuery.trim().toLowerCase();
+  const locationFilter = filter.locationFilter ?? (filter.hasLocationOnly ? 'include' : 'all');
+  const btsFilter = filter.btsFilter ?? (filter.hasBtsOnly ? 'include' : 'all');
+  const captionFilter = filter.captionFilter ?? (filter.hasCaptionOnly ? 'include' : 'all');
+  const mediaFilter = filter.mediaFilter ?? (filter.hasVideoOnly ? 'include' : 'all');
+
+  for (const memory of $data?.memories ?? []) {
+    if (!matchesMemorySearch(memory, query)) continue;
+
+    // A facet includes records that fail only that facet's own filter.
+    let excludedBy = 0;
+    if (filter.selectedYear !== 'all' && memory.year !== filter.selectedYear) excludedBy |= YEAR;
+    if (filter.selectedMonth !== 'all' && memory.monthKey !== filter.selectedMonth) excludedBy |= MONTH;
+    if (filter.selectedCountry !== 'all' && memory.country !== filter.selectedCountry) excludedBy |= COUNTRY;
+    if (filter.selectedCity !== 'all' && memory.city !== filter.selectedCity) excludedBy |= CITY;
+    if (filter.selectedSuburb !== 'all' && memory.suburb !== filter.selectedSuburb) excludedBy |= SUBURB;
+    if ((excludedBy & (excludedBy - 1)) !== 0) continue;
+
+    const hasLocation = hasMemoryLocation(memory);
+    const hasBts = hasMemoryBts(memory);
+    const hasCaption = hasMemoryCaption(memory);
+    const hasVideo = isMemoryVideo(memory);
+
+    // Quick chip counts omit all four quick filters.
+    if (excludedBy === 0) {
+      counts[hasLocation ? 'locationWithCount' : 'locationWithoutCount']++;
+      counts[hasBts ? 'btsWithCount' : 'btsWithoutCount']++;
+      counts[hasCaption ? 'captionWithCount' : 'captionWithoutCount']++;
+      counts[hasVideo ? 'videoCount' : 'photoCount']++;
     }
 
-    const result: CountryCityGroup[] = [];
-    for (const [country, cityMap] of countryMap.entries()) {
-      let totalPosts = 0;
-      const cities: { name: string; count: number }[] = [];
-      for (const [name, count] of cityMap.entries()) {
-        totalPosts += count;
-        cities.push({ name, count });
-      }
-      cities.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-      result.push({ country, totalPosts, cities });
-    }
+    if (!matchesQuickFilter(locationFilter, hasLocation) || !matchesQuickFilter(btsFilter, hasBts)
+      || !matchesQuickFilter(captionFilter, hasCaption) || !matchesQuickFilter(mediaFilter, hasVideo)) continue;
 
-    result.sort((a, b) => b.totalPosts - a.totalPosts || a.country.localeCompare(b.country));
-    return result;
+    if (excludedBy === 0) memories.push(memory);
+    if (excludedBy === 0 || excludedBy === YEAR) increment(counts.byYear, memory.year);
+    if (excludedBy === 0 || excludedBy === MONTH) increment(counts.byMonth, memory.monthKey);
+    if ((excludedBy === 0 || excludedBy === COUNTRY) && memory.country) increment(counts.byCountry, memory.country);
+    if ((excludedBy === 0 || excludedBy === SUBURB) && memory.suburb) increment(counts.bySuburb, memory.suburb);
+    if (excludedBy === 0 || excludedBy === CITY) {
+      if (memory.city) increment(counts.byCity, memory.city);
+      const city = memory.city || (memory.locationName?.split(',', 1)[0].trim() ?? '');
+      if (city) {
+        const country = memory.country || 'Other';
+        let cityCounts = cityCountsByCountry.get(country);
+        if (!cityCounts) {
+          cityCounts = new Map();
+          cityCountsByCountry.set(country, cityCounts);
+        }
+        increment(cityCounts, city);
+      }
+    }
   }
-);
+
+  counts.locationCount = counts.locationWithCount;
+  counts.btsCount = counts.btsWithCount;
+  const cities: CountryCityGroup[] = [];
+  for (const [country, cityCounts] of cityCountsByCountry) {
+    let totalPosts = 0;
+    const groupedCities = Array.from(cityCounts, ([name, count]) => {
+      totalPosts += count;
+      return { name, count };
+    });
+    groupedCities.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+    cities.push({ country, totalPosts, cities: groupedCities });
+  }
+  cities.sort((a, b) => b.totalPosts - a.totalPosts || a.country.localeCompare(b.country));
+  return { memories, counts, cities };
+});
+
+export const filteredMemories = derived(explorerResults, result => result.memories);
+export const explorerFilterCounts = derived(explorerResults, result => result.counts);
+export const citiesByCountry = derived(explorerResults, result => result.cities);
 
 // Count of currently active filters for clear UI indication
 export const activeFilterCount = derived(explorerFilter, ($f) => {
@@ -813,12 +732,12 @@ export interface ContextMenuState {
   memory: ExplorerMemory | null;
 }
 
-export const contextMenuState = writable<ContextMenuState>({
+export const contextMenuState = navigation.store<ContextMenuState>('context-menu', {
   isOpen: false,
   x: 0,
   y: 0,
   memory: null,
-});
+}, true);
 
 export function openContextMenu(e: MouseEvent, memory: ExplorerMemory) {
   e.preventDefault();
@@ -839,7 +758,7 @@ export function openContextMenu(e: MouseEvent, memory: ExplorerMemory) {
 }
 
 export function closeContextMenu() {
-  contextMenuState.update((s) => ({ ...s, isOpen: false }));
+  contextMenuState.set({ isOpen: false, x: 0, y: 0, memory: null });
 }
 
 // ─── Partitioned Export Preferences (Photos, Videos, BTS) ─────────────────────
@@ -944,14 +863,14 @@ if (typeof window !== 'undefined') {
   });
 }
 
-export const exportModalState = writable<{
+export const exportModalState = navigation.store<{
   isOpen: boolean;
   memory: ExplorerMemory | null;
   initialCorner?: PipCorner;
-}>({
+}>('memory-export', {
   isOpen: false,
   memory: null,
-});
+}, true);
 
 export function openExportModal(memory: ExplorerMemory, initialCorner?: PipCorner) {
   exportModalState.set({
@@ -1145,9 +1064,9 @@ export function formatMemoryTimeTag(memory: ExplorerMemory, settings: MemoryHead
 }
 
 // ─── Batch Modals Shared Triggers ─────────────────────────────────────────────
-export const isBatchExportModalOpen = writable<boolean>(false);
+export const isBatchExportModalOpen = navigation.store<boolean>('batch-export', false, true);
 export const isBatchZipExport = writable<boolean>(false);
-export const isBatchTimezoneModalOpen = writable<boolean>(false);
+export const isBatchTimezoneModalOpen = navigation.store<boolean>('batch-timezone', false, true);
 
 export function openBatchExport(asZip: boolean = false) {
   isBatchZipExport.set(asZip);

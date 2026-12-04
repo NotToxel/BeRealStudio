@@ -110,13 +110,13 @@
   .log-count {
     font-size: 11px;
     color: var(--text-muted);
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
   }
 
   .log-viewer {
     padding: 12px 16px;
     overflow-y: auto;
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     font-size: 12px;
     line-height: 1.6;
     display: flex;

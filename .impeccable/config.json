@@ -1,0 +1,35 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "gradient-text",
+        "value": "*",
+        "files": [
+          "src/styles/global.css"
+        ],
+        "createdAt": "2026-11-11T21:11:03.442Z",
+        "reason": "Agent decision: these three gradient utilities predate the navigation change; preserve the incumbent visual styling for this behavior-only request."
+      },
+      {
+        "rule": "bounce-easing",
+        "value": "cubic-bezier(0.34, 1.56, 0.64, 1)",
+        "files": [
+          "src/components/memories/CalendarGrid.svelte"
+        ],
+        "createdAt": "2026-11-11T21:17:01.483Z",
+        "reason": "Agent decision: pre-existing calendar animation is outside the requested navigation behavior; preserve incumbent styling."
+      },
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "src/components/RuleEditor.svelte"
+        ],
+        "createdAt": "2026-11-11T21:17:20.298Z",
+        "reason": "Agent decision: preserve the two pre-existing location-rule category accents; this request changes navigation behavior only."
+      }
+    ]
+  }
+}

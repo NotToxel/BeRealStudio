@@ -1,4 +1,5 @@
 <script lang="ts">
+  import NavigationState from '$components/NavigationState.svelte';
   import { onMount, onDestroy } from 'svelte';
   import * as maplibregl from 'maplibre-gl';
   import type { GeoJSONSource, Marker } from 'maplibre-gl';
@@ -54,6 +55,15 @@
   let lastMarkerUpdate = 0;
   let resizeObserver: ResizeObserver | undefined;
   let lastFocusedMemoryId: string | null = null;
+  type CameraPosition = { longitude: number; latitude: number; zoom: number };
+  let camera: CameraPosition | null = null;
+  let appliedCamera: CameraPosition | null = null;
+
+  $: if (map && mapReady && camera && camera !== appliedCamera) {
+    appliedCamera = camera;
+    map.jumpTo({ center: [camera.longitude, camera.latitude], zoom: camera.zoom });
+  }
+  $: if (!$mapFocusMemory) lastFocusedMemoryId = null;
 
   $: located = getLocatedMemories($filteredMemories);
   $: placeLevel = ($explorerFilter.selectedCountry === 'all' ? 'country' : $explorerFilter.selectedCity === 'all' ? 'city' : 'suburb') as PlaceLevel;
@@ -446,11 +456,17 @@
       installLayers();
       if (!mapReady) {
         mapReady = true;
-        if (!$mapFocusMemory) setTimeout(() => fitItems(located), 50);
+        if (!$mapFocusMemory && !camera) setTimeout(() => { if (!camera) fitItems(located); }, 50);
       }
     });
     map.on('move', queueViewportUpdate);
     map.on('moveend', updateViewport);
+    map.on('moveend', () => {
+      if (!map) return;
+      const center = map.getCenter();
+      camera = { longitude: center.lng, latitude: center.lat, zoom: map.getZoom() };
+      appliedCamera = camera;
+    });
     map.on('render', queueMarkerUpdate);
     map.on('idle', renderMarkers);
     resizeObserver = new ResizeObserver(() => map?.resize());
@@ -472,6 +488,12 @@
     map = null;
   });
 </script>
+
+<NavigationState name="map-settings" bind:value={showTileSettings} initial={false} layer={true} />
+<NavigationState name="map-panel" bind:value={panelOpen} initial={true} layer={false} />
+<NavigationState group="map-panel" name="map-panel-mode" bind:value={panelMode} initial={'nearby'} layer={false} />
+<NavigationState group="map-panel" name="map-group" bind:value={selectedGroup} initial={null} layer={false} />
+<NavigationState name="map-camera" bind:value={camera} initial={null} layer={false} record={false} />
 
 <div class="memories-map-shell" class:panel-collapsed={!panelOpen}>
   <div class="map-canvas" bind:this={container} aria-label="Interactive map of geotagged memories"></div>
@@ -524,7 +546,7 @@
         <button type="button" class:active={panelMode === 'places'} on:click={() => (panelMode = 'places')}>Places</button>
         {#if selectedGroup}<button type="button" class:active={panelMode === 'group'} on:click={() => (panelMode = 'group')}>Photos ({selectedGroup.items.length})</button>{/if}
       </div>
-      <div class="panel-scroll">
+      <div class="panel-scroll" data-navigation-scroll="map-results">
         {#if panelMode === 'nearby'}
           {#if visibleItems.length === 0}<p class="panel-empty">Move the map to an area with memories.</p>{/if}
           {#each visibleItems.slice(0, 100) as item (item.memory.id)}

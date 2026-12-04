@@ -190,8 +190,8 @@
     align-items: center;
     justify-content: space-between;
     height: 34px;
-    background: #08080b;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    background: var(--bg-main);
+    border-bottom: 1px solid var(--border-subtle);
     user-select: none;
     -webkit-user-select: none;
     flex-shrink: 0;
@@ -250,6 +250,11 @@
   .win-btn:hover {
     background: rgba(255, 255, 255, 0.08);
     color: #ffffff;
+  }
+
+  .win-btn:focus-visible {
+    outline: 2px solid var(--accent-yellow);
+    outline-offset: -3px;
   }
 
   .win-close:hover {

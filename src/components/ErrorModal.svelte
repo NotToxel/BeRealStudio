@@ -1,4 +1,5 @@
 <script lang="ts">
+  import NavigationState from '$components/NavigationState.svelte';
   import { activeError } from '$lib/stores';
   import { diagnoseError, type ErrorDiagnosis } from '$lib/errorHelper';
   import AlertTriangle from 'lucide-svelte/icons/triangle-alert';
@@ -50,6 +51,8 @@
   }
 </script>
 
+<NavigationState name="error-details" bind:value={showDetails} initial={false} layer={true} />
+
 <svelte:window on:keydown={handleKeydown} />
 
 {#if $activeError && diagnosis}
@@ -70,7 +73,7 @@
           </div>
           <div>
             <h3 class="title-md font-bold text-white">{$activeError.title}</h3>
-            <span class="badge badge-rose font-mono text-xs mt-0.5">
+            <span class="badge badge-rose tabular-nums text-xs mt-0.5">
               {diagnosis.categoryLabel}
             </span>
           </div>
@@ -97,7 +100,7 @@
               <Lightbulb size={16} class="text-amber-400" />
               <strong class="text-white text-xs font-semibold">How to Resolve This:</strong>
             </div>
-            <div class="suggestion-content font-mono text-xs text-secondary">
+            <div class="suggestion-content tabular-nums text-xs text-secondary">
               {diagnosis.suggestion}
             </div>
           </div>
@@ -120,7 +123,7 @@
           </button>
 
           {#if showDetails}
-            <pre class="details-box font-mono">{diagnosis.rawDetails}</pre>
+            <pre class="details-box tabular-nums">{diagnosis.rawDetails}</pre>
           {/if}
         </div>
       </div>

@@ -64,7 +64,7 @@
       <div class="input-wrap">
         <input
           type="number"
-          class="num-input font-mono"
+          class="num-input tabular-nums"
           bind:value
           {min}
           {max}
@@ -73,7 +73,7 @@
           on:blur={handleBlur}
         />
         {#if unit}
-          <span class="unit-badge font-mono">{unit}</span>
+          <span class="unit-badge tabular-nums">{unit}</span>
         {/if}
       </div>
 

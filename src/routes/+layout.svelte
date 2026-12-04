@@ -1,5 +1,26 @@
 <script lang="ts">
   import '../styles/global.css';
+  import { onMount, tick } from 'svelte';
+  import { page } from '$app/state';
+  import { pushState, replaceState } from '$app/navigation';
+  import { navigation } from '$lib/navigation';
+  onMount(() => {
+    let cleanup: (() => void) | undefined;
+    let mounted = true;
+    void tick().then(() => {
+      if (!mounted) return;
+      cleanup = navigation.start(window, {
+        push: (url, state) => pushState(url, { ...page.state, ...state }),
+        replace: (url, state) => replaceState(url, { ...page.state, ...state }),
+        // Read the event's immutable payload, rather than page state which may
+        // still describe the page being left when popstate listeners run.
+        read: event => Object.values(event.state || {})
+          .map(value => (value as { berealNavigation?: { session: string; index: number } } | null)?.berealNavigation)
+          .find(Boolean),
+      });
+    });
+    return () => { mounted = false; cleanup?.(); };
+  });
   import { currentView } from '$lib/stores';
   import TitleBar from '$components/TitleBar.svelte';
   import NavBar from '$components/NavBar.svelte';
@@ -15,7 +36,7 @@
 <div class="app-container">
   <TitleBar />
   <NavBar />
-  <main class="main-content" class:is-memories-view={$currentView === 'memories'}>
+  <main class="main-content" data-navigation-scroll="main" class:is-memories-view={$currentView === 'memories'}>
     <slot />
   </main>
 </div>

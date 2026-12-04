@@ -1,4 +1,5 @@
 <script lang="ts">
+  import NavigationState from '$components/NavigationState.svelte';
   import { slide, fade } from 'svelte/transition';
   import {
     currentView,
@@ -123,6 +124,7 @@
     if (!jobToCancel) return;
     const job = jobToCancel;
     showJobCancelModal = false;
+    if (!$activeJobs.some(current => current.id === job.id && current.status === 'running')) return;
     try {
       await cancelJob(job.id);
       if (deleteFiles && job.outputPath) {
@@ -154,6 +156,11 @@
   $: recentJobs = $activeJobs.filter((j) => j.status !== 'running');
 </script>
 
+<NavigationState name="expanded-job-logs" bind:value={expandedLogs} initial={{}} layer={false} />
+
+<NavigationState name="clear-history" bind:value={showClearConfirm} />
+<NavigationState name="cancel-job-target" bind:value={jobToCancel} initial={null} layer={false} />
+
 <div class="activity-view">
   <!-- Top Bar -->
   <div class="top-nav">
@@ -163,7 +170,7 @@
     </button>
     <div class="header-titles">
       <h1 class="title-md font-bold">Activity &amp; Generation History</h1>
-      <span class="badge badge-sky font-mono">
+      <span class="badge badge-sky tabular-nums">
         {$activityHistory.length} {$activityHistory.length === 1 ? 'Run' : 'Runs'}
       </span>
     </div>
@@ -210,7 +217,7 @@
         <div class="section-header-left">
           <Sparkles size={16} class="text-amber-400" />
           <h2 class="title-sm font-bold text-white">Active Operations Queue</h2>
-          <span class="badge badge-yellow font-mono">{runningJobs.length} {runningJobs.length === 1 ? 'Job' : 'Jobs'} Running in Parallel</span>
+          <span class="badge badge-yellow tabular-nums">{runningJobs.length} {runningJobs.length === 1 ? 'Job' : 'Jobs'} Running in Parallel</span>
         </div>
       </div>
 
@@ -229,16 +236,16 @@
                 <div class="job-titles">
                   <div class="job-title-row">
                     <span class="job-title font-bold text-white">{job.title}</span>
-                    <span class="badge badge-{job.type === 'toolkit' ? 'yellow' : 'violet'} font-mono">
+                    <span class="badge badge-{job.type === 'toolkit' ? 'yellow' : 'violet'} tabular-nums">
                       {job.stage}
                     </span>
                     {#if job.memoriesCount}
-                      <span class="badge badge-yellow font-mono text-xs">
+                      <span class="badge badge-yellow tabular-nums text-xs">
                         <Camera size={11} /> {job.memoriesCount} Memories
                       </span>
                     {/if}
                     {#if job.dateRange}
-                      <span class="badge badge-neutral font-mono text-xs">
+                      <span class="badge badge-neutral tabular-nums text-xs">
                         <Calendar size={11} /> {job.dateRange}
                       </span>
                     {/if}
@@ -246,10 +253,10 @@
                   <div class="job-meta-row text-xs text-muted">
                     <span>Started {getRelativeTime(job.startTime)}</span>
                     <span>&bull;</span>
-                    <span class="font-mono">{job.current} / {job.total} items</span>
+                    <span class="tabular-nums">{job.current} / {job.total} items</span>
                     {#if job.currentFile}
                       <span>&bull;</span>
-                      <span class="job-current-file font-mono text-secondary" title={job.currentFile}>
+                      <span class="job-current-file tabular-nums text-secondary" title={job.currentFile}>
                         {job.currentFile}
                       </span>
                     {/if}
@@ -309,7 +316,7 @@
             <div class="job-progress-wrap">
               <div class="job-progress-info">
                 <span class="job-progress-label text-xs text-secondary font-medium">Pipeline Execution</span>
-                <span class="job-progress-pct font-mono font-bold text-amber-400">{job.percentage.toFixed(2)}%</span>
+                <span class="job-progress-pct tabular-nums font-bold text-amber-400">{job.percentage.toFixed(2)}%</span>
               </div>
               <div class="job-track">
                 <div class="job-fill {job.type === 'toolkit' ? 'fill-yellow' : 'fill-violet'}" style="width: {Math.min(Math.max(job.percentage, 0), 100)}%;"></div>
@@ -320,18 +327,18 @@
             {#if expandedLogs[job.id]}
               <div class="job-logs-console" transition:slide={{ duration: 220 }}>
                 <div class="logs-console-head">
-                  <span class="logs-console-title font-mono text-xs text-muted">Real-Time Event Stream</span>
-                  <span class="badge badge-dark font-mono text-xs">{job.logs.length} events</span>
+                  <span class="logs-console-title tabular-nums text-xs text-muted">Real-Time Event Stream</span>
+                  <span class="badge badge-dark tabular-nums text-xs">{job.logs.length} events</span>
                 </div>
                 <div class="logs-scroll-area">
                   {#if job.logs.length === 0}
-                    <div class="log-empty font-mono text-xs text-muted">Awaiting telemetry logs...</div>
+                    <div class="log-empty tabular-nums text-xs text-muted">Awaiting telemetry logs...</div>
                   {:else}
                     {#each job.logs as log}
                       <div class="log-line log-{log.level.toLowerCase()}">
-                        <span class="log-ts font-mono">[{log.timestamp.slice(11, 19)}]</span>
-                        <span class="log-lvl font-mono">[{log.level}]</span>
-                        <span class="log-msg font-mono">{log.message}</span>
+                        <span class="log-ts tabular-nums">[{log.timestamp.slice(11, 19)}]</span>
+                        <span class="log-lvl tabular-nums">[{log.level}]</span>
+                        <span class="log-msg tabular-nums">{log.message}</span>
                       </div>
                     {/each}
                   {/if}
@@ -357,10 +364,10 @@
               <span class="active-title font-bold text-white">
                 {$activeFeature === 'toolkit' ? 'Photo Processing Suite' : 'Recap Video Generator'}
               </span>
-              <span class="badge badge-yellow font-mono">{$progressState.stage || 'Processing'}</span>
+              <span class="badge badge-yellow tabular-nums">{$progressState.stage || 'Processing'}</span>
             </div>
-            <span class="active-desc text-secondary text-xs font-mono">
-              {$progressState.current} of {$progressState.total} items completed &bull; <strong class="text-amber-300 font-mono">{$progressState.percentage.toFixed(2)}%</strong>
+            <span class="active-desc text-secondary text-xs tabular-nums">
+              {$progressState.current} of {$progressState.total} items completed &bull; <strong class="text-amber-300 tabular-nums">{$progressState.percentage.toFixed(2)}%</strong>
             </span>
           </div>
         </div>
@@ -408,7 +415,7 @@
               </div>
               <div class="recent-job-titles">
                 <span class="font-semibold text-white text-sm">{job.title}</span>
-                <span class="text-xs text-muted font-mono">
+                <span class="text-xs text-muted tabular-nums">
                   {job.status === 'completed' ? 'Finished successfully' : job.status === 'cancelled' ? 'Cancelled by user' : job.errorMessage || 'Error encountered'} &bull; {getRelativeTime(job.startTime)}
                 </span>
               </div>
@@ -485,12 +492,12 @@
                 <div class="flex items-center gap-2 flex-wrap">
                   <span class="activity-title font-semibold text-white">{item.title}</span>
                   {#if item.memoriesCount}
-                    <span class="badge badge-yellow font-mono text-xs">
+                    <span class="badge badge-yellow tabular-nums text-xs">
                       <Camera size={11} /> {item.memoriesCount} Memories
                     </span>
                   {/if}
                   {#if item.dateRange}
-                    <span class="badge badge-neutral font-mono text-xs">
+                    <span class="badge badge-neutral tabular-nums text-xs">
                       <Calendar size={11} /> {item.dateRange}
                     </span>
                   {/if}
@@ -498,18 +505,18 @@
                 <div class="time-row">
                   <Clock size={11} class="text-muted" />
                   <span class="time-text text-muted">{formatTime(item.timestamp)}</span>
-                  <span class="rel-time text-muted font-mono">({getRelativeTime(item.timestamp)})</span>
+                  <span class="rel-time text-muted tabular-nums">({getRelativeTime(item.timestamp)})</span>
                 </div>
               </div>
             </div>
 
             <div class="head-right">
               {#if item.status === 'cancelled'}
-                <span class="badge badge-error font-mono">
+                <span class="badge badge-error tabular-nums">
                   <XCircle size={11} /> Cancelled
                 </span>
               {:else}
-                <span class="badge badge-success font-mono">
+                <span class="badge badge-success tabular-nums">
                   <CheckCircle size={11} /> {item.itemCount} {item.itemCount === 1 ? 'Item' : 'Items'}
                 </span>
               {/if}
@@ -525,7 +532,7 @@
           </div>
 
           {#if item.details}
-            <div class="activity-details font-mono text-xs text-secondary">
+            <div class="activity-details tabular-nums text-xs text-secondary">
               {item.details}
             </div>
           {/if}
@@ -534,12 +541,12 @@
           <div class="paths-box">
             <div class="path-row">
               <span class="path-label">Output:</span>
-              <span class="path-val font-mono" title={item.outputPath}>{item.outputPath}</span>
+              <span class="path-val tabular-nums" title={item.outputPath}>{item.outputPath}</span>
             </div>
             {#if item.inputPath}
               <div class="path-row">
                 <span class="path-label">Source:</span>
-                <span class="path-val font-mono text-muted" title={item.inputPath}>{item.inputPath}</span>
+                <span class="path-val tabular-nums text-muted" title={item.inputPath}>{item.inputPath}</span>
               </div>
             {/if}
           </div>
@@ -569,7 +576,7 @@
             </div>
           {:else if item.status === 'cancelled'}
             <div class="card-actions">
-              <span class="text-xs text-muted font-mono">
+              <span class="text-xs text-muted tabular-nums">
                 Cancelled by user &bull; Output files cleaned up
               </span>
             </div>
@@ -592,7 +599,7 @@
         This operation will be stopped immediately. What would you like to do with the files that have already been generated in the output folder?
       </p>
       {#if jobToCancel}
-        <div class="p-2 bg-black/40 border border-white/10 rounded font-mono text-xs text-muted break-all">
+        <div class="p-2 bg-black/40 border border-white/10 rounded tabular-nums text-xs text-muted break-all">
           {jobToCancel.outputPath}
         </div>
       {/if}

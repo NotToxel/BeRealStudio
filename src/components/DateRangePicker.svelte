@@ -1,4 +1,5 @@
 <script lang="ts">
+  import NavigationState from '$components/NavigationState.svelte';
   import type { MonthCount } from '$lib/types';
   import Calendar from 'lucide-svelte/icons/calendar';
   import Activity from 'lucide-svelte/icons/activity';
@@ -629,6 +630,11 @@
   }
 </script>
 
+<NavigationState name="date-month-menu:{title}" bind:value={showMonthDropdown} initial={false} layer={true} />
+<NavigationState name="date-picker:{title}" bind:value={activeCalendarPicker} initial={null} layer={true} />
+<NavigationState group="date-picker:{title}" name="date-year:{title}" bind:value={calViewYear} initial={2024} layer={false} />
+<NavigationState group="date-picker:{title}" name="date-month:{title}" bind:value={calViewMonth} initial={0} layer={false} />
+
 <svelte:window
   on:mousemove={handleWindowMouseMove}
   on:mouseup={handleWindowMouseUp}
@@ -642,7 +648,7 @@
       <Activity size={16} class={isPurple ? 'text-purple-400' : 'text-amber-400'} />
       <span class="title-sm font-semibold">{title}</span>
       {#if totalCount > 0}
-        <span class="badge {isFiltered ? (isPurple ? 'badge-purple' : 'badge-yellow') : 'badge-neutral'} font-mono">
+        <span class="badge {isFiltered ? (isPurple ? 'badge-purple' : 'badge-yellow') : 'badge-neutral'} tabular-nums">
           <Sparkles size={11} />
           {selectedCount} of {totalCount} Memories ({Math.round((selectedCount / totalCount) * 100 || 100)}%)
         </span>
@@ -718,7 +724,7 @@
           <div class="month-select-wrapper">
             <button
               type="button"
-              class="month-select-trigger font-mono"
+              class="month-select-trigger tabular-nums"
               class:active={showMonthDropdown || activePreset.startsWith('month-')}
               on:click|stopPropagation={() => {
                 showMonthDropdown = !showMonthDropdown;
@@ -741,13 +747,13 @@
               <div class="custom-dropdown-popover popover-container" on:click|stopPropagation>
                 <div class="dropdown-popover-header">
                   <span class="font-bold text-white text-xs">Available Months</span>
-                  <span class="badge badge-neutral text-xs font-mono">{availableMonths.length} Months</span>
+                  <span class="badge badge-neutral text-xs tabular-nums">{availableMonths.length} Months</span>
                 </div>
                 <div class="dropdown-popover-list">
                   {#each availableMonths as m}
                     <button
                       type="button"
-                      class="dropdown-popover-item font-mono"
+                      class="dropdown-popover-item tabular-nums"
                       class:active={activePreset === `month-${m.month}`}
                       on:click={() => setMonthPreset(m.month)}
                     >
@@ -787,7 +793,7 @@
         <span class="hint-text">
           Drag timeline across to select range • Drag handles to adjust
         </span>
-        <span class="hover-stat font-mono">
+        <span class="hover-stat tabular-nums">
           {#if hoveredPoint}
             <span class="text-amber-300">{formatMonthFull(hoveredPoint.month)}: <strong>{hoveredPoint.count} Memories</strong></span>
           {:else}
@@ -987,7 +993,7 @@
                 y={SVG_H - 12}
                 text-anchor="middle"
                 font-size="10"
-                font-family="monospace"
+                font-family="inherit"
                 fill={p.isFirstOfYear ? '#ffffff' : inRange ? activeColor : 'rgba(255, 255, 255, 0.45)'}
                 font-weight={p.isFirstOfYear || inRange ? '600' : '400'}
               >
@@ -1023,7 +1029,7 @@
       </span>
       <button
         type="button"
-        class="custom-picker-trigger font-mono"
+        class="custom-picker-trigger tabular-nums"
         class:active={activeCalendarPicker === 'start'}
         on:click|stopPropagation={() => openCalendar('start')}
       >
@@ -1045,7 +1051,7 @@
       </span>
       <button
         type="button"
-        class="custom-picker-trigger font-mono"
+        class="custom-picker-trigger tabular-nums"
         class:active={activeCalendarPicker === 'end'}
         on:click|stopPropagation={() => openCalendar('end')}
       >
@@ -1066,7 +1072,7 @@
       <div class="calendar-matrix-popover popover-container" on:click|stopPropagation>
         <!-- Popover Top Mode Tabs & Close -->
         <div class="cal-popover-top-bar">
-          <div class="cal-mode-tabs font-mono">
+          <div class="cal-mode-tabs tabular-nums">
             <button
               type="button"
               class="cal-mode-tab"
@@ -1102,7 +1108,7 @@
           <button type="button" class="cal-nav-btn" on:click={prevCalMonth} title="Previous Month">
             <ChevronLeft size={16} />
           </button>
-          <span class="cal-month-heading font-mono font-bold">
+          <span class="cal-month-heading tabular-nums font-bold">
             {FULL_MONTH_NAMES[calViewMonth]} {calViewYear}
           </span>
           <button type="button" class="cal-nav-btn" on:click={nextCalMonth} title="Next Month">
@@ -1111,7 +1117,7 @@
         </div>
 
         <!-- Days of Week Header -->
-        <div class="cal-weekdays-row font-mono">
+        <div class="cal-weekdays-row tabular-nums">
           <span>Mo</span>
           <span>Tu</span>
           <span>We</span>
@@ -1126,7 +1132,7 @@
           {#each calDays as cell}
             <button
               type="button"
-              class="cal-day-cell font-mono"
+              class="cal-day-cell tabular-nums"
               class:other-month={!cell.isCurrentMonth}
               class:in-range={cell.isInRange}
               class:is-start={cell.isStart}
@@ -1143,7 +1149,7 @@
 
         <!-- Popover Quick Action Footer -->
         <div class="cal-popover-footer">
-          <div class="cal-footer-info font-mono text-xs text-muted">
+          <div class="cal-footer-info tabular-nums text-xs text-muted">
             {#if startDate && endDate}
               <span>{formatDisplayDate(startDate)} – {formatDisplayDate(endDate)}</span>
             {:else if startDate}
@@ -1378,7 +1384,7 @@
     color: var(--text-secondary);
     padding: 2px 6px;
     font-size: 10.5px;
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     font-weight: 500;
     border-radius: calc(var(--radius-sm) - 2px);
     cursor: pointer;

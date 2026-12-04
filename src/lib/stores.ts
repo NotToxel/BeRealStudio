@@ -1,3 +1,4 @@
+import { navigation } from './navigation';
 import { writable } from 'svelte/store';
 import type {
   ViewMode,
@@ -71,7 +72,7 @@ export const defaultRecapperConfig: RecapperConfig = {
 };
 
 // Navigation & Active Mode
-export const currentView = writable<ViewMode>('home');
+export const currentView = navigation.store<ViewMode>('view', 'home');
 export const activeFeature = writable<'toolkit' | 'recapper'>('toolkit');
 export const unreadActivityCount = writable<number>(0);
 
@@ -295,7 +296,7 @@ export interface ModalError {
   message: string;
   details?: string;
 }
-export const activeError = writable<ModalError | null>(null);
+export const activeError = navigation.store<ModalError | null>('error', null, true);
 
 // FFmpeg Detection Store
 export const ffmpegInfo = writable<{ path: string | null; checking: boolean; checked: boolean }>({
@@ -370,3 +371,5 @@ export function deleteActivityRecord(id: string) {
 // ─── Hardware Acceleration & System Tool Stores ──────────────────────────────
 export const hwInfoStore = writable<HardwareAccelerationInfo | null>(null);
 export const exiftoolStore = writable<{ path: string | null; checked: boolean }>({ path: null, checked: false });
+
+export const processingSettingsSaveStatus = writable<'idle' | 'saving' | 'saved' | 'error'>('idle');

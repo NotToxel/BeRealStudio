@@ -1,4 +1,5 @@
 <script lang="ts">
+  import NavigationState from '$components/NavigationState.svelte';
   import { onMount } from 'svelte';
   import { listSystemFonts, pickFile } from '$lib/tauri';
   import { BUILTIN_FONT_OPTIONS } from '$lib/fonts';
@@ -81,6 +82,8 @@
   });
 </script>
 
+<NavigationState name="font:{label}" bind:value={isOpen} initial={false} layer={true} />
+
 <svelte:window on:click={handleOutsideClick} />
 
 <div class="font-picker-wrapper" bind:this={pickerRef}>
@@ -93,7 +96,7 @@
       <div class="custom-pill">
         <div class="custom-title-row">
           <Type size={14} class="text-amber-400" />
-          <span class="font-name font-mono">{customFileName}</span>
+          <span class="font-name tabular-nums">{customFileName}</span>
         </div>
         <button type="button" class="btn-clear" title="Remove Custom Font" on:click={handleResetCustom}>
           <X size={13} />
@@ -109,7 +112,7 @@
         on:click|stopPropagation={() => (isOpen = !isOpen)}
       >
         <div class="trigger-left">
-          <span class="font-preview-tag {currentBuiltin?.cssClass || ''}">
+          <span class="font-preview-tag">
             {currentBuiltin ? currentBuiltin.name : currentSystem ? currentSystem.family : 'Select Font'}
           </span>
           {#if currentBuiltin}
@@ -169,7 +172,7 @@
                 on:click={() => selectFont(font.id)}
               >
                 <div class="font-item-left">
-                  <span class="font-item-name {font.cssClass}">{font.name}</span>
+                  <span class="font-item-name">{font.name}</span>
                 </div>
 
                 <div class="font-item-right">
@@ -196,7 +199,7 @@
                   on:click={() => selectFont(font.path)}
                 >
                   <div class="font-item-left">
-                    <span class="font-item-name" style="font-family: '{font.family}', sans-serif;">{font.family}</span>
+                    <span class="font-item-name">{font.family}</span>
                   </div>
                   {#if selectedPath === font.path}
                     <Check size={13} class="text-amber-400" />

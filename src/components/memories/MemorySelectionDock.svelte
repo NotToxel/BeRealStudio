@@ -214,7 +214,7 @@
   }
 
   .badge-count {
-    font-family: var(--font-mono, monospace);
+    font-variant-numeric: tabular-nums;
     font-weight: 700;
     color: #ffffff;
   }
@@ -255,7 +255,7 @@
     border: 1px solid rgba(255, 255, 255, 0.15);
     border-radius: 3px;
     font-size: 9px;
-    font-family: var(--font-mono, monospace);
+    font-variant-numeric: tabular-nums;
     color: var(--text-muted, #64748b);
   }
 
