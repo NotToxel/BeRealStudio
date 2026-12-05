@@ -156,7 +156,7 @@ jobs:
           set -o pipefail
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
           bun run tauri build --target universal-apple-darwin --bundles dmg,app --verbose 2>&1 | tee tauri-build.log || (echo "=== BUILD LOG TAIL ===" && tail -n 120 tauri-build.log && exit 1)
-          lipo -verify_arch arm64 x86_64 src-tauri/target/universal-apple-darwin/release/bereal-studio
+          lipo src-tauri/target/universal-apple-darwin/release/bereal-studio -verify_arch arm64 x86_64
 
       - name: Build Tauri Desktop Application (Windows)
         if: matrix.platform == 'windows-latest'
