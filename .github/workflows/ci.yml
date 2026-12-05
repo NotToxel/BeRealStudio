@@ -80,7 +80,7 @@ jobs:
       matrix:
         include:
           - platform: 'macos-latest'
-            name: 'macOS'
+            name: 'macOS Universal'
           - platform: 'ubuntu-22.04'
             name: 'Linux x86_64'
           - platform: 'windows-latest'
@@ -146,7 +146,9 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          bun run tauri build --bundles dmg,app --verbose 2>&1 | tee tauri-build.log || (echo "=== BUILD LOG TAIL ===" && tail -n 120 tauri-build.log && exit 1)
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          bun run tauri build --target universal-apple-darwin --bundles dmg,app --verbose 2>&1 | tee tauri-build.log || (echo "=== BUILD LOG TAIL ===" && tail -n 120 tauri-build.log && exit 1)
+          lipo -verify_arch arm64 x86_64 src-tauri/target/universal-apple-darwin/release/bereal-studio
 
       - name: Build Tauri Desktop Application (Windows)
         if: matrix.platform == 'windows-latest'
@@ -164,7 +166,7 @@ jobs:
           name: binaries-${{ matrix.platform }}
           path: |
             src-tauri/target/release/bundle/nsis/*.exe
-            src-tauri/target/release/bundle/dmg/*.dmg
+            src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
             src-tauri/target/release/bundle/deb/*.deb
             src-tauri/target/release/bundle/appimage/*.AppImage
-          if-no-files-found: warn
+          if-no-files-found: error

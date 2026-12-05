@@ -106,7 +106,7 @@ async function main() {
       const readmeContent = fs.readFileSync(readmePath, 'utf8');
       const buildPaths = [
         `src-tauri/target/release/bundle/nsis/BeReal Studio_${pkgVer}_x64-setup.exe`,
-        `src-tauri/target/release/bundle/dmg/BeReal Studio_${pkgVer}_aarch64.dmg`,
+        `src-tauri/target/universal-apple-darwin/release/bundle/dmg/BeReal Studio_${pkgVer}_universal.dmg`,
         `src-tauri/target/release/bundle/deb/BeReal Studio_${pkgVer}_amd64.deb`,
         `appimage/BeReal Studio_${pkgVer}_amd64.AppImage`
       ];

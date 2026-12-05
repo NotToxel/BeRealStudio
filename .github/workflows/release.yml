@@ -32,7 +32,12 @@ jobs:
         run: |
           TAG="${GITHUB_REF#refs/tags/}"
           if [ "$TAG" = "$GITHUB_REF" ]; then
-            TAG="v2.0.0"
+            echo "Select a version tag to run the release workflow." >&2
+            exit 1
+          fi
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Expected a version tag such as v2.9.0." >&2
+            exit 1
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
@@ -61,73 +66,17 @@ jobs:
               releaseBody = `## 🚀 BeReal Studio ${tagName}\n\nOne-click desktop application to browse, composite, and recap BeReal GDPR archives.`;
             }
 
-            let releaseId;
-            // Check if release already exists
-            try {
-              const existing = await github.rest.repos.getReleaseByTag({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                tag: tagName
-              });
-              if (existing.data) {
-                await github.rest.repos.updateRelease({
-                  owner: context.repo.owner,
-                  repo: context.repo.repo,
-                  release_id: existing.data.id,
-                  name: `BeReal Studio ${tagName}`,
-                  body: releaseBody,
-                  draft: false,
-                  prerelease: false
-                });
-                releaseId = existing.data.id;
-              }
-            } catch (e) {
-              // Not found, proceed to create
+            const repo = { owner: context.repo.owner, repo: context.repo.repo };
+            const releases = await github.paginate(github.rest.repos.listReleases, { ...repo, per_page: 100 });
+            const existing = releases.find(release => release.tag_name === tagName);
+            if (existing && !existing.draft) {
+              throw new Error(`Release ${tagName} is already published.`);
             }
-
-            if (!releaseId) {
-              const { data } = await github.rest.repos.createRelease({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                tag_name: tagName,
-                name: `BeReal Studio ${tagName}`,
-                body: releaseBody,
-                draft: false,
-                prerelease: false
-              });
-              releaseId = data.id;
-            }
-
-            // Clean up any unwanted build script or junk assets across all repository releases (including v2.0.0)
-            try {
-              const releases = await github.rest.repos.listReleases({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                per_page: 50
-              });
-              for (const rel of releases.data) {
-                const assets = await github.rest.repos.listReleaseAssets({
-                  owner: context.repo.owner,
-                  repo: context.repo.repo,
-                  release_id: rel.id,
-                  per_page: 100
-                });
-                for (const asset of assets.data) {
-                  if (/^build[-_]script/i.test(asset.name) || /^bereal_studio\.exe$/i.test(asset.name)) {
-                    console.log(`Deleting unwanted asset: ${asset.name} (${asset.id}) from release ${rel.tag_name}`);
-                    await github.rest.repos.deleteReleaseAsset({
-                      owner: context.repo.owner,
-                      repo: context.repo.repo,
-                      asset_id: asset.id
-                    });
-                  }
-                }
-              }
-            } catch (e) {
-              console.log('Asset cleanup notice:', e.message);
-            }
-
-            return releaseId;
+            const metadata = { ...repo, name: `BeReal Studio ${tagName}`, body: releaseBody };
+            const { data } = existing
+              ? await github.rest.repos.updateRelease({ ...metadata, release_id: existing.id })
+              : await github.rest.repos.createRelease({ ...metadata, tag_name: tagName, draft: true });
+            return data.id;
 
   build-tauri:
     needs: create-release
@@ -138,7 +87,7 @@ jobs:
       matrix:
         include:
           - platform: 'macos-latest'
-            name: 'macOS'
+            name: 'macOS Universal'
           - platform: 'ubuntu-22.04'
             name: 'Linux x86_64'
           - platform: 'windows-latest'
@@ -205,7 +154,9 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          bun run tauri build --bundles dmg,app --verbose 2>&1 | tee tauri-build.log || (echo "=== BUILD LOG TAIL ===" && tail -n 120 tauri-build.log && exit 1)
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          bun run tauri build --target universal-apple-darwin --bundles dmg,app --verbose 2>&1 | tee tauri-build.log || (echo "=== BUILD LOG TAIL ===" && tail -n 120 tauri-build.log && exit 1)
+          lipo -verify_arch arm64 x86_64 src-tauri/target/universal-apple-darwin/release/bereal-studio
 
       - name: Build Tauri Desktop Application (Windows)
         if: matrix.platform == 'windows-latest'
@@ -231,11 +182,15 @@ jobs:
         shell: bash
         run: |
           mkdir -p "$GITHUB_WORKSPACE/release-artifacts"
+          target_release=src-tauri/target/release
+          if [ "$RUNNER_OS" = macOS ]; then
+            target_release=src-tauri/target/universal-apple-darwin/release
+          fi
           
           # Find and copy installer packages strictly from Tauri's bundle output directory
-          echo "=== Scanning for release bundle packages in src-tauri/target/release/bundle/ ==="
-          if [ -d "src-tauri/target/release/bundle" ]; then
-            find src-tauri/target/release/bundle/ -type f \( -name "*.dmg" -o -name "*.deb" -o -name "*.AppImage" -o -name "*.appimage" -o -name "*.msi" -o -name "*.exe" \) | while read -r f; do
+          echo "=== Scanning for release bundle packages in $target_release/bundle/ ==="
+          if [ -d "$target_release/bundle" ]; then
+            find "$target_release/bundle/" -type f \( -name "*.dmg" -o -name "*.deb" -o -name "*.AppImage" -o -name "*.appimage" -o -name "*.msi" -o -name "*.exe" \) | while read -r f; do
               echo "Found bundle: $f"
               cp "$f" "$GITHUB_WORKSPACE/release-artifacts/"
             done
@@ -255,19 +210,17 @@ jobs:
               tar -czf "$GITHUB_WORKSPACE/release-artifacts/BeReal-Studio-Linux-x86_64.tar.gz" -C "$GITHUB_WORKSPACE/release-artifacts" "BeReal-Studio-Linux-x86_64"
             fi
           elif [ "${{ runner.os }}" = "macOS" ]; then
-            if [ -f "src-tauri/target/release/bereal-studio" ]; then
+            if [ -f "$target_release/bereal-studio" ]; then
               echo "Found standalone macOS binary: bereal-studio"
-              cp "src-tauri/target/release/bereal-studio" "$GITHUB_WORKSPACE/release-artifacts/BeReal-Studio-macOS-arm64"
-              chmod +x "$GITHUB_WORKSPACE/release-artifacts/BeReal-Studio-macOS-arm64"
-              tar -czf "$GITHUB_WORKSPACE/release-artifacts/BeReal-Studio-macOS-arm64.tar.gz" -C "$GITHUB_WORKSPACE/release-artifacts" "BeReal-Studio-macOS-arm64"
+              cp "$target_release/bereal-studio" "$GITHUB_WORKSPACE/release-artifacts/BeReal-Studio-macOS-universal"
+              chmod +x "$GITHUB_WORKSPACE/release-artifacts/BeReal-Studio-macOS-universal"
+              tar -czf "$GITHUB_WORKSPACE/release-artifacts/BeReal-Studio-macOS-universal.tar.gz" -C "$GITHUB_WORKSPACE/release-artifacts" "BeReal-Studio-macOS-universal"
             fi
           fi
 
           # Package macOS .app directory into tarball if present
-          if [ -d "src-tauri/target/release/bundle/macos" ]; then
-            cd src-tauri/target/release/bundle/macos
-            tar -czf "$GITHUB_WORKSPACE/release-artifacts/BeReal-Studio-macOS.app.tar.gz" *.app 2>/dev/null || true
-            cd -
+          if [ "$RUNNER_OS" = macOS ]; then
+            tar -czf "$GITHUB_WORKSPACE/release-artifacts/BeReal-Studio-macOS.app.tar.gz" -C "$target_release/bundle/macos" 'BeReal Studio.app'
           fi
 
           echo "=== Final files in release-artifacts/ ==="
@@ -279,7 +232,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${{ needs.create-release.outputs.tag_name }}"
-          [ -z "$TAG" ] || [ "$TAG" = "true" ] && TAG="v2.0.0"
           echo "Uploading release artifacts for tag $TAG..."
           if [ -d "$GITHUB_WORKSPACE/release-artifacts" ]; then
             cd "$GITHUB_WORKSPACE/release-artifacts"
@@ -291,43 +243,35 @@ jobs:
             done
           fi
 
-  cleanup-release-assets:
+  publish-release:
     needs: [create-release, build-tauri]
     permissions:
       contents: write
     runs-on: ubuntu-latest
     steps:
-      - name: Purge Non-Release and Intermediate Build Binaries Across All Releases
+      - name: Verify installers and publish
         uses: actions/github-script@v7
+        env:
+          RELEASE_ID: ${{ needs.create-release.outputs.release_id }}
+          RELEASE_TAG: ${{ needs.create-release.outputs.tag_name }}
         with:
           script: |
-            try {
-              const releases = await github.rest.repos.listReleases({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                per_page: 50
-              });
-              for (const rel of releases.data) {
-                console.log(`Checking release assets for ${rel.tag_name} (${rel.id})...`);
-                const assets = await github.rest.repos.listReleaseAssets({
-                  owner: context.repo.owner,
-                  repo: context.repo.repo,
-                  release_id: rel.id,
-                  per_page: 100
-                });
-                for (const asset of assets.data) {
-                  if (/^build[-_]script/i.test(asset.name) || /^bereal_studio\.exe$/i.test(asset.name)) {
-                    console.log(`Purging unwanted asset: ${asset.name} (${asset.id}) from ${rel.tag_name}`);
-                    await github.rest.repos.deleteReleaseAsset({
-                      owner: context.repo.owner,
-                      repo: context.repo.repo,
-                      asset_id: asset.id
-                    });
-                  }
-                }
-              }
-              console.log('All repository release assets cleaned successfully.');
-            } catch (e) {
-              console.log('Error during asset cleanup:', e.message);
-            }
-
+            const release = {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              release_id: Number(process.env.RELEASE_ID),
+            };
+            const version = process.env.RELEASE_TAG.slice(1);
+            const assets = await github.paginate(github.rest.repos.listReleaseAssets, release);
+            const names = new Set(assets.filter(asset => asset.state === 'uploaded' && asset.size > 0).map(asset => asset.name));
+            const expected = [
+              `BeReal.Studio_${version}_x64-setup.exe`,
+              'bereal-studio.exe',
+              `BeReal.Studio_${version}_universal.dmg`,
+              'BeReal-Studio-macOS.app.tar.gz',
+              `BeReal.Studio_${version}_amd64.deb`,
+              `BeReal.Studio_${version}_amd64.AppImage`,
+            ];
+            const missing = expected.filter(name => !names.has(name));
+            if (missing.length) throw new Error(`Missing release assets: ${missing.join(', ')}`);
+            await github.rest.repos.updateRelease({ ...release, draft: false });
