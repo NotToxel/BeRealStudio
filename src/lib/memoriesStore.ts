@@ -1,6 +1,7 @@
 import { navigation } from './navigation';
 import { getSystemTimezone } from './timezones';
 import { writable, derived, get } from 'svelte/store';
+import { join } from '@tauri-apps/api/path';
 import type { ExplorerData, ExplorerMemory, ExplorerFilterState, PipCorner } from './types';
 import { loadExplorerMemories, scanArchive, readMediaFileDataUrl, convertFileSrc, isTauri } from './tauri';
 import { lastScannedArchivePath, currentArchive } from './stores';
@@ -35,7 +36,12 @@ explorerData.subscribe(data => {
   previousArchiveData = data;
 });
 export const isLoadingMemories = writable<boolean>(false);
-export const memoriesLoadProgress = writable<{ percentage: number; stage: string }>({ percentage: 0, stage: 'Preparing archive...' });
+let memoriesLoadRequest = 0;
+
+export function leaveMemoriesLoad() {
+  memoriesLoadRequest++;
+  isLoadingMemories.set(false);
+}
 export const memoriesLoadError = writable<string | null>(null);
 
 export const activeExplorerView = navigation.store<'grid' | 'calendar' | 'map'>('explorer-view', 'grid');
@@ -79,13 +85,15 @@ function matchesMemorySearch(memory: ExplorerMemory, query: string): boolean {
   return fields.some(field => field.includes(query));
 }
 
-// Global Audio settings (default muted state and volume level)
+// Playback preferences stored under the existing audio settings key
 export interface GlobalAudioSettings {
+  autoplayOnHover: boolean;
   defaultMuted: boolean;
   volume: number; // 0.0 to 1.0
 }
 
 const DEFAULT_AUDIO_SETTINGS: GlobalAudioSettings = {
+  autoplayOnHover: true,
   defaultMuted: true,
   volume: 0.8,
 };
@@ -606,23 +614,11 @@ export async function loadMemories(path?: string, recordImport = false): Promise
   if (get(isLoadingMemories)) return false;
   isLoadingMemories.set(true);
   memoriesLoadError.set(null);
-  memoriesLoadProgress.set({ percentage: 20, stage: 'Reading archive & extracting cached media...' });
-
-  // Progress simulation ticker during native extraction
-  const ticker = setInterval(() => {
-    memoriesLoadProgress.update((p) => {
-      if (p.percentage < 85) {
-        const nextPct = p.percentage + Math.min(15, (85 - p.percentage) * 0.35);
-        const stage = nextPct > 55 ? 'Reverse geocoding locations & indexing calendar...' : 'Parsing posts and dual camera perspectives...';
-        return { percentage: Math.round(nextPct), stage };
-      }
-      return p;
-    });
-  }, 180);
-
+  const request = ++memoriesLoadRequest;
   try {
     const data = await loadExplorerMemories(targetPath);
-    memoriesLoadProgress.set({ percentage: 100, stage: 'Memories loaded!' });
+    if (request !== memoriesLoadRequest) return false;
+    lastScannedArchivePath.set(targetPath);
     explorerData.set(data);
     if (path && recordImport) {
       void scanArchive(targetPath).catch((error) => console.warn('Could not validate imported archive:', error));
@@ -635,12 +631,12 @@ export async function loadMemories(path?: string, recordImport = false): Promise
 
     return true;
   } catch (err: any) {
+    if (request !== memoriesLoadRequest) return false;
     console.error('Failed to load explorer memories:', err);
     memoriesLoadError.set(err?.message || String(err));
     return false;
   } finally {
-    clearInterval(ticker);
-    isLoadingMemories.set(false);
+    if (request === memoriesLoadRequest) isLoadingMemories.set(false);
   }
 }
 
@@ -847,6 +843,30 @@ export const videoExportPreferences = writable<VideoExportPreferences>(loadSaved
 export const btsExportPreferences = writable<BtsExportPreferences>(loadSavedBtsPreferences());
 export const exportPreferences = photoExportPreferences; // backward compatibility
 
+const exportFolderKey = 'bereal_memory_export_folders';
+const exportFolderDefaults = { individual: '', group: '' };
+function loadExportFolders() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(exportFolderKey) || '{}');
+    return {
+      individual: typeof saved?.individual === 'string' ? saved.individual : '',
+      group: typeof saved?.group === 'string' ? saved.group : '',
+    };
+  } catch {
+    return { ...exportFolderDefaults };
+  }
+}
+
+export const memoryExportFolders = writable(loadExportFolders());
+if (typeof window !== 'undefined') memoryExportFolders.subscribe(folders => {
+  try { localStorage.setItem(exportFolderKey, JSON.stringify(folders)); } catch {}
+});
+
+export async function memoryExportSavePath(filename: string, destination: keyof typeof exportFolderDefaults = 'individual') {
+  const folder = get(memoryExportFolders)[destination];
+  return folder && isTauri() ? join(folder, filename) : filename;
+}
+
 if (typeof window !== 'undefined') {
   photoExportPreferences.subscribe((val) => {
     try {
@@ -963,19 +983,30 @@ export function replaceLocationPlaceholders(template: string, memory: ExplorerMe
 export function isFirstBeRealOfDay(memory: ExplorerMemory): boolean {
   if (!memory) return false;
   const dateStr = `${memory.year}-${String(memory.month).padStart(2, '0')}-${String(memory.day).padStart(2, '0')}`;
-  const map = get(rawMemoriesByDate);
-  const posts = map.get(dateStr);
-  if (!posts || posts.length === 0) return true;
-  return posts[0].id === memory.id;
+  const posts = get(rawMemoriesByDate).get(dateStr);
+  if (!posts?.length) return true;
+  let first = posts[0];
+  let earliest = Infinity;
+  for (const post of posts) {
+    const capturedAt = Date.parse(post.takenAt);
+    if (capturedAt < earliest) {
+      first = post;
+      earliest = capturedAt;
+    }
+  }
+  return first.id === memory.id;
+}
+
+export function isLateBeReal(memory: ExplorerMemory): boolean {
+  return memory.isLate && isFirstBeRealOfDay(memory);
 }
 
 export function replaceTimeTagPlaceholders(template: string, memory: ExplorerMemory): string {
   if (!template) return '';
   const shortDate = formatShortDate(memory);
-  const isFirst = isFirstBeRealOfDay(memory);
-  const isLateHighlight = memory.isLate && isFirst;
-  const lateStr = isLateHighlight ? (memory.lateDuration || 'Late') : 'On time';
-  const lateExactStr = isLateHighlight ? (memory.lateExact || memory.lateDuration || 'Late') : 'On time';
+  const isLateHighlight = isLateBeReal(memory);
+  const lateStr = isLateHighlight ? (memory.lateDuration || 'Late') : '';
+  const lateExactStr = isLateHighlight ? (memory.lateExact || memory.lateDuration || 'Late') : '';
 
   let result = template
     .replace(/\{time\}/gi, memory.timeFormatted || '')
@@ -1029,8 +1060,7 @@ export function formatMemoryLocation(memory: ExplorerMemory, settings: MemoryHea
 export function formatMemoryTimeTag(memory: ExplorerMemory, settings: MemoryHeaderSettings): string {
   if (!settings.showTimeTag) return '';
 
-  const isFirst = isFirstBeRealOfDay(memory);
-  const isLateHighlight = memory.isLate && isFirst;
+  const isLateHighlight = isLateBeReal(memory);
 
   if (settings.timeTagFormat === 'custom') {
     let customFormatted = replaceTimeTagPlaceholders(settings.customTimeTagText?.trim() || '', memory);

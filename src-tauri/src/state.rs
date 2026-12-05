@@ -18,6 +18,7 @@ pub enum Cancellation {
 struct Job {
     abort: Arc<AtomicBool>,
     cancellation: Option<Cancellation>,
+    accepting_cancellation: bool,
 }
 
 #[derive(Clone)]
@@ -39,9 +40,16 @@ impl AppState {
     pub fn register_job(&self, job_id: &str) -> Arc<AtomicBool> {
         let flag = Arc::new(AtomicBool::new(false));
         if let Ok(mut map) = self.active_jobs.lock() {
-            map.insert(job_id.to_string(), Job { abort: flag.clone(), cancellation: None });
+            map.insert(job_id.to_string(), Job { abort: flag.clone(), cancellation: None, accepting_cancellation: true });
         }
         flag
+    }
+
+    pub fn seal_job(&self, job_id: &str) -> Option<Cancellation> {
+        let mut jobs = self.active_jobs.lock().ok()?;
+        let job = jobs.get_mut(job_id)?;
+        job.accepting_cancellation = false;
+        job.cancellation
     }
 
     pub fn finish_job(&self, job_id: &str) -> Option<Cancellation> {
@@ -51,7 +59,7 @@ impl AppState {
     pub fn cancel_job(&self, job_id: &str, cancellation: Cancellation) -> bool {
         if let Ok(mut map) = self.active_jobs.lock() {
             if let Some(job) = map.get_mut(job_id) {
-                if job.cancellation.is_none() {
+                if job.accepting_cancellation && job.cancellation.is_none() {
                     job.cancellation = Some(cancellation);
                     job.abort.store(true, Ordering::SeqCst);
                     return true;
@@ -134,6 +142,9 @@ impl ProgressEmitter {
     }
 
     pub fn emit_progress(&self, event: &ProgressEvent) {
+        if self.job_id.is_some() && matches!(event.stage, crate::pipeline::types::ProcessingStage::Complete) {
+            return;
+        }
         let mut evt = event.clone();
         if evt.job_id.is_none() {
             evt.job_id = self.job_id.clone();

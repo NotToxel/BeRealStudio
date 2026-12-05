@@ -8,12 +8,13 @@
   export let value = '';
   export let disabled = false;
   export let label = '';
+  export let onValueChange: ((nextValue: string) => void) | undefined = undefined;
   export let options: Array<{ value: string; label: string }> = [];
 </script>
 
 <NavigationState name="select:{label}" bind:value={isOpen} />
 
-<Select.Root type="single" bind:open={isOpen} bind:value items={options} {disabled}>
+<Select.Root type="single" bind:open={isOpen} bind:value items={options} {disabled} {onValueChange}>
   <Select.Trigger bind:ref={trigger} class="filter-select-trigger" aria-label={label}>
     <span>{options.find(option => option.value === value)?.label || label}</span><ChevronDown size={14} />
   </Select.Trigger>

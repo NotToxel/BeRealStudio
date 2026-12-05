@@ -32,12 +32,13 @@
   $: activeBoxStroke = isPurple ? 'rgba(168, 85, 247, 0.35)' : 'rgba(255, 230, 0, 0.2)';
 
   // ─── SVG Coordinate System & Dimensions ──────────────────────────────────────
-  const SVG_W = 1000;
+  let measuredWidth = 0;
   const SVG_H = 130;
   const PAD_X = 36;
   const PAD_TOP = 20;
   const PAD_BOTTOM = 34;
-  const CHART_W = SVG_W - PAD_X * 2;
+  $: svgWidth = Math.max(1, measuredWidth);
+  $: chartWidth = Math.max(0, svgWidth - PAD_X * 2);
   const CHART_H = SVG_H - PAD_TOP - PAD_BOTTOM;
 
   $: maxCount = Math.max(...histogram.map((h) => h.count), 1);
@@ -172,7 +173,7 @@
     const n = histogram.length;
     if (n === 0) return [];
     return histogram.map((h, i) => {
-      const x = n === 1 ? SVG_W / 2 : PAD_X + (i / (n - 1)) * CHART_W;
+      const x = n === 1 ? svgWidth / 2 : PAD_X + (i / (n - 1)) * chartWidth;
       const normalized = Math.max(h.count / maxCount, 0.04);
       const y = SVG_H - PAD_BOTTOM - normalized * CHART_H;
       const isFirstOfYear = h.month.endsWith('-01');
@@ -219,14 +220,37 @@
 
   $: curvePaths = buildSmoothPath(points);
 
+  function getLabelIndices(plotPoints: Point[]): Set<number> {
+    if (plotPoints.length === 0) return new Set();
+    const last = plotPoints.length - 1;
+    const selected = new Set([0, last]);
+    const minSpacing = 52;
+
+    function addIfSpaced(index: number) {
+      if ([...selected].every((other) => Math.abs(plotPoints[index].x - plotPoints[other].x) >= minSpacing)) {
+        selected.add(index);
+      }
+    }
+
+    plotPoints.forEach((point, index) => {
+      if (point.isFirstOfYear) addIfSpaced(index);
+    });
+    plotPoints.forEach((_, index) => {
+      if (plotPoints.length < 18 || index % 3 === 0) addIfSpaced(index);
+    });
+    return selected;
+  }
+
+  $: labelIndices = getLabelIndices(points);
+
   // ─── Date / Coordinate Conversion Helpers ─────────────────────────────────────
 
-  function dateToX(dateStr: string): number {
-    if (!dateStr || points.length === 0) return PAD_X;
-    if (points.length === 1) return points[0].x;
+  function dateToX(dateStr: string, plotPoints: Point[], width: number, months: MonthCount[]): number {
+    if (!dateStr || plotPoints.length === 0) return PAD_X;
+    if (plotPoints.length === 1) return plotPoints[0].x;
 
-    const firstMonth = histogram[0].month;
-    const lastMonth = histogram[histogram.length - 1].month;
+    const firstMonth = months[0].month;
+    const lastMonth = months[months.length - 1].month;
 
     const minT = new Date(`${firstMonth}-01`).getTime();
     const lastParts = lastMonth.split('-');
@@ -239,12 +263,12 @@
     if (isNaN(curT)) return PAD_X;
 
     const ratio = Math.max(0, Math.min(1, (curT - minT) / (maxT - minT || 1)));
-    return PAD_X + ratio * CHART_W;
+    return PAD_X + ratio * width;
   }
 
   function xToDate(x: number): string {
     if (points.length === 0) return '';
-    const ratio = Math.max(0, Math.min(1, (x - PAD_X) / (CHART_W || 1)));
+    const ratio = Math.max(0, Math.min(1, (x - PAD_X) / (chartWidth || 1)));
 
     const firstMonth = histogram[0].month;
     const lastMonth = histogram[histogram.length - 1].month;
@@ -269,53 +293,55 @@
   }
 
   // Active selection box coordinates
-  $: selStartX = startDate ? dateToX(startDate) : PAD_X;
-  $: selEndX = endDate ? dateToX(endDate) : PAD_X + CHART_W;
+  $: selStartX = startDate ? dateToX(startDate, points, chartWidth, histogram) : PAD_X;
+  $: selEndX = endDate ? dateToX(endDate, points, chartWidth, histogram) : PAD_X + chartWidth;
   $: boxLeft = Math.min(selStartX, selEndX);
   $: boxRight = Math.max(selStartX, selEndX);
   $: boxWidth = Math.max(boxRight - boxLeft, 2);
 
   // ─── Click & Drag Selection State ───────────────────────────────────────────
 
+  type DragMode = 'new' | 'left-handle' | 'right-handle' | 'pan';
+
   let svgElement: SVGSVGElement | null = null;
   let isDragging = false;
   let dragAnchorX: number | null = null;
-  let dragMode: 'new' | 'left-handle' | 'right-handle' | 'pan' = 'new';
+  let dragMode: DragMode = 'new';
   let hoveredPoint: Point | null = null;
   let cursorSvgX = 0;
   let cursorSvgY = 0;
 
-  function getSvgPoint(e: MouseEvent): { x: number; y: number } {
-    if (!svgElement) return { x: 0, y: 0 };
-    const rect = svgElement.getBoundingClientRect();
-    const scaleX = SVG_W / rect.width;
-    const scaleY = SVG_H / rect.height;
-    return {
-      x: (e.clientX - rect.left) * scaleX,
-      y: (e.clientY - rect.top) * scaleY,
-    };
+  function getTimelinePoint(e: MouseEvent): DOMPoint {
+    const transform = svgElement?.getScreenCTM();
+    const point = new DOMPoint(e.clientX, e.clientY);
+    return transform ? point.matrixTransform(transform.inverse()) : point;
   }
+
+  function getDragMode(x: number, y: number, left: number, right: number): DragMode {
+    if (y < PAD_TOP - 8 || y > SVG_H - PAD_BOTTOM + 6) return 'new';
+
+    const leftDist = Math.abs(x - left);
+    const rightDist = Math.abs(x - right);
+    if (Math.min(leftDist, rightDist) <= 14) {
+      return leftDist <= rightDist ? 'left-handle' : 'right-handle';
+    }
+    return x > left && x < right ? 'pan' : 'new';
+  }
+
+  $: cursorMode = isDragging ? dragMode : getDragMode(cursorSvgX, cursorSvgY, boxLeft, boxRight);
+  $: timelineCursor = cursorMode === 'pan' ? (isDragging ? 'grabbing' : 'grab')
+    : cursorMode === 'new' ? 'crosshair' : 'ew-resize';
 
   function handleSvgMouseDown(e: MouseEvent) {
     if (histogram.length === 0) return;
-    const { x } = getSvgPoint(e);
+    const { x, y } = getTimelinePoint(e);
+    cursorSvgX = x;
+    cursorSvgY = y;
+    dragMode = getDragMode(x, y, boxLeft, boxRight);
     isDragging = true;
+    dragAnchorX = dragMode === 'left-handle' ? boxRight : dragMode === 'right-handle' ? boxLeft : x;
 
-    const leftDist = Math.abs(x - boxLeft);
-    const rightDist = Math.abs(x - boxRight);
-
-    if (leftDist <= 14) {
-      dragMode = 'left-handle';
-      dragAnchorX = boxRight; // preserve opposite side
-    } else if (rightDist <= 14) {
-      dragMode = 'right-handle';
-      dragAnchorX = boxLeft;
-    } else if (x > boxLeft + 8 && x < boxRight - 8) {
-      dragMode = 'pan';
-      dragAnchorX = x;
-    } else {
-      dragMode = 'new';
-      dragAnchorX = x;
+    if (dragMode === 'new') {
       const clickedDate = xToDate(x);
       startDate = clickedDate;
       endDate = clickedDate;
@@ -339,7 +365,7 @@
       }
     }
 
-    const { x, y } = getSvgPoint(e);
+    const { x, y } = getTimelinePoint(e);
     cursorSvgX = x;
     cursorSvgY = y;
 
@@ -362,7 +388,7 @@
       const deltaX = x - dragAnchorX;
       dragAnchorX = x;
       const curLeft = boxLeft;
-      const newLeft = Math.max(PAD_X, Math.min(PAD_X + CHART_W - boxWidth, curLeft + deltaX));
+      const newLeft = Math.max(PAD_X, Math.min(PAD_X + chartWidth - boxWidth, curLeft + deltaX));
       const newRight = newLeft + boxWidth;
       startDate = xToDate(newLeft);
       endDate = xToDate(newRight);
@@ -483,7 +509,7 @@
       const found = availableMonths.find((m) => m.month === mKey);
       return found ? `${found.fullLabel} (${found.count})` : formatMonthFull(mKey);
     }
-    return 'Jump to Month...';
+    return 'Choose month';
   })();
 
   // ─── Custom Popovers State ──────────────────────────────────────────────────
@@ -730,9 +756,10 @@
                 showMonthDropdown = !showMonthDropdown;
                 activeCalendarPicker = null;
               }}
-              title="Quick select specific archive month"
+              aria-label="Choose archive month, {activeMonthLabel}"
+              aria-expanded={showMonthDropdown}
             >
-              <Calendar size={12} class="text-sky-400" />
+              <Calendar size={14} />
               <span class="truncate">{activeMonthLabel}</span>
               {#if showMonthDropdown}
                 <ChevronUp size={12} class="text-muted" />
@@ -791,7 +818,7 @@
       <!-- Concise Hover Status & Guidance Bar -->
       <div class="timeline-hint-row">
         <span class="hint-text">
-          Drag timeline across to select range • Drag handles to adjust
+          Drag outside the selection to start a range • Drag inside to move it • Drag an edge to resize
         </span>
         <span class="hover-stat tabular-nums">
           {#if hoveredPoint}
@@ -804,12 +831,11 @@
 
       <!-- SVG Continuous Line & Area Canvas -->
       <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div class="svg-canvas-container" on:mousedown={handleSvgMouseDown}>
+      <div class="svg-canvas-container" style:cursor={timelineCursor} bind:clientWidth={measuredWidth} on:mousedown={handleSvgMouseDown}>
         <svg
           bind:this={svgElement}
           class="timeline-svg"
-          viewBox="0 0 {SVG_W} {SVG_H}"
-          preserveAspectRatio="none"
+          viewBox="0 0 {svgWidth} {SVG_H}"
         >
           <defs>
             <linearGradient id="area-grad-dimmed" x1="0" y1="0" x2="0" y2="1">
@@ -832,7 +858,7 @@
           <line
             x1={PAD_X}
             y1={SVG_H - PAD_BOTTOM}
-            x2={SVG_W - PAD_X}
+            x2={svgWidth - PAD_X}
             y2={SVG_H - PAD_BOTTOM}
             stroke="rgba(255, 255, 255, 0.12)"
             stroke-width="1"
@@ -964,7 +990,6 @@
           <!-- 5. Month Markers & Baseline Labels -->
           {#each points as p, i}
             {@const inRange = isMonthInRange(p.month)}
-            {@const showLabel = i === 0 || i === points.length - 1 || p.isFirstOfYear || (points.length < 18 ? true : i % 3 === 0)}
 
             <line
               x1={p.x}
@@ -987,7 +1012,7 @@
               class:point-hovered={hoveredPoint?.month === p.month}
             />
 
-            {#if showLabel}
+            {#if labelIndices.has(i)}
               <text
                 x={p.x}
                 y={SVG_H - 12}
@@ -1270,39 +1295,32 @@
   /* ── Custom Styled Month Selector & Popover ── */
   .month-selector-group {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
-    background: #0d0d12;
-    padding: 3px 5px;
-    border-radius: var(--radius-md);
-    border: 1px solid var(--border-subtle);
-    position: relative;
+    gap: 8px;
   }
 
-  .month-select-wrapper {
-    position: relative;
-  }
+  .month-select-wrapper { position: relative; }
 
   .month-select-trigger {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    background: #15151c;
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    color: #38bdf8;
-    padding: 3px 10px;
-    font-size: 11px;
-    font-weight: 600;
+    gap: 8px;
+    min-height: 32px;
+    padding: 4px 10px;
+    border: 1px solid var(--border-medium);
     border-radius: var(--radius-sm);
+    background: var(--bg-card);
+    color: var(--text-main);
+    font-size: 12px;
+    font-weight: 600;
     cursor: pointer;
-    outline: none;
-    transition: all var(--transition-fast);
   }
 
   .month-select-trigger:hover,
   .month-select-trigger.active {
-    border-color: rgba(56, 189, 248, 0.45);
-    background: #1c1c26;
+    background: var(--bg-card-hover);
+    border-color: var(--border-focus);
   }
 
   .custom-dropdown-popover {
@@ -1457,7 +1475,6 @@
     position: relative;
     width: 100%;
     height: 130px;
-    cursor: crosshair;
     user-select: none;
   }
 

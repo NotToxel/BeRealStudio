@@ -3,8 +3,22 @@
   import { onMount, tick } from 'svelte';
   import { page } from '$app/state';
   import { pushState, replaceState } from '$app/navigation';
+  import { withDeadline } from '$lib/jobCancellation';
   import { navigation } from '$lib/navigation';
+  let pageScrolling = false;
+  let scrollIdleTimer: ReturnType<typeof setTimeout> | undefined;
+  const styledScrollbarViews = ['toolkit-config', 'recapper-config', 'settings', 'about', 'activity'];
+  $: hasStyledScrollbar = styledScrollbarViews.includes($currentView);
+
+  function handleMainScroll() {
+    if (!hasStyledScrollbar) return;
+    pageScrolling = true;
+    clearTimeout(scrollIdleTimer);
+    scrollIdleTimer = setTimeout(() => { pageScrolling = false; }, 700);
+  }
+
   onMount(() => {
+    document.getElementById("startup-recovery")?.remove();
     let cleanup: (() => void) | undefined;
     let mounted = true;
     void tick().then(() => {
@@ -19,7 +33,11 @@
           .find(Boolean),
       });
     });
-    return () => { mounted = false; cleanup?.(); };
+    return () => {
+      mounted = false;
+      clearTimeout(scrollIdleTimer);
+      cleanup?.();
+    };
   });
   import { currentView } from '$lib/stores';
   import TitleBar from '$components/TitleBar.svelte';
@@ -37,7 +55,14 @@
 <div class="app-container">
   <TitleBar />
   <NavBar />
-  <main class="main-content" data-navigation-scroll="main" class:is-memories-view={$currentView === 'memories'}>
+  <main
+    class="main-content"
+    data-navigation-scroll="main"
+    class:is-memories-view={$currentView === 'memories'}
+    data-page-scrollbar={hasStyledScrollbar ? $currentView : undefined}
+    class:is-page-scrolling={hasStyledScrollbar && pageScrolling}
+    on:scroll={handleMainScroll}
+  >
     <slot />
   </main>
 </div>
@@ -47,8 +72,24 @@
 <ExportMemoryModal />
 <MemoryFeedModal />
 {#if $orientationReviewOpen}
-  {#await import('$components/memories/OrientationReview.svelte') then view}
-    <svelte:component this={view.default} />
+  {#await withDeadline(import('$components/memories/OrientationReview.svelte'), 15000, 'Orientation review did not load.')}
+    <p class="orientation-status" role="status">Opening orientation review…</p>
+  {:then view}
+    <svelte:boundary>
+      <svelte:component this={view.default} />
+      {#snippet failed(_error, reset)}
+        <p class="orientation-status" role="alert">
+          Could not display orientation review.
+          <button type="button" class="btn btn-secondary btn-sm" on:click={reset}>Retry</button>
+          <button type="button" class="btn btn-secondary btn-sm" on:click={() => orientationReviewOpen.set(false)}>Close</button>
+        </p>
+      {/snippet}
+    </svelte:boundary>
+  {:catch}
+    <p class="orientation-status" role="alert">
+      Could not open orientation review.
+      <button type="button" class="btn btn-secondary btn-sm" on:click={() => orientationReviewOpen.set(false)}>Close</button>
+    </p>
   {/await}
 {/if}
 {#if $currentView === 'memories'}
@@ -56,6 +97,15 @@
 {/if}
 
 <style>
+  .orientation-status {
+    position: fixed;
+    inset: auto 1rem 1rem auto;
+    z-index: 100;
+    padding: 1rem;
+    background: var(--bg-card, #18181b);
+    border-radius: var(--radius-md);
+  }
+
   :global(body) {
     background-color: #0a0a0c;
   }

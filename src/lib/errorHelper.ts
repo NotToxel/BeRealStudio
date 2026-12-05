@@ -14,14 +14,19 @@ export interface ErrorDiagnosis {
 }
 
 export function diagnoseError(rawError: unknown, contextTitle?: string): ErrorDiagnosis {
-  const errStr = typeof rawError === 'string' 
-    ? rawError 
-    : (rawError instanceof Error ? rawError.message : JSON.stringify(rawError));
+  let errStr: string;
+  try {
+    errStr = typeof rawError === 'string'
+      ? rawError
+      : rawError instanceof Error ? rawError.message : (JSON.stringify(rawError) ?? String(rawError));
+  } catch {
+    errStr = 'Unexpected error details could not be read.';
+  }
 
   const lower = errStr.toLowerCase();
 
   // 1. OS Error 5 / Access Denied / Permission Denied
-  if (lower.includes('os error 5') || lower.includes('access is denied') || lower.includes('permissiondenied') || lower.includes('permission denied')) {
+  if (/\bos error 5\b/.test(lower) || lower.includes('access is denied') || lower.includes('permissiondenied') || lower.includes('permission denied')) {
     return {
       title: contextTitle || 'Permission Denied (Access Denied)',
       category: 'Permission',
@@ -38,7 +43,7 @@ export function diagnoseError(rawError: unknown, contextTitle?: string): ErrorDi
   }
 
   // 2. OS Error 32 / Sharing Violation (File locked by another process)
-  if (lower.includes('os error 32') || lower.includes('sharing violation') || lower.includes('used by another process') || lower.includes('lock')) {
+  if (/\bos error 32\b/.test(lower) || lower.includes('sharing violation') || lower.includes('used by another process') || /\bfile (?:is )?locked\b/.test(lower)) {
     return {
       title: contextTitle || 'File In Use / Locked by Another Program',
       category: 'LockedFile',
@@ -54,7 +59,7 @@ export function diagnoseError(rawError: unknown, contextTitle?: string): ErrorDi
   }
 
   // 3. OS Error 2 / File or Path Not Found
-  if (lower.includes('os error 2') || lower.includes('not found') || lower.includes('no such file') || lower.includes('cannot find the file')) {
+  if (/\bos error 2\b/.test(lower) || (lower.includes('not found') && !lower.includes('ffmpeg')) || lower.includes('no such file') || lower.includes('cannot find the file')) {
     return {
       title: contextTitle || 'File or Folder Not Found',
       category: 'NotFound',
@@ -70,7 +75,7 @@ export function diagnoseError(rawError: unknown, contextTitle?: string): ErrorDi
   }
 
   // 4. OS Error 112 / Disk Full
-  if (lower.includes('os error 112') || lower.includes('not enough space') || lower.includes('disk full') || lower.includes('out of disk space')) {
+  if (/\bos error 112\b/.test(lower) || lower.includes('not enough space') || lower.includes('disk full') || lower.includes('out of disk space')) {
     return {
       title: contextTitle || 'Disk Space Exhausted',
       category: 'DiskSpace',

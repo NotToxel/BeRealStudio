@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { onMount } from "svelte";
+  import { withDeadline } from "$lib/jobCancellation";
   import { requestJobCancellation } from '$lib/jobCancellation';
   import {
     currentView,
@@ -31,6 +33,13 @@
   $: currentOutputPath = job?.outputPath ?? (isRecapper ? $recapperConfig.outputPath : $toolkitConfig.outputPath);
 
   let showCancelModal = false;
+  let now = Date.now();
+  let lastProgressAt = now;
+  $: if ($progressState) lastProgressAt = Date.now();
+  onMount(() => {
+    const timer = setInterval(() => now = Date.now(), 1000);
+    return () => clearInterval(timer);
+  });
   let cancellationError = '';
 
   function handleCancelClick() {
@@ -60,16 +69,24 @@
     currentView.set(isRecapper ? 'recapper-config' : 'toolkit-config');
   }
 
+  let outputActionError = "";
+
   async function handleOpenOutputFolder() {
     if (currentOutputPath) {
       try {
-        await showInFolder(currentOutputPath);
+        outputActionError = "";
+        await withDeadline(showInFolder(currentOutputPath), 5000, "The file manager did not respond.");
       } catch (e) {
+        outputActionError = 'Could not open the destination. It may become available when saving finishes.';
         console.warn('Failed to open destination folder:', e);
       }
     }
   }
 </script>
+
+{#if outputActionError}
+  <p class="text-rose-400 text-sm" role="alert">{outputActionError}</p>
+{/if}
 
 <div class="processing-view" class:theme-purple={isRecapper}>
   <div class="header card">
@@ -84,13 +101,15 @@
       <div class="title-info">
         <div class="stage-row">
           <h1 class="title-md font-bold text-white">
-            {!$isProcessing ? 'No operation running' : !isRecapper ? 'Processing Photos & Restoring EXIF...' : 'Generating Recap Video...'}
+            {!$isProcessing ? 'No operation running' : $progressState.stage === 'Starting' ? 'Starting job…' : $progressState.stage === 'Publishing' ? 'Saving output…' : !isRecapper ? 'Processing photos…' : 'Generating recap video…'}
           </h1>
           <span class="badge {isRecapper ? 'badge-purple' : 'badge-yellow'}">{$progressState.stage}</span>
         </div>
-        <p class="text-secondary text-sub">
-          {$progressState.current} of {$progressState.total} items &bull; <strong class="text-white tabular-nums">{$progressState.percentage.toFixed(2)}%</strong> completed
-        </p>
+        {#if $progressState.total > 0}
+          <p class="text-secondary text-sub">
+            {$progressState.current} of {$progressState.total} {$progressState.stage === 'EncodingVideo' ? 'frames' : 'items'} processed
+          </p>
+        {/if}
       </div>
     </div>
 
@@ -100,12 +119,18 @@
         <span>{$isProcessing ? 'Hide to Background' : 'Return to Configuration'}</span>
       </button>
 
-      <button type="button" class="btn btn-danger btn-sm" on:click={handleCancelClick} disabled={!$isProcessing || pending}>
+      <button type="button" class="btn btn-danger btn-sm" on:click={handleCancelClick} disabled={!$isProcessing || pending || $progressState.stage === "Publishing" || $progressState.stage === "Starting"}>
         <XCircle size={14} />
         <span>{pending ? 'Cancelling…' : 'Cancel Operation'}</span>
       </button>
     </div>
   </div>
+
+  {#if $isProcessing && (pending || now - lastProgressAt > 30000)}
+    <p class="text-secondary text-sm" role="status">
+      {pending ? 'Waiting for the current step to stop safely.' : 'No recent progress update. You can leave this screen while the job continues.'}
+    </p>
+  {/if}
 
   {#if cancellationError}
     <p class="text-rose-400 text-sm" role="alert">{cancellationError}</p>
@@ -167,6 +192,7 @@
   {/if}
 
   <ProgressBar
+    feature={isRecapper ? "recapper" : "toolkit"}
     percentage={$progressState.percentage}
     stage={$progressState.stage}
     current={$progressState.current}
@@ -180,6 +206,7 @@
   .processing-view {
     display: flex;
     flex-direction: column;
+    max-width: 1200px;
     gap: 20px;
     padding-bottom: 30px;
   }

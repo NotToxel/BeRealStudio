@@ -11,7 +11,7 @@ use tauri::Manager;
 pub fn run() {
     env_logger::init();
 
-    tauri::Builder::default()
+    let startup = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.unminimize();
@@ -56,6 +56,7 @@ pub fn run() {
             commands::system::list_common_timezones,
             commands::system::cancel_job,
             commands::system::list_active_jobs,
+            job_output::list_interrupted_jobs,
             commands::system::check_offline_geodb,
             commands::system::download_offline_geodb,
             commands::system::delete_offline_geodb,
@@ -68,6 +69,14 @@ pub fn run() {
             commands::debug::get_debug_logs,
             commands::debug::clear_debug_logs,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running BeReal Studio application");
+        .run(tauri::generate_context!());
+    if let Err(error) = startup {
+        log::error!("Could not start BeReal Studio: {error:#}");
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+        rfd::MessageDialog::new()
+            .set_title("BeReal Studio could not start")
+            .set_level(rfd::MessageLevel::Error)
+            .set_description(format!("Close and reopen the app. If the problem continues, update or reinstall BeReal Studio.\n\n{error}"))
+            .show();
+    }
 }

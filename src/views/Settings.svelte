@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { listenWithDeadline } from "$lib/jobCancellation";
   import { onMount } from 'svelte';
   import { readTextFile, writeTextFile } from '@tauri-apps/plugin-fs';
   import Modal from '$components/Modal.svelte';
@@ -27,6 +28,7 @@
     clearDebugLogs,
     saveFilePicker,
     pickFile,
+    pickFolder,
     checkOfflineGeoDb,
     downloadOfflineGeoDb,
     deleteOfflineGeoDb,
@@ -62,6 +64,7 @@
   let timezones: TimezoneOption[] = [];
   import {
     memoryHeaderSettings,
+    memoryExportFolders,
     globalAudioSettings,
     showMemoryDebugBadges,
     replaceLocationPlaceholders,
@@ -70,6 +73,20 @@
     formatMemoryTimeTag,
   } from '$lib/memoriesStore';
   import type { ExplorerMemory } from '$lib/types';
+
+  const memoryExportDestinations = [
+    { key: 'individual', label: 'Individual exports' },
+    { key: 'group', label: 'Group exports' },
+  ] as const;
+
+  async function chooseMemoryExportFolder(key: keyof typeof $memoryExportFolders, label: string) {
+    try {
+      const folder = await pickFolder(label, $memoryExportFolders[key] || undefined);
+      if (folder) $memoryExportFolders = { ...$memoryExportFolders, [key]: folder };
+    } catch (error) {
+      showToast(`Could not choose a destination: ${error}`, false);
+    }
+  }
 
   const samplePreviewMemory: ExplorerMemory = {
     id: 'sample-preview',
@@ -193,26 +210,16 @@
 
   async function handleDownloadGeoDb() {
     isDownloadingGeoDb.set(true);
-    const unlisten = await onDownloadProgress((p) => {
-      downloadGeoDbProgress.set(p);
-      if (p.percentage >= 100) {
-        setTimeout(async () => {
-          isDownloadingGeoDb.set(false);
-          const status = await checkOfflineGeoDb();
-          offlineGeoDbStatus.set(status);
-          unlisten();
-          showToast('Offline geocoding database installed successfully.');
-        }, 800);
-      }
-    });
-
+    let unlisten: (() => void) | undefined;
     try {
+      unlisten = await listenWithDeadline(onDownloadProgress(p => downloadGeoDbProgress.set(p)));
       await downloadOfflineGeoDb();
-      const status = await checkOfflineGeoDb();
-      offlineGeoDbStatus.set(status);
-    } catch (e) {
-      showToast(`Database download failed: ${e}`, false);
+      offlineGeoDbStatus.set(await checkOfflineGeoDb());
+      showToast("Offline geocoding database installed successfully.");
+    } catch (error) {
+      showToast("Could not set up the offline database. Try again. " + String(error), false);
     } finally {
+      unlisten?.();
       isDownloadingGeoDb.set(false);
     }
   }
@@ -319,6 +326,16 @@
       showToast(`Clear failed: ${e}`, false);
     }
   }
+  const settingSections = [
+    { id: 'memories', label: 'Memories', icon: Eye },
+    { id: 'playback', label: 'Playback', icon: VolumeIcon },
+    { id: 'exports', label: 'Export folders', icon: Download },
+    { id: 'system', label: 'System & encoders', icon: Sliders },
+    { id: 'location', label: 'Offline location data', icon: Globe },
+    { id: 'maintenance', label: 'Backups & privacy', icon: ShieldCheck },
+    ...(isDev ? [{ id: 'developer', label: 'Developer tools', icon: Bug }] : []),
+  ];
+  let activeSection = 'memories';
 </script>
 
 <div class="settings-view">
@@ -329,13 +346,17 @@
         Saving photo and recap settings…
       {:else if $processingSettingsSaveStatus === 'saved'}
         Photo and recap settings saved.
-      {:else if $processingSettingsSaveStatus === 'error'}
-        <span class="status-error">Could not save photo and recap settings.</span>
+      {:else if $processingSettingsSaveStatus === 'error' || $processingSettingsSaveStatus === 'cached'}
+        <span class="status-error">
+          {$processingSettingsSaveStatus === 'cached'
+            ? 'Changes are saved locally. The settings file has not been updated.'
+            : 'Could not read or save photo and recap settings.'}
+        </span>
       {:else}
         Photo and recap settings save automatically.
       {/if}
     </p>
-    {#if $processingSettingsSaveStatus === 'error'}
+    {#if $processingSettingsSaveStatus === 'error' || $processingSettingsSaveStatus === 'cached'}
       <button type="button" class="btn btn-secondary btn-sm"
         on:click={() => window.dispatchEvent(new Event('retry-processing-settings'))}>
         Retry save
@@ -350,9 +371,19 @@
     </div>
   {/if}
 
+  <div class="settings-workspace">
+    <nav class="settings-nav" aria-label="Settings sections">
+      {#each settingSections as { id, label, icon: Icon } (id)}
+        <button type="button" aria-pressed={activeSection === id} on:click={() => (activeSection = id)}>
+          <span aria-hidden="true"><svelte:component this={Icon} size={18} /></span>
+          <span>{label}</span>
+        </button>
+      {/each}
+    </nav>
+
   <div class="sections-list">
     <!-- Memories -->
-    <div class="card section-card">
+    <div class="card section-card" hidden={activeSection !== 'memories'}>
       <div class="card-head">
         <div class="head-title">
           <Eye size={18} class="text-sky-400" />
@@ -574,23 +605,52 @@
       </div>
     </div>
 
+    <div class="card section-card" hidden={activeSection !== 'exports'}>
+      <div class="head-title">
+        <Download size={18} class="text-sky-400" />
+        <h2 class="title-sm">Default export folders</h2>
+      </div>
+      <p class="text-secondary text-desc">Choose where Memories exports start. You can change the destination for any export.</p>
+      <div class="settings-grid-2col">
+        {#each memoryExportDestinations as { key, label }}
+          <div class="setting-item-box export-folder-setting">
+            <h3 class="title-sm">{label}</h3>
+            <p class="text-secondary text-desc export-folder-path" title={$memoryExportFolders[key]}>{$memoryExportFolders[key] || 'No default folder'}</p>
+            <div class="btn-actions-row">
+              <button type="button" class="btn btn-secondary btn-sm" aria-label={`Choose folder for ${label.toLowerCase()}`} on:click={() => chooseMemoryExportFolder(key, label)}>Choose folder</button>
+              {#if $memoryExportFolders[key]}
+                <button type="button" class="btn btn-secondary btn-sm" aria-label={`Clear folder for ${label.toLowerCase()}`} on:click={() => $memoryExportFolders = { ...$memoryExportFolders, [key]: '' }}>Clear</button>
+              {/if}
+            </div>
+          </div>
+        {/each}
+      </div>
+    </div>
+
     <!-- Playback -->
-    <div class="card section-card">
+    <div class="card section-card" hidden={activeSection !== 'playback'}>
       <div class="head-title">
         <VolumeIcon size={18} className="text-sky-400" />
         <h2 class="title-sm">Playback</h2>
       </div>
 
       <p class="text-secondary text-desc">
-        Configure default autoplay sound behavior and volume faders for BeReal videos and BTS (Behind-The-Scenes) micro-clips in the memories viewer.
+        Set how video previews play and how loud BeReal videos and behind-the-scenes clips sound.
       </p>
 
       <div class="settings-grid-2col">
         <!-- Column 1: Autoplay Sound Mode -->
         <div class="setting-item-box">
           <Toggle
+            label="Autoplay on Hover"
+            description="Play video previews when you hover over a memory tile"
+            accentColor="cyan"
+            bind:checked={$globalAudioSettings.autoplayOnHover}
+          />
+
+          <Toggle
             label="Mute Video Autoplay"
-            description="Start videos and BTS micro-clips in silent mode when hovered"
+            description="Start BeReal videos and behind-the-scenes clips muted"
             icon={VolumeIcon}
             accentColor="cyan"
             bind:checked={$globalAudioSettings.defaultMuted}
@@ -606,8 +666,8 @@
                 on:change={() => ($globalAudioSettings.defaultMuted = true)}
               />
               <div class="choice-text">
-                <span class="choice-title">Always Muted (Recommended)</span>
-                <span class="choice-sample">Videos play quietly on hover with a click-to-unmute audio pill</span>
+                <span class="choice-title">Start Muted (Recommended)</span>
+                <span class="choice-sample">Use the playback controls to unmute</span>
               </div>
             </label>
 
@@ -620,8 +680,8 @@
                 on:change={() => ($globalAudioSettings.defaultMuted = false)}
               />
               <div class="choice-text">
-                <span class="choice-title">Unmuted on Hover</span>
-                <span class="choice-sample">Automatically plays full audio as soon as your cursor hovers over the card</span>
+                <span class="choice-title">Start with Sound</span>
+                <span class="choice-sample">Play audio at the default volume</span>
               </div>
             </label>
           </div>
@@ -711,7 +771,7 @@
     </div>
 
     <!-- System diagnostics -->
-    <div class="card section-card">
+    <div class="card section-card" hidden={activeSection !== 'system'}>
       <div class="card-head">
         <div class="head-title">
           <Cpu size={18} class="text-sky-400" />
@@ -838,7 +898,7 @@
     </div>
 
     <!-- Offline location data -->
-    <div class="card section-card">
+    <div class="card section-card" hidden={activeSection !== 'location'}>
       <div class="card-head">
         <div class="head-title">
           <Database size={18} class="text-amber-400" />
@@ -954,7 +1014,7 @@
     </div>
 
     <!-- Backups -->
-    <div class="card section-card">
+    <div class="card section-card" hidden={activeSection !== 'maintenance'}>
       <div class="card-head">
         <div class="head-title">
           <Sliders size={18} class="text-sky-400" />
@@ -963,7 +1023,7 @@
       </div>
 
       <p class="text-secondary text-desc">
-        Export photo processing and recap preferences to a JSON file, or import a previous backup to replace the preferences it contains.
+        Export photo processing and recap preferences, including location rules, to a JSON file. Import a backup to restore the preferences it contains.
       </p>
 
       <div class="btn-actions-row">
@@ -981,7 +1041,7 @@
     </div>
 
     <!-- Privacy and reset -->
-    <div class="card section-card">
+    <div class="card section-card" hidden={activeSection !== 'maintenance'}>
       <div class="head-title">
         <ShieldCheck size={18} class="text-emerald-400" />
         <h2 class="title-sm">Privacy &amp; reset</h2>
@@ -1006,7 +1066,7 @@
 
     {#if isDev}
       <!-- Developer tools -->
-      <div class="card section-card">
+      <div class="card section-card" hidden={activeSection !== 'developer'}>
         <div class="head-title">
           <Bug size={18} class="text-amber-400" />
           <h2 class="title-sm">Developer tools</h2>
@@ -1029,6 +1089,8 @@
         </div>
       </div>
     {/if}
+  </div>
+
   </div>
 
   <Modal bind:open={showResetModal} title="Reset photo and recap settings?" maxWidth="440px">
@@ -1056,9 +1118,13 @@
 </div>
 
 <style>
+  .export-folder-setting { min-width: 0; }
+  .export-folder-path { overflow-wrap: anywhere; }
   .settings-view {
     display: flex;
     flex-direction: column;
+    max-width: 1600px;
+    margin-inline: auto;
     gap: 24px;
     padding-bottom: 40px;
   }
@@ -1066,7 +1132,63 @@
   .view-header {
     display: flex;
     flex-direction: column;
+    gap: 8px;
+    padding-block: 10px 14px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .view-header h1 {
+    font-size: clamp(32px, 4vw, 56px);
+    line-height: 1;
+    letter-spacing: -0.04em;
+  }
+
+  .view-header .btn { align-self: start; }
+
+  .settings-workspace {
+    display: grid;
+    grid-template-columns: clamp(210px, 21vw, 300px) minmax(0, 1fr);
+    align-items: start;
+    gap: clamp(16px, 3vw, 54px);
+  }
+
+  .settings-nav {
+    display: grid;
     gap: 4px;
+    padding: 8px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 16px;
+    background: var(--bg-card);
+  }
+
+  .settings-nav button {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 44px;
+    padding: 8px 12px;
+    border-radius: 9px;
+    color: var(--text-secondary);
+    font-weight: 600;
+    text-align: start;
+    cursor: pointer;
+  }
+
+  .settings-nav button:hover { background: var(--bg-card-hover); }
+  .settings-nav button[aria-pressed="true"] { background: #f4e762; color: #211f10; }
+  .section-card[hidden] { display: none; }
+  .section-card h2 { font-size: clamp(20px, 2vw, 27px); }
+
+  @media (max-width: 920px) {
+    .settings-workspace { grid-template-columns: minmax(0, 1fr); }
+    .settings-nav { grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); }
+  }
+
+  @media (max-width: 860px) and (max-height: 680px) {
+    .settings-view { gap: 12px; }
+    .settings-workspace { gap: 12px; }
+    .settings-nav { padding: 5px; }
+    .settings-nav button { min-height: 36px; padding: 5px 8px; }
   }
 
   .subtitle {

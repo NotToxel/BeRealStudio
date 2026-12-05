@@ -28,6 +28,14 @@ use crate::{
 };
 
 /// Main Tauri command: run the photo toolkit processing pipeline.
+struct ExtractedArchive(PathBuf);
+
+impl Drop for ExtractedArchive {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 #[tauri::command]
 pub async fn start_toolkit(
     mut config: ToolkitConfig,
@@ -37,7 +45,7 @@ pub async fn start_toolkit(
 ) -> Result<ProcessingResult, String> {
     let destination = config.output_path.clone();
     crate::job_output::run(
-        app, state.inner().clone(), job_id, "toolkit", destination, true,
+        app, state.inner().clone(), job_id, "toolkit", destination, config.input_path.clone(), true,
         move |output_path, emitter| {
             config.output_path = output_path;
             run_toolkit(config, emitter)
@@ -268,6 +276,7 @@ fn run_toolkit(
         || input_path.extension().map(|e| e.eq_ignore_ascii_case("zip")).unwrap_or(false);
 
     // If input is a ZIP archive, automatically extract it safely to a temporary working folder
+    let mut _extraction_cleanup = None;
     let (working_dir, is_temp_dir): (PathBuf, bool) = if is_zip {
         emitter.emit_progress(&ProgressEvent {
             job_id: None,
@@ -282,12 +291,9 @@ fn run_toolkit(
             input_path.file_name().unwrap_or_default().to_string_lossy()
         ));
 
-        let temp_dir = std::env::temp_dir().join(format!(
-            "bereal_studio_extract_{}_{}",
-            std::process::id(),
-            Instant::now().elapsed().as_nanos()
-        ));
-        std::fs::create_dir_all(&temp_dir)?;
+        let temp_dir = std::env::temp_dir().join(format!("bereal_studio_extract_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&temp_dir)?;
+        _extraction_cleanup = Some(ExtractedArchive(temp_dir.clone()));
 
         let file = File::open(input_path)?;
         let mut archive = ZipArchive::new(file)?;
@@ -312,7 +318,18 @@ fn run_toolkit(
                     std::fs::create_dir_all(parent)?;
                 }
                 let mut out = File::create(&outpath)?;
-                std::io::copy(&mut entry, &mut out)?;
+                use std::io::{Read, Write};
+                let mut buffer = [0; 64 * 1024];
+                loop {
+                    if emitter.is_aborted() {
+                        anyhow::bail!("Processing cancelled by user during extraction.");
+                    }
+                    let count = entry.read(&mut buffer)?;
+                    if count == 0 {
+                        break;
+                    }
+                    out.write_all(&buffer[..count])?;
+                }
             }
 
             if i % 30 == 0 || i == total_entries - 1 {
@@ -639,11 +656,13 @@ fn run_toolkit(
                                         live_photo::create_apple_live_photo_package(
                                             &actual_dest, bts, &dir_live_photos.join(format!("{}.pvt", base_name)),
                                             dt, location.as_ref(), caption.as_deref(),
+                                            config.fallback_timezone.as_deref(),
                                         ).map(|_| ())
                                     } else {
                                         live_photo::create_apple_live_photo_pair(
                                             &actual_dest, bts, &dir_live_photos, &base_name,
                                             dt, location.as_ref(), caption.as_deref(),
+                                            config.fallback_timezone.as_deref(),
                                         ).map(|_| ())
                                     };
                                     match result {
@@ -677,11 +696,13 @@ fn run_toolkit(
                                         live_photo::create_apple_live_photo_package(
                                             &actual_dest, bts, &dir_live_photos.join(format!("{}.pvt", base_name)),
                                             dt, location.as_ref(), caption.as_deref(),
+                                            config.fallback_timezone.as_deref(),
                                         ).map(|_| ())
                                     } else {
                                         live_photo::create_apple_live_photo_pair(
                                             &actual_dest, bts, &dir_live_photos, &base_name,
                                             dt, location.as_ref(), caption.as_deref(),
+                                            config.fallback_timezone.as_deref(),
                                         ).map(|_| ())
                                     };
                                     match result {

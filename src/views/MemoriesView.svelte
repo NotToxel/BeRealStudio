@@ -4,9 +4,10 @@
   import {
     explorerData,
     isLoadingMemories,
-    memoriesLoadProgress,
+    leaveMemoriesLoad,
     memoriesLoadError,
     activeExplorerView,
+    activeFilterCount,
     mapFocusMemory,
     activeFeedMemory,
     loadMemories,
@@ -16,6 +17,7 @@
   import MemoriesGrid from '$components/memories/MemoriesGrid.svelte';
   import CalendarGrid from '$components/memories/CalendarGrid.svelte';
   import MemoryFilterBar from '$components/memories/MemoryFilterBar.svelte';
+  import MapLoadStatus from '$components/memories/MapLoadStatus.svelte';
   import PerspectiveSwitcher from '$components/memories/PerspectiveSwitcher.svelte';
   import FilePicker from '$components/FilePicker.svelte';
 
@@ -40,7 +42,10 @@
 
   let selectedPathInput = $lastScannedArchivePath || $toolkitConfig.inputPath || '';
   let MemoriesMapComponent: typeof import('$components/memories/MemoriesMap.svelte').default | null = null;
+  let mapModuleLoading = false;
+  let mapModuleFailed = false;
   let isArchiveMenuOpen = false;
+  let calendarFiltersOpen = false;
 
   function closeArchiveMenu() {
     isArchiveMenuOpen = false;
@@ -94,11 +99,21 @@
     activeExplorerView.set('map');
   }
 
-  $: if ($activeExplorerView === 'map' && !MemoriesMapComponent) {
-    import('$components/memories/MemoriesMap.svelte').then((module) => {
+  async function loadMapView() {
+    if (MemoriesMapComponent || mapModuleLoading) return;
+    mapModuleLoading = true;
+    mapModuleFailed = false;
+    try {
+      const module = await import('$components/memories/MemoriesMap.svelte');
       MemoriesMapComponent = module.default;
-    });
+    } catch {
+      mapModuleFailed = true;
+    } finally {
+      mapModuleLoading = false;
+    }
   }
+
+  $: if ($activeExplorerView === 'map') void loadMapView();
 
   onMount(() => {
     if (isDemoExplicitlyRequested()) {
@@ -114,14 +129,13 @@
     if (!path.trim() || $isLoadingMemories) return;
     const target = path.trim();
     selectedPathInput = target;
-    lastScannedArchivePath.set(target);
     await loadMemories(target, true);
   }
 </script>
 
 <NavigationState name="archive-menu" bind:value={isArchiveMenuOpen} initial={false} layer={true} />
 
-<div class="memories-view-container">
+<div class="memories-view-container" class:calendar-active={$activeExplorerView === 'calendar'}>
   <!-- Sticky Top Header & Filter Controls (Remains visible and accessible on scroll) -->
   <div class="memories-sticky-header">
     <div class="view-header-bar">
@@ -162,14 +176,23 @@
       </div>
 
       <div class="header-right">
+        {#if $explorerData && !$isLoadingMemories && $activeExplorerView === 'calendar'}
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm compact-calendar-filters"
+            aria-expanded={calendarFiltersOpen}
+            aria-controls="explorer-filters"
+            on:click={() => (calendarFiltersOpen = !calendarFiltersOpen)}
+          >Filters{#if $activeFilterCount} ({$activeFilterCount}){/if}</button>
+        {/if}
         {#if $explorerData}
-          <button type="button" class="header-action-btn" on:click={() => { orientationEditor.set(null); orientationReviewOpen.set(true); }} title="Review photo orientation and landscape layouts">
+          <button type="button" class="btn btn-secondary btn-sm" on:click={() => { orientationEditor.set(null); orientationReviewOpen.set(true); }} title="Review photo orientation and landscape layouts">
             <Scan size={13} /><span>Orientation</span>
           </button>
           <!-- Process Photos Shortcut -->
           <button
             type="button"
-            class="header-action-btn action-toolkit"
+            class="btn btn-secondary btn-sm"
             on:click={handleProcessInToolkit}
             title="Batch process this archive in Photo Suite (create PIP composites, Live Photos, EXIF timestamps)"
           >
@@ -269,34 +292,33 @@
 
     <!-- Search & Filters Bar (Sticky with header) -->
     {#if $explorerData && !$isLoadingMemories}
-      <MemoryFilterBar />
+      <div id="explorer-filters" class:calendar-filters-open={calendarFiltersOpen}>
+        <MemoryFilterBar />
+      </div>
     {/if}
   </div>
 
-  <!-- Loading State with Progress Bar -->
+  {#if !$isLoadingMemories && $explorerData && $memoriesLoadError}
+    <div class="error-banner" role="alert">
+      Could not open the new archive. Your previous archive is still open.
+      <button type="button" class="btn btn-secondary btn-sm" on:click={() => handleLoadArchive(selectedPathInput)}>Retry import</button>
+      <button type="button" class="btn btn-secondary btn-sm" on:click={() => memoriesLoadError.set(null)}>Dismiss</button>
+    </div>
+  {/if}
   {#if $isLoadingMemories}
     <div class="loading-state-card card">
       <div class="loading-content-box">
-        <div class="loading-spinner-row">
+        <div class="loading-spinner-row" role="status">
           <Loader2 size={32} class="animate-spin text-sky-400" />
           <div class="loading-text-group">
-            <h3 class="loading-title">Loading Your BeReal Memories...</h3>
-            <p class="loading-subtitle">{$memoriesLoadProgress.stage}</p>
+            <h3 class="loading-title">Opening your Memories</h3>
+            <p class="loading-subtitle">Reading and indexing the archive. Large archives can take longer.</p>
           </div>
-          <span class="loading-pct-badge tabular-nums">{$memoriesLoadProgress.percentage}%</span>
         </div>
-
-        <div class="loading-track">
-          <div
-            class="loading-bar-fill"
-            style="width: {$memoriesLoadProgress.percentage}%;"
-          ></div>
-        </div>
+        <button type="button" class="btn btn-secondary btn-sm" on:click={leaveMemoriesLoad}>Leave import</button>
       </div>
     </div>
-
-  <!-- Error / Missing Archive Card -->
-  {:else if $memoriesLoadError || !$explorerData}
+  {:else if !$explorerData}
     <div class="connect-archive-card card">
       <div class="connect-head">
         <div class="connect-icon-wrap">
@@ -340,7 +362,7 @@
           <div class="toolkit-suggestion-wrap">
             <button
               type="button"
-              class="suggestion-pill"
+              class="btn btn-secondary btn-sm"
               on:click={() => {
                 selectedPathInput = $toolkitConfig.inputPath;
                 handleLoadArchive(selectedPathInput);
@@ -388,7 +410,7 @@
           <div class="load-actions-right">
             <button
               type="button"
-              class="demo-load-btn"
+              class="btn btn-secondary btn-sm"
               on:click={() => loadDemoExplorer()}
               title="Preview Memories with sample BeReal data"
             >
@@ -415,8 +437,12 @@
           <div class="explorer-view-stage is-active map-stage">
             {#if MemoriesMapComponent}
               <svelte:component this={MemoriesMapComponent} />
+            {:else if mapModuleFailed}
+              <MapLoadStatus title="Could not open the map" detail="The map viewer failed to load."
+                onRetry={loadMapView} onBrowse={() => activeExplorerView.set('grid')} />
             {:else}
-              <div class="map-loading">Preparing map…</div>
+              <MapLoadStatus title="Opening the map" detail="Loading the map viewer and its local resources."
+                onBrowse={() => activeExplorerView.set('grid')} />
             {/if}
           </div>
         {/if}
@@ -434,8 +460,6 @@
     flex-direction: column;
     height: 100%;
     width: 100%;
-    max-width: 1400px;
-    margin: 0 auto;
     overflow: hidden;
     animation: viewFade 0.2s cubic-bezier(0.16, 1, 0.3, 1);
   }
@@ -555,40 +579,6 @@
     min-width: 0;
   }
 
-  .header-action-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 5px 12px;
-    border-radius: var(--radius-full);
-    font-size: 11.5px;
-    font-weight: 600;
-    cursor: pointer;
-    transition: all var(--transition-fast);
-    border: 1px solid var(--border-subtle);
-    background: #14141d;
-    color: var(--text-secondary);
-  }
-
-  .header-action-btn:hover {
-    color: #ffffff;
-    border-color: var(--border-medium);
-    background: #1a1a24;
-  }
-
-  .action-toolkit {
-    background: rgba(255, 230, 0, 0.08);
-    border-color: rgba(255, 230, 0, 0.28);
-    color: #fef08a;
-  }
-
-  .action-toolkit:hover {
-    background: rgba(255, 230, 0, 0.16);
-    border-color: rgba(255, 230, 0, 0.5);
-    color: #ffffff;
-    transform: translateY(-1px);
-  }
-
   .archive-menu-container {
     position: relative;
     display: inline-flex;
@@ -676,6 +666,17 @@
     .segment-btn {
       padding-inline: 10px;
     }
+  }
+
+  .compact-calendar-filters { display: none; }
+
+  @media (max-height: 680px) {
+    .calendar-active .memories-sticky-header { padding-block: 2px 6px; margin-bottom: 0; }
+    .calendar-active .view-header-bar { gap: 6px 12px; }
+    .calendar-active .header-left h1 { position: absolute; clip-path: inset(50%); }
+    .calendar-active .header-right { width: auto; }
+    .calendar-active .compact-calendar-filters { display: inline-flex; }
+    .calendar-active #explorer-filters:not(.calendar-filters-open) { display: none; }
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -796,14 +797,6 @@
     display: flex;
   }
 
-  .map-loading {
-    flex: 1;
-    display: grid;
-    place-items: center;
-    color: var(--text-secondary);
-    font-size: 13px;
-  }
-
   /* Connect Archive Card */
   .connect-archive-card {
     display: flex;
@@ -864,27 +857,6 @@
   .toolkit-suggestion-wrap {
     display: flex;
     align-items: center;
-  }
-
-  .suggestion-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    padding: 6px 12px;
-    background: rgba(255, 230, 0, 0.08);
-    border: 1px solid rgba(255, 230, 0, 0.28);
-    border-radius: var(--radius-full);
-    font-size: 12px;
-    color: #fef08a;
-    cursor: pointer;
-    transition: all var(--transition-fast);
-  }
-
-  .suggestion-pill:hover {
-    background: rgba(255, 230, 0, 0.16);
-    border-color: rgba(255, 230, 0, 0.5);
-    color: #ffffff;
-    transform: translateY(-1px);
   }
 
   .load-actions-row {
@@ -948,27 +920,6 @@
     white-space: nowrap;
   }
 
-  .demo-load-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 8px 14px;
-    background: rgba(255, 255, 255, 0.04);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: var(--radius-md);
-    font-size: 12.5px;
-    font-weight: 500;
-    color: var(--text-secondary);
-    cursor: pointer;
-    transition: all var(--transition-fast);
-  }
-
-  .demo-load-btn:hover {
-    background: rgba(255, 255, 255, 0.08);
-    border-color: rgba(255, 255, 255, 0.2);
-    color: #ffffff;
-  }
-
   .loading-state-card {
     display: flex;
     align-items: center;
@@ -1013,30 +964,6 @@
     margin: 0;
   }
 
-  .loading-pct-badge {
-    font-size: 13px;
-    font-weight: 800;
-    color: #38bdf8;
-    background: rgba(56, 189, 248, 0.12);
-    border: 1px solid rgba(56, 189, 248, 0.3);
-    padding: 4px 10px;
-    border-radius: var(--radius-full);
-  }
 
-  .loading-track {
-    width: 100%;
-    height: 7px;
-    background: #09090e;
-    border-radius: 999px;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    overflow: hidden;
-  }
 
-  .loading-bar-fill {
-    height: 100%;
-    background: linear-gradient(90deg, #0284c7, #38bdf8);
-    border-radius: 999px;
-    box-shadow: 0 0 14px rgba(56, 189, 248, 0.6);
-    transition: width 0.22s ease-out;
-  }
 </style>

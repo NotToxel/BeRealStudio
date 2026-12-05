@@ -26,10 +26,10 @@
 <div class="about-view">
   <!-- Hero Section -->
   <div class="about-hero">
-    <div class="logo-circle">
+    <div class="logo-circle" aria-hidden="true">
       <span class="dot"></span>
     </div>
-    <h1 class="title-lg font-bold">BeReal Studio</h1>
+    <h1 class="font-bold">BeReal Studio</h1>
     <span class="version-tag"
       >Version {APP_VERSION} &bull; Open Source Desktop Suite</span
     >
@@ -40,130 +40,8 @@
   </div>
 
   <div class="sections-list">
-    <!-- 0. Author & Official Repository Card -->
-    <div class="card section-card author-highlight-card">
-      <div class="author-card-header">
-        <div class="author-info-left">
-          <div class="repo-badge-icon">
-            <svg
-              class="github-icon"
-              width="22"
-              height="22"
-              viewBox="0 0 24 24"
-              fill="currentColor"
-            >
-              <path
-                d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"
-              />
-            </svg>
-          </div>
-          <div class="author-text">
-            <div class="repo-name-row">
-              <strong class="text-white text-sm font-bold"
-                >NotToxel / BeRealStudio</strong
-              >
-              <span class="badge badge-yellow text-xs tabular-nums"
-                >v{APP_VERSION}</span
-              >
-            </div>
-            <p class="text-secondary text-xs author-subline">
-              Authored &amp; maintained by <button
-                type="button"
-                class="author-inline-link"
-                on:click={() => openLink("https://github.com/NotToxel")}
-                >NotToxel</button
-              > &bull; GPL-3.0 Licensed
-            </p>
-          </div>
-        </div>
-
-        <div class="author-actions">
-          <button
-            type="button"
-            class="btn btn-secondary btn-sm"
-            on:click={() =>
-              openLink("https://github.com/NotToxel/BeRealStudio")}
-            title="Open Repository on GitHub"
-          >
-            <Star size={13} class="text-amber-400" />
-            <span>Star on GitHub</span>
-            <ExternalLink size={11} class="text-secondary" />
-          </button>
-
-          <button
-            type="button"
-            class="btn btn-secondary btn-sm"
-            on:click={() =>
-              openLink("https://github.com/NotToxel/BeRealStudio/issues")}
-            title="Open Issue Tracker"
-          >
-            <Bug size={13} class="text-rose-400" />
-            <span>Report Issue</span>
-            <ExternalLink size={11} class="text-secondary" />
-          </button>
-        </div>
-      </div>
-    </div>
-    <!-- 1. Tech Stack -->
-    <div class="card section-card">
-      <div class="card-title-row">
-        <Cpu size={20} class="text-purple-400" />
-        <h2 class="title-sm">Built with</h2>
-      </div>
-
-      <p class="text-secondary text-body">
-        Tauri hosts the Svelte interface in a desktop window. Rust handles archive
-        and media processing, and FFmpeg encodes recap videos.
-      </p>
-
-      <div class="tech-grid">
-        <div class="tech-item">
-          <strong>Local Photo Orientation</strong>
-          <span class="text-secondary"><a href="https://github.com/duartebarbosadev/deep-image-orientation-detection" target="_blank" rel="noreferrer">Duarte Barbosa’s EfficientNetV2 orientation model</a> (MIT), running locally with ONNX Runtime (MIT) and ort (MIT / Apache-2.0).</span>
-          <details><summary>Model license</summary><pre class="model-license">{orientationModelLicense}</pre></details>
-        </div>
-        <div class="tech-item">
-          <strong>Tauri v2 + Rust</strong>
-          <span class="text-secondary"
-            >Native window, file dialogs, and access to local archives</span
-          >
-        </div>
-        <div class="tech-item">
-          <strong>Svelte 5 + Tailwind CSS v4</strong>
-          <span class="text-secondary"
-            >Interface components and styling</span
-          >
-        </div>
-        <div class="tech-item">
-          <strong>Rayon Concurrency</strong>
-          <span class="text-secondary"
-            >Processes photos in parallel during batch exports</span
-          >
-        </div>
-        <div class="tech-item">
-          <strong>Symphonia Audio</strong>
-          <span class="text-secondary"
-            >Pure Rust multi-format audio decoding for exact music-synced
-            transitions</span
-          >
-        </div>
-        <div class="tech-item">
-          <strong>img-parts EXIF Muxer</strong>
-          <span class="text-secondary"
-            >Lossless JPEG segment injection for timestamps, GPS, and IPTC
-            captions</span
-          >
-        </div>
-        <div class="tech-item">
-          <strong>FFmpeg Streaming Pipe</strong>
-          <span class="text-secondary"
-            >Raw video frame streaming for H.264 recap video encoding</span
-          >
-        </div>
-      </div>
-    </div>
-
-    <!-- 3. GDPR Data Portability Guide -->
+    <div class="guide-column">
+      <!-- 3. GDPR Data Portability Guide -->
     <div class="card section-card">
       <div class="card-title-row">
         <Download size={20} class="text-sky-400" />
@@ -352,6 +230,131 @@
       </ul>
     </div>
 
+    </div>
+    <aside class="project-column" aria-label="Project information">
+      <!-- 0. Author & Official Repository Card -->
+    <div class="card section-card author-highlight-card">
+      <div class="author-card-header">
+        <div class="author-info-left">
+          <div class="repo-badge-icon">
+            <svg
+              class="github-icon"
+              width="22"
+              height="22"
+              viewBox="0 0 24 24"
+              fill="currentColor"
+            >
+              <path
+                d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"
+              />
+            </svg>
+          </div>
+          <div class="author-text">
+            <div class="repo-name-row">
+              <strong class="text-white text-sm font-bold"
+                >NotToxel / BeRealStudio</strong
+              >
+              <span class="badge badge-yellow text-xs tabular-nums"
+                >v{APP_VERSION}</span
+              >
+            </div>
+            <p class="text-secondary text-xs author-subline">
+              Authored &amp; maintained by <button
+                type="button"
+                class="author-inline-link"
+                on:click={() => openLink("https://github.com/NotToxel")}
+                >NotToxel</button
+              > &bull; GPL-3.0 Licensed
+            </p>
+          </div>
+        </div>
+
+        <div class="author-actions">
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm"
+            on:click={() =>
+              openLink("https://github.com/NotToxel/BeRealStudio")}
+            title="Open Repository on GitHub"
+          >
+            <Star size={13} class="text-amber-400" />
+            <span>Star on GitHub</span>
+            <ExternalLink size={11} class="text-secondary" />
+          </button>
+
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm"
+            on:click={() =>
+              openLink("https://github.com/NotToxel/BeRealStudio/issues")}
+            title="Open Issue Tracker"
+          >
+            <Bug size={13} class="text-rose-400" />
+            <span>Report Issue</span>
+            <ExternalLink size={11} class="text-secondary" />
+          </button>
+        </div>
+      </div>
+    </div>
+    <!-- 1. Tech Stack -->
+    <div class="card section-card">
+      <div class="card-title-row">
+        <Cpu size={20} class="text-purple-400" />
+        <h2 class="title-sm">Built with</h2>
+      </div>
+
+      <p class="text-secondary text-body">
+        Tauri hosts the Svelte interface in a desktop window. Rust handles archive
+        and media processing, and FFmpeg encodes recap videos.
+      </p>
+
+      <div class="tech-grid">
+        <div class="tech-item">
+          <strong>Local Photo Orientation</strong>
+          <span class="text-secondary"><a href="https://github.com/duartebarbosadev/deep-image-orientation-detection" target="_blank" rel="noreferrer">Duarte Barbosa’s EfficientNetV2 orientation model</a> (MIT), running locally with ONNX Runtime (MIT) and ort (MIT / Apache-2.0).</span>
+          <details><summary>Model license</summary><pre class="model-license">{orientationModelLicense}</pre></details>
+        </div>
+        <div class="tech-item">
+          <strong>Tauri v2 + Rust</strong>
+          <span class="text-secondary"
+            >Native window, file dialogs, and access to local archives</span
+          >
+        </div>
+        <div class="tech-item">
+          <strong>Svelte 5 + Tailwind CSS v4</strong>
+          <span class="text-secondary"
+            >Interface components and styling</span
+          >
+        </div>
+        <div class="tech-item">
+          <strong>Rayon Concurrency</strong>
+          <span class="text-secondary"
+            >Processes photos in parallel during batch exports</span
+          >
+        </div>
+        <div class="tech-item">
+          <strong>Symphonia Audio</strong>
+          <span class="text-secondary"
+            >Pure Rust multi-format audio decoding for exact music-synced
+            transitions</span
+          >
+        </div>
+        <div class="tech-item">
+          <strong>img-parts EXIF Muxer</strong>
+          <span class="text-secondary"
+            >Lossless JPEG segment injection for timestamps, GPS, and IPTC
+            captions</span
+          >
+        </div>
+        <div class="tech-item">
+          <strong>FFmpeg Streaming Pipe</strong>
+          <span class="text-secondary"
+            >Raw video frame streaming for H.264 recap video encoding</span
+          >
+        </div>
+      </div>
+    </div>
+
     <!-- 5. License & Open Source Manifesto -->
     <div class="card section-card">
       <div class="card-title-row">
@@ -387,6 +390,7 @@
         </button>
       </div>
     </div>
+    </aside>
   </div>
 </div>
 
@@ -395,6 +399,8 @@
   .about-view {
     display: flex;
     flex-direction: column;
+    max-width: 1740px;
+    margin-inline: auto;
     gap: 28px;
     padding-bottom: 40px;
   }
@@ -402,31 +408,57 @@
   .about-hero {
     display: flex;
     flex-direction: column;
-    align-items: center;
-    text-align: center;
-    gap: 8px;
-    padding: 10px 0;
+    align-items: start;
+    justify-content: end;
+    gap: 12px;
+    position: relative;
+    overflow: hidden;
+    isolation: isolate;
+    min-height: clamp(265px, 38vh, 430px);
+    padding: clamp(28px, 5vw, 78px);
+    border-radius: 16px;
+    background: #292720;
+    color: #f1e9d7;
   }
+
+  .about-hero h1 {
+    font-size: clamp(3rem, 7vw, 6rem);
+    line-height: 0.95;
+    letter-spacing: -0.04em;
+  }
+
+  .about-hero .subtitle { color: #d6cdb9; }
+  .about-hero .version-tag { color: #d1c18c; }
 
   .logo-circle {
-    width: 52px;
-    height: 52px;
-    background: #18181d;
-    border: 1px solid rgba(255, 230, 0, 0.3);
+    position: absolute;
+    z-index: -1;
+    right: clamp(12px, 5vw, 90px);
+    top: 50%;
+    translate: 0 -50%;
+    display: grid;
+    place-items: center;
+    width: clamp(116px, 24vw, 360px);
+    aspect-ratio: 1;
+    border: 1px solid #655c45;
     border-radius: 50%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    margin-bottom: 4px;
-    box-shadow: 0 0 16px rgba(255, 230, 0, 0.15);
   }
 
-  .logo-circle .dot {
-    width: 18px;
-    height: 18px;
-    background: #ffe600;
+  .dot {
+    width: 45%;
+    aspect-ratio: 1;
     border-radius: 50%;
-    box-shadow: 0 0 10px rgba(255, 230, 0, 0.8);
+    background: #8e7d4a;
+  }
+
+  @media (max-width: 920px) {
+    .logo-circle { opacity: 0.35; }
+  }
+
+  @media (max-width: 860px) and (max-height: 680px) {
+    .about-view { gap: 14px; }
+    .about-hero { min-height: 180px; padding: 20px; }
+    .about-hero h1 { font-size: clamp(30px, 6vw, 44px); }
   }
 
   .version-tag {
@@ -442,9 +474,28 @@
   }
 
   .sections-list {
-    display: flex;
-    flex-direction: column;
+    display: grid;
+    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+    align-items: start;
+    gap: clamp(16px, 2vw, 32px);
+  }
+
+  .guide-column,
+  .project-column {
+    min-width: 0;
+    display: grid;
     gap: 20px;
+  }
+
+  .guide-column .section-card {
+    padding: clamp(20px, 3vw, 44px);
+  }
+
+  .guide-column .card-title-row h2 { font-size: clamp(20px, 2.2vw, 32px); }
+  .guide-column .text-body { max-width: 68ch; }
+
+  @media (max-width: 980px) {
+    .sections-list { grid-template-columns: minmax(0, 1fr); }
   }
 
   .section-card {

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import ArrowLeftRight from 'lucide-svelte/icons/arrow-left-right';
+  import { withDeadline } from "$lib/jobCancellation";
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import { getSafeImageSrc, getMediaDataUrl } from '$lib/memoriesStore';
   import { isTauri, renderPhotoPreview } from '$lib/tauri';
@@ -14,9 +14,11 @@
   export let native = true;
   export let maxSize = 900;
   export let fill = false;
+  export let crop = false;
   export let expectedAspect: number | undefined = undefined;
   export let alt = 'Photo export preview';
   export let separateInset = false;
+  export let showSwapTooltip = true;
   export let mediaTransform: string | undefined = undefined;
   export let animateZoom = false;
   export let onInsetClick: ((event: MouseEvent) => void) | undefined = undefined;
@@ -30,11 +32,15 @@
   let loading = false;
   let request = 0;
   let timer: ReturnType<typeof setTimeout>;
+  const corners: PipCorner[] = ['top-left', 'top-right', 'bottom-left', 'bottom-right'];
   let inset = { x: 0, y: 0, w: 0, h: 0 };
-  let dragStart: { id: number; x: number; y: number } | undefined;
+  let dragStart: { id: number; x: number; y: number; left: number; top: number } | undefined;
   let dragPosition: { x: number; y: number } | undefined;
   let suppressInsetClick = false;
   let aspect = 3 / 4;
+  let snapCorner: PipCorner | undefined;
+  $: insetPosition = separateInset ? positionInset(edits.pipCorner || corner, inset) : inset;
+  $: snapCorner = dragPosition ? nearestCorner(dragPosition, inset) : undefined;
   $: skeletonAspect = expectedAspect ?? (dataUrl ? aspect : 3 / 4);
   $: hasSkeletonInset = !!secondaryPath && kind === 'combined_pip';
   let sourceKey = '';
@@ -52,8 +58,20 @@
 
   $: schedule(primaryPath, secondaryPath, kind, edits, corner, visible, native, maxSize, separateInset);
   function schedule(p: string, s: string | undefined, k: string, e: PhotoEdits, c: PipCorner, show: boolean, useNative: boolean, _maxSize: number, split: boolean) {
-    if (!show || !p) return;
-    const nextRenderKey = JSON.stringify([p, s, k, e.primaryRotation, e.secondaryRotation, e.frame, e.pipCorner, c, useNative, _maxSize, split]);
+    if (!show) return;
+    if (!p) {
+      request++;
+      clearTimeout(timer);
+      dataUrl = '';
+      insetUrl = '';
+      loading = false;
+      error = 'This memory has no photo to preview.';
+      sourceKey = '';
+      renderKey = '';
+      return;
+    }
+    const bakedCorner = split ? undefined : e.pipCorner || c;
+    const nextRenderKey = JSON.stringify([p, s, k, e.primaryRotation, e.secondaryRotation, e.frame, bakedCorner, useNative, _maxSize, split]);
     if (nextRenderKey === renderKey) return;
     renderKey = nextRenderKey;
     const id = ++request;
@@ -64,14 +82,12 @@
     error = '';
     timer = setTimeout(async () => {
       try {
-        const result = useNative && isTauri() && !split
-          ? { ...await renderPhotoPreview(p, s, k, e, c), pip: undefined }
-          : await browserPreview(p, s, k, e, c, split);
+        const result = await withDeadline(renderPreview(p, s, k, e, c, useNative, split), 15000, "Preview is taking too long.");
         if (id !== request) return;
         // Keep the skeleton until the replacement pixels can be displayed.
         const rendered = new Image();
         rendered.src = result.dataUrl;
-        await rendered.decode();
+        await withDeadline(rendered.decode(), 10000, "Could not decode the preview in time.");
         if (id !== request) return;
         dataUrl = result.dataUrl;
         insetUrl = result.pip?.dataUrl ?? '';
@@ -79,16 +95,43 @@
         aspect = result.width / result.height;
         dispatch('dimensions', { width: result.width, height: result.height });
       } catch (err) {
-        if (id === request) { error = `Preview unavailable: ${String(err)}`; dataUrl = ''; }
+        if (id === request) {
+          console.warn('Could not render photo preview:', err);
+          error = dataUrl ? 'Could not update the preview. Showing the previous version.' : 'Photo preview unavailable.';
+        }
       } finally { if (id === request) loading = false; }
     }, 25);
+  }
+
+  async function renderPreview(p: string, s: string | undefined, k: string, e: PhotoEdits, c: PipCorner, useNative: boolean, split: boolean) {
+    if (useNative && isTauri() && !split) {
+      try {
+        return { ...await renderPhotoPreview(p, s, k, e, c), pip: undefined };
+      } catch (error) {
+        if (!/\brender_photo_preview\b.*\bnot found\b/i.test(String(error))) throw error;
+      }
+    }
+    return browserPreview(p, s, k, e, c, split);
+  }
+
+  function positionInset(target: PipCorner, bounds: typeof inset) {
+    return {
+      x: target.endsWith('left') ? bounds.x : 100 - bounds.w - bounds.x,
+      y: target.startsWith('top') ? bounds.y : 100 - bounds.h - bounds.y,
+    };
+  }
+
+  function nearestCorner(position: { x: number; y: number }, bounds: typeof inset): PipCorner {
+    const vertical = position.y + bounds.h / 2 < 50 ? 'top' : 'bottom';
+    const horizontal = position.x + bounds.w / 2 < 50 ? 'left' : 'right';
+    return `${vertical}-${horizontal}`;
   }
 
   function startInsetDrag(event: PointerEvent) {
     suppressInsetClick = false;
     if (!onInsetMove || !dataUrl || loading || !event.isPrimary || event.button !== 0) return;
     event.stopPropagation();
-    dragStart = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    dragStart = { id: event.pointerId, x: event.clientX, y: event.clientY, left: insetPosition.x, top: insetPosition.y };
     (event.currentTarget as HTMLButtonElement).setPointerCapture(event.pointerId);
   }
 
@@ -99,19 +142,18 @@
     if (!dragPosition && Math.hypot(dx, dy) < 5) return;
     const { width, height } = host.getBoundingClientRect();
     dragPosition = {
-      x: Math.min(100 - inset.w, Math.max(0, inset.x + dx / width * 100)),
-      y: Math.min(100 - inset.h, Math.max(0, inset.y + dy / height * 100)),
+      x: Math.min(100 - inset.w, Math.max(0, dragStart.left + dx / width * 100)),
+      y: Math.min(100 - inset.h, Math.max(0, dragStart.top + dy / height * 100)),
     };
   }
 
   function finishInsetDrag(event: PointerEvent) {
     if (dragStart?.id !== event.pointerId) return;
+    if (event.type === 'pointerup') moveInsetDrag(event);
     if (dragPosition) {
       suppressInsetClick = true;
       if (event.type === 'pointerup') {
-        const vertical = dragPosition.y + inset.h / 2 < 50 ? 'top' : 'bottom';
-        const horizontal = dragPosition.x + inset.w / 2 < 50 ? 'left' : 'right';
-        onInsetMove?.(`${vertical}-${horizontal}`);
+        onInsetMove?.(nearestCorner(dragPosition, inset));
       }
     }
     dragStart = undefined;
@@ -196,7 +238,7 @@
         const margin = 29.75 * scale, border = 4 * scale, radius = 33 * scale;
         const ratio = 428 * scale / Math.max(secondary.width, secondary.height);
         const w = secondary.width * ratio + border * 2, h = secondary.height * ratio + border * 2;
-        const position = e.pipCorner || c;
+        const position = split ? 'top-left' : e.pipCorner || c;
         const x = position.endsWith('left') ? margin : canvas.width - w - margin;
         const y = position.startsWith('top') ? margin : canvas.height - h - margin;
         const insetCanvas = split ? document.createElement('canvas') : canvas;
@@ -221,8 +263,8 @@
   }
 </script>
 
-<div class="photo-preview" class:fill class:loading bind:this={host} style:aspect-ratio={fill ? undefined : loading || !dataUrl ? skeletonAspect : aspect} aria-busy={loading}>
-  {#if dataUrl}<img src={dataUrl} {alt} class:animate-zoom={animateZoom} style:transform={mediaTransform} draggable="false" />{/if}
+<div class="photo-preview" class:fill class:crop class:loading bind:this={host} style:aspect-ratio={fill ? undefined : loading || !dataUrl ? skeletonAspect : aspect} aria-busy={loading}>
+  {#if dataUrl}<img src={dataUrl} {alt} class="preview-image" class:animate-zoom={animateZoom} style:transform={mediaTransform} draggable="false" />{/if}
   {#if (loading || !dataUrl) && !error}
     <div class="preview-skeleton" role="status" aria-label="Loading photo preview" style:--skeleton-ratio={skeletonAspect}>
       <div class="skeleton-photo" aria-hidden="true">
@@ -237,18 +279,26 @@
       </div>
     </div>
   {/if}
-  {#if error}<span class="preview-message" role="status">{error}</span>{/if}
+  {#if error}<span class="preview-message" class:previous-preview={Boolean(dataUrl)} role="status">{error}</span>{/if}
   {#if insetUrl && !onInsetClick && !loading && dataUrl}
-    <img class="static-inset" src={insetUrl} alt="" style:left="{inset.x}%" style:top="{inset.y}%" style:width="{inset.w}%" style:height="{inset.h}%" />
+    <img class="static-inset" src={insetUrl} alt="" style:left="{insetPosition.x}%" style:top="{insetPosition.y}%" style:width="{inset.w}%" style:height={crop ? undefined : `${inset.h}%`} />
+  {/if}
+  {#if separateInset && snapCorner && !loading}
+    {#each corners as target}
+      {@const position = positionInset(target, inset)}
+      <span class="snap-target" class:active={target === snapCorner} aria-hidden="true"
+        style:left="{position.x}%" style:top="{position.y}%" style:width="{inset.w}%" style:height="{inset.h}%"></span>
+    {/each}
   {/if}
   {#if onInsetClick && secondaryPath && (!native || separateInset) && inset.w > 0 && !loading && dataUrl}
     <button
       type="button"
       class="inset-hit"
       class:draggable={!!onInsetMove}
+      class:split-inset={separateInset}
       class:dragging={!!dragPosition}
-      style:left="{dragPosition?.x ?? inset.x}%"
-      style:top="{dragPosition?.y ?? inset.y}%"
+      style:left="{dragPosition?.x ?? insetPosition.x}%"
+      style:top="{dragPosition?.y ?? insetPosition.y}%"
       style:width="{inset.w}%"
       style:height="{inset.h}%"
       on:pointerdown={startInsetDrag}
@@ -258,7 +308,7 @@
       on:lostpointercapture={finishInsetDrag}
       on:click={clickInset}
       aria-label="Swap camera views"
-      title={onInsetMove ? 'Drag to snap to a corner · Click to swap cameras' : 'Swap camera views'}
+      title={showSwapTooltip ? (onInsetMove ? 'Drag to snap to a corner · Click to swap cameras' : 'Swap camera views') : undefined}
     >
       {#if insetUrl}
         <img class="inset-image" src={insetUrl} alt="" draggable="false" />
@@ -270,9 +320,6 @@
           style:background-size="${10000 / inset.w}% ${10000 / inset.h}%"
           style:background-position="${100 * inset.x / (100 - inset.w)}% ${100 * inset.y / (100 - inset.h)}%"
         ></span>
-      {/if}
-      {#if onInsetMove && !dragPosition}
-        <span class="inset-swap-hint" aria-hidden="true"><ArrowLeftRight size={16} /></span>
       {/if}
     </button>
   {/if}
@@ -304,31 +351,34 @@
   @media (prefers-reduced-motion: no-preference) {
     .animate-zoom { transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1); }
   }
+  .crop .preview-image { object-fit: cover; }
+  .crop .static-inset { height: auto; }
   .static-inset { position: absolute; pointer-events: none; }
   .static-inset, .inset-image { object-fit: fill; }
   .inset-image { pointer-events: none; }
-  .preview-message { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 20px; color: var(--text-secondary); font-size: 12px; text-align: center; }
+  .previous-preview.preview-message { inset: auto 0 0; padding: 8px; }
+  .preview-message { background: var(--bg-card, #18181b); position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 20px; color: var(--text-secondary); font-size: 12px; text-align: center; }
   .inset-hit { position: absolute; background: transparent; border: 0; border-radius: 8px; cursor: pointer; }
   .inset-hit:has(.inset-image) { padding: 0; }
   .inset-hit.draggable { cursor: grab; touch-action: none; }
   .inset-hit.dragging { cursor: grabbing; z-index: 2; }
   .inset-drag-image { display: block; width: 100%; height: 100%; border-radius: inherit; box-shadow: 0 2px 8px #0008; pointer-events: none; }
-  .inset-swap-hint {
+  .snap-target {
     position: absolute;
-    top: 50%;
-    left: 50%;
-    display: grid;
-    place-items: center;
-    width: 30px;
-    height: 30px;
-    border-radius: var(--radius-sm);
-    background: var(--bg-overlay);
-    color: var(--text-main);
-    transform: translate(-50%, -50%);
-    opacity: 0;
+    box-sizing: border-box;
+    border: 1px dashed rgb(255 255 255 / 75%);
+    border-radius: 8px;
+    background: rgb(0 0 0 / 22%);
     pointer-events: none;
   }
-  .inset-hit:hover .inset-swap-hint,
-  .inset-hit:focus-visible .inset-swap-hint { opacity: 1; }
+  .snap-target.active {
+    border: 2px solid white;
+    background: rgb(255 255 255 / 22%);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .split-inset:not(.dragging) {
+      transition: left 180ms cubic-bezier(0.16, 1, 0.3, 1), top 180ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+  }
   .inset-hit:focus-visible { outline: 2px solid var(--status-info); outline-offset: 2px; }
 </style>

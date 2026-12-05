@@ -7,7 +7,8 @@ use crate::pipeline::{parser, types::ArchiveInfo};
 /// Scan an input path (folder or extracted zip) and return archive metadata.
 #[tauri::command]
 pub async fn scan_archive(path: String) -> Result<ArchiveInfo, String> {
-    parser::scan_archive(&path).map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || parser::scan_archive(&path).map_err(|e| e.to_string()))
+        .await.map_err(|e| e.to_string())?
 }
 
 /// Extract a zip archive to a destination directory.

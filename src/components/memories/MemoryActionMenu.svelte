@@ -5,7 +5,7 @@
   import RotateCw from "lucide-svelte/icons/rotate-cw";
   import { fade } from 'svelte/transition';
   import type { ExplorerMemory } from '$lib/types';
-  import { openExportModal, photoExportPreferences, getFormattedExportFilename, formatMemoryCaptureTime } from '$lib/memoriesStore';
+  import { openExportModal, photoExportPreferences, getFormattedExportFilename, formatMemoryCaptureTime, memoryExportSavePath } from '$lib/memoriesStore';
   import { exportSingleMemory, revealInFolder, isTauri } from '$lib/tauri';
   import { save } from '@tauri-apps/plugin-dialog';
   import MoreHorizontal from 'lucide-svelte/icons/ellipsis';
@@ -82,7 +82,7 @@
           : [{ name: 'JPEG Image', extensions: ['jpg', 'jpeg'] }];
 
       const savePath = await save({
-        defaultPath: defaultFilename,
+        defaultPath: await memoryExportSavePath(defaultFilename),
         filters,
       });
 

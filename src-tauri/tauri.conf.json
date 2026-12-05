@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "BeReal Studio",
-  "version": "2.8.0",
+  "version": "2.9.0",
   "identifier": "com.nottoxel.berealstudio",
   "build": {
     "beforeDevCommand": "bun run dev",
@@ -19,6 +19,7 @@
         "minHeight": 540,
         "decorations": false,
         "transparent": false,
+        "backgroundColor": "#0a0a0c",
         "resizable": true,
         "center": true,
         "shadow": true

@@ -23,6 +23,7 @@ export interface ActivityRecord {
   dateRange?: string;
   details?: string;
   warnings?: string[];
+  recoveryPath?: string;
 }
 
 export type MediaFilter = 'All' | 'PhotosOnly' | 'VideosOnly';
@@ -155,6 +156,8 @@ export interface ArchiveInfo {
 }
 
 export type ProcessingStage =
+  | 'Starting'
+  | 'Publishing'
   | 'Scanning'
   | 'Extracting'
   | 'Parsing'
@@ -416,6 +419,7 @@ export interface BatchExportOptions {
   items: BatchExportItem[];
   outputDir: string;
   exportType: 'combined_pip' | 'combined_sidebyside' | 'primary_only' | 'secondary_only' | 'bts_only' | 'motion_photo' | 'apple_live_photo' | 'apple_live_photo_pvt';
+  exportTypes?: BatchExportOptions['exportType'][];
   format: 'Jpeg' | 'WebP' | 'Png';
   quality: number;
   embedExif: boolean;
@@ -427,6 +431,7 @@ export interface BatchZipExportOptions {
   items: BatchExportItem[];
   outputZipPath: string;
   exportType: 'combined_pip' | 'combined_sidebyside' | 'primary_only' | 'secondary_only' | 'bts_only' | 'motion_photo' | 'apple_live_photo' | 'apple_live_photo_pvt';
+  exportTypes?: BatchExportOptions['exportType'][];
   format: 'Jpeg' | 'WebP' | 'Png';
   quality: number;
   embedExif: boolean;
@@ -435,6 +440,7 @@ export interface BatchZipExportOptions {
 }
 
 export interface BatchExportResult {
+  cancelled?: boolean;
   totalRequested: number;
   successCount: number;
   errorCount: number;

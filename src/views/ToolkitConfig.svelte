@@ -1,13 +1,25 @@
+<script module lang="ts">
+  import { writable } from 'svelte/store';
+  import type { ArchiveInfo } from '$lib/types';
+
+  const photosScan = writable<{ path: string; pending: boolean; metadata: ArchiveInfo | null }>({
+    path: '', pending: false, metadata: null,
+  });
+  let archiveRequest = 0;
+  let previewPanel: HTMLElement;
+</script>
+
 <script lang="ts">
   import NavigationState from '$components/NavigationState.svelte';
-  import { onMount } from 'svelte';
+  import { listenWithDeadline, withDeadline } from '$lib/jobCancellation';
+  import { onDestroy, onMount } from 'svelte';
   import { cancelledOutputCount } from '$lib/jobCancellation';
-  import { get } from 'svelte/store';
+  import { derived, get } from 'svelte/store';
   import {
     currentView,
     toolkitConfig,
     toolkitResult,
-    archiveMetadata,
+    archiveMetadata as sharedArchiveMetadata,
     lastScannedArchivePath,
     isProcessing,
     progressState,
@@ -28,6 +40,7 @@
   } from '$lib/stores';
   import { isDemoExplicitlyRequested } from '$lib/devMode';
   import {
+    listInterruptedJobs,
     scanArchive,
     startToolkit,
     onToolkitProgress,
@@ -74,7 +87,13 @@
   import TimezonePicker from '$components/TimezonePicker.svelte';
 
   let commonTimezones: TimezoneOption[] = [];
-  let scanning = false;
+  $: scanning = $photosScan.path === $toolkitConfig.inputPath && $photosScan.pending;
+  const archiveMetadata = derived(
+    [photosScan, toolkitConfig, sharedArchiveMetadata],
+    ([scan, config, demoMetadata]) => isDemoExplicitlyRequested()
+      ? demoMetadata
+      : scan.path === config.inputPath ? scan.metadata : null,
+  );
   let showMissingDetails = false;
   let showJsonViewer = false;
   let selectedMemoriesCount = 0;
@@ -298,8 +317,8 @@
     const totalFiles = totalPhotoFiles + livePhotoFiles + dualVideoFiles;
 
     const resolutionText = isSBS
-      ? '3000 × 2000 px'
-      : '1500 × 2000 px';
+      ? '2160 × 1440 px'
+      : '1080 × 1440 px';
     const aspectRatioText = isSBS ? '3:2 Split' : '3:4 Portrait';
 
     const motionOrLiveBytes = motionPhotoBytes + livePhotoBytes;
@@ -377,43 +396,36 @@
   }
 
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-  let activeScanPath = '';
-
-  async function handleArchiveChange(path: string, force: boolean = false) {
-    if (!path || path.trim().length === 0) {
-      archiveMetadata.set(null);
-      $lastScannedArchivePath = '';
-      activeScanPath = '';
+  async function handleArchiveChange(path: string) {
+    const request = ++archiveRequest;
+    photosScan.set({ path, pending: Boolean(path.trim()), metadata: null });
+    if (!path.trim()) {
+      sharedArchiveMetadata.set(null);
       return;
     }
-    // Skip re-scan if in demo mode or if already scanned
-    if (isDemoExplicitlyRequested() && $archiveMetadata && $archiveMetadata.isValid && $archiveMetadata.entryCount > 0) {
-      activeScanPath = path;
-      return;
-    }
-    if (!force && path === activeScanPath && $archiveMetadata && $archiveMetadata.isValid && $archiveMetadata.entryCount > 0) {
-      return;
-    }
-    activeScanPath = path;
-    $lastScannedArchivePath = path;
-    scanning = true;
     showMissingDetails = false;
     try {
-      const meta = await scanArchive(path);
-      archiveMetadata.set(meta);
-
-      if (meta.isValid && !$toolkitConfig.outputPath) {
-        $toolkitConfig.outputPath = getSensibleOutputPath(path);
+      const meta = await withDeadline(scanArchive(path), 30000, "The archive scan is taking longer than expected.");
+      if (request !== archiveRequest) return;
+      photosScan.set({ path, pending: false, metadata: meta });
+      if (path !== get(toolkitConfig).inputPath) return;
+      sharedArchiveMetadata.set(meta);
+      if (meta.isValid) {
+        lastScannedArchivePath.set(path);
+        toolkitConfig.update(config => config.outputPath
+          ? config
+          : { ...config, outputPath: getSensibleOutputPath(path) });
       }
-    } catch (e: any) {
-      archiveMetadata.set(null);
+    } catch (error) {
+      if (request !== archiveRequest) return;
+      photosScan.set({ path, pending: false, metadata: null });
+      if (path !== get(toolkitConfig).inputPath) return;
+      sharedArchiveMetadata.set(null);
       activeError.set({
         title: 'Archive Scan Failed',
         message: 'Could not parse the provided BeReal data archive.',
-        details: String(e),
+        details: String(error),
       });
-    } finally {
-      scanning = false;
     }
   }
 
@@ -428,29 +440,23 @@
       })
       .catch((e) => console.error('Failed to load timezones:', e));
 
-    if (isDemoExplicitlyRequested()) {
-      if ($toolkitConfig.inputPath) activeScanPath = $toolkitConfig.inputPath;
-      return;
-    }
-    if ($toolkitConfig.inputPath) {
-      handleArchiveChange($toolkitConfig.inputPath);
-    }
   });
 
-  let prevInputPath = '';
-  $: if (!isDemoExplicitlyRequested() && ($toolkitConfig.inputPath !== prevInputPath || (!$archiveMetadata && $toolkitConfig.inputPath))) {
-    prevInputPath = $toolkitConfig.inputPath;
+  $: scheduleArchiveScan($toolkitConfig.inputPath);
+
+  function scheduleArchiveScan(path: string) {
     if (debounceTimer) clearTimeout(debounceTimer);
-    if (!$toolkitConfig.inputPath || $toolkitConfig.inputPath.trim().length === 0) {
-      archiveMetadata.set(null);
-      $lastScannedArchivePath = '';
-      activeScanPath = '';
-    } else {
-      debounceTimer = setTimeout(() => {
-        handleArchiveChange($toolkitConfig.inputPath);
-      }, 200);
+    if (isDemoExplicitlyRequested() || path === get(photosScan).path) return;
+    if (!path.trim()) {
+      void handleArchiveChange(path);
+      return;
     }
+    debounceTimer = setTimeout(() => void handleArchiveChange(path), 200);
   }
+
+  onDestroy(() => {
+    if (debounceTimer) clearTimeout(debounceTimer);
+  });
 
   let missingInputPath = false;
   let missingOutputPath = false;
@@ -461,7 +467,10 @@
   let showOverwriteModal = false;
   let overwriteFileCount = 0;
 
+  let checkingDestination = false;
+
   async function handleStartProcessing() {
+    if (checkingDestination) return;
     missingInputPath = !$toolkitConfig.inputPath || $toolkitConfig.inputPath.trim() === '';
     missingOutputPath = !$toolkitConfig.outputPath || $toolkitConfig.outputPath.trim() === '';
 
@@ -485,15 +494,28 @@
       return;
     }
 
+    const checkedConfig = JSON.stringify($toolkitConfig);
+    checkingDestination = true;
     try {
-      const destStatus = await checkToolkitConflicts($toolkitConfig);
+      const destStatus = await withDeadline(checkToolkitConflicts($toolkitConfig), 15000, "The destination check did not respond.");
+      if (checkedConfig !== JSON.stringify($toolkitConfig)) {
+        activeError.set({ title: 'Settings Changed', message: 'Check the current settings, then start again.' });
+        return;
+      }
       if (destStatus.exists && destStatus.fileCount > 0) {
         overwriteFileCount = destStatus.fileCount;
         showOverwriteModal = true;
         return;
       }
-    } catch (e) {
-      console.warn('Toolkit conflict check error:', e);
+    } catch (error) {
+      activeError.set({
+        title: 'Could Not Check Destination',
+        message: 'Check that the destination is available, then try again.',
+        details: String(error),
+      });
+      return;
+    } finally {
+      checkingDestination = false;
     }
 
     executeToolkitStart();
@@ -520,24 +542,30 @@
     liveLogs.set([]);
     progressState.set({
       jobId: job.id,
-      stage: 'Scanning',
+      stage: 'Starting',
       current: 0,
       total: targetCount,
       percentage: 0,
     });
     isProcessing.set(true);
 
-    const unlistenProgress = await onJobProgress(job.id, (p) => {
-      updateActiveJobProgress(job.id, p);
-      if (get(progressState).jobId === job.id) progressState.set(p);
-    });
+    let unlistenProgress: (() => void) | undefined;
+    let unlistenLog: (() => void) | undefined;
 
-    const unlistenLog = await onJobLog(job.id, (l) => {
-      appendActiveJobLog(job.id, l);
-      if (get(progressState).jobId === job.id) liveLogs.update((logs) => [...logs.slice(-499), l]);
-    });
+    currentView.set("processing");
 
-    startToolkit(config, job.id)
+    void (async () => {
+      unlistenProgress = await listenWithDeadline(onJobProgress(job.id, (p) => {
+        updateActiveJobProgress(job.id, p);
+        if (get(progressState).jobId === job.id) progressState.set(p);
+      }));
+
+      unlistenLog = await listenWithDeadline(onJobLog(job.id, (l) => {
+        appendActiveJobLog(job.id, l);
+        if (get(progressState).jobId === job.id) liveLogs.update((logs) => [...logs.slice(-499), l]);
+      }));
+      return startToolkit(config, job.id);
+    })()
       .then((res) => {
         completeActiveJob(job.id, res);
         toolkitResult.set(res);
@@ -560,12 +588,11 @@
           currentView.set('complete');
         }
       })
-      .catch((e: unknown) => {
+      .catch(async (e: unknown) => {
         const keptFiles = cancelledOutputCount(e);
         if (keptFiles !== undefined) {
           cancelActiveJobById(job.id);
-          if (keptFiles > 0) {
-            recordActivity({
+          recordActivity({
               type: 'toolkit',
               title: 'Photo Processing',
               outputPath: job.outputPath,
@@ -575,31 +602,45 @@
               itemCount: keptFiles,
               dateRange: jobDateRange,
               details: `${keptFiles} ${keptFiles === 1 ? 'file' : 'files'} kept`,
-            });
-          }
+          });
           if (get(currentView) === 'processing' && get(progressState).jobId === job.id) currentView.set('toolkit-config');
           return;
         }
         errorActiveJob(job.id, String(e));
+        const recoverable = String(e).includes('Remaining files are in');
+        const recoveryPath = recoverable
+          ? await withDeadline(listInterruptedJobs(), 2000, 'Recovery details are unavailable.')
+              .then(jobs => jobs.find(entry => entry.id === job.id)?.staging)
+              .catch(() => undefined)
+          : undefined;
+        recordActivity({
+          type: 'toolkit',
+          title: job.title,
+          inputPath: job.inputPath,
+          outputPath: job.outputPath,
+          status: 'error',
+          itemCount: 0,
+          durationSecs: (Date.now() - job.startTime) / 1000,
+          details: String(e),
+          recoveryPath,
+        }, job.id);
+        if (get(currentView) === 'processing' && get(progressState).jobId === job.id) {
+          currentView.set('toolkit-config');
+        }
         activeError.set({
           title: 'Processing Failed',
           message: 'An error occurred during BeReal photo processing.',
           details: String(e),
         });
-        if (get(currentView) === 'processing' && get(progressState).jobId === job.id) {
-          currentView.set('toolkit-config');
-        }
       })
       .finally(() => {
         clearCancellationRequest(job.id);
         if (get(progressState).jobId === job.id) isProcessing.set(false);
-        unlistenProgress();
-        unlistenLog();
+        unlistenProgress?.();
+        unlistenLog?.();
       });
 
-    currentView.set('processing');
   }
-  let previewPanel: HTMLElement;
 </script>
 
 <NavigationState name="missing-files" bind:value={showMissingDetails} initial={false} layer={true} />
@@ -607,30 +648,23 @@
 <NavigationState group="photo-preview" name="photo-preview-tab" bind:value={previewTab} initial={'standard'} layer={false} />
 
 <div class="config-view">
-  <!-- Top Bar -->
-  <div class="top-nav">
-    <div class="header-titles">
-      <h1 class="title-md font-bold">Photo Processing Suite</h1>
-      <span class="badge badge-yellow">Live Preview</span>
-    </div>
-    <button
-      type="button"
-      class="btn btn-secondary btn-sm preview-shortcut"
-      on:click={() => {
-        previewPanel.focus({ preventScroll: true });
-        previewPanel.scrollIntoView({ block: 'start' });
-      }}
-    >Preview &amp; export</button>
-  </div>
+  <header class="workspace-header">
+    <h1>Photo processing</h1>
+    <p>Convert your archive, restore metadata, and choose how to combine both cameras.</p>
+    <button type="button" class="btn btn-secondary preview-shortcut" on:click={() => {
+      previewPanel.focus({ preventScroll: true });
+      previewPanel.scrollIntoView({ block: 'start' });
+    }}>Preview &amp; export</button>
+  </header>
 
   <div class="main-layout">
     <!-- Left Column: Settings Form -->
     <div class="form-column">
       <!-- 1. Input / Output Targets -->
-      <div class="card section-card">
+      <section class="card section-card" id="photo-sources" aria-labelledby="photo-sources-title">
         <div class="section-title-row">
           <FolderArchive size={18} class="text-amber-400" />
-          <h2 class="title-sm">1. Select Archive &amp; Output</h2>
+          <h2 id="photo-sources-title" class="title-sm">Archive &amp; output</h2>
         </div>
 
         <FilePicker
@@ -764,46 +798,63 @@
                 </div>
               </div>
 
-              {#if $archiveMetadata.warnings && $archiveMetadata.warnings.length > 0}
-                <div class="warning-callout">
-                  <button type="button" class="warning-header-btn" on:click={() => showMissingDetails = !showMissingDetails}>
-                    <div class="warning-title">
-                      <AlertTriangle size={14} class="text-amber-400" />
-                      <span>{$archiveMetadata.warnings[0]}</span>
-                    </div>
-                    {#if $archiveMetadata.missingFilesSample && $archiveMetadata.missingFilesSample.length > 0}
-                      <span class="btn-toggle-details">
-                        <span>{showMissingDetails ? 'Hide details' : 'Show missing files'}</span>
-                        {#if showMissingDetails}
-                          <ChevronUp size={12} />
-                        {:else}
-                          <ChevronDown size={12} />
-                        {/if}
-                      </span>
-                    {/if}
-                  </button>
-                  {#if showMissingDetails && $archiveMetadata.missingFilesSample && $archiveMetadata.missingFilesSample.length > 0}
-                    <div class="missing-files-list">
-                      <div class="missing-files-title">Sample missing files &amp; associated timestamps:</div>
-                      {#each $archiveMetadata.missingFilesSample as sample}
-                        <div class="missing-file-item tabular-nums">
-                          {#if sample.timestamp}
-                            <span class="mf-time" title="Capture Timestamp">
-                              <Clock size={11} />
-                              <span>{sample.timestamp}</span>
-                            </span>
-                          {:else if sample.date}
-                            <span class="mf-date">[{sample.date}]</span>
-                          {/if}
-                          {#if sample.cameraType}
-                            <span class="mf-cam">[{sample.cameraType}]</span>
-                          {/if}
-                          <span class="mf-path" title={sample.path}>{sample.path}</span>
-                        </div>
+              {#if $archiveMetadata.warnings?.length}
+                {@const missingFiles = $archiveMetadata.missingFilesSample ?? []}
+                <section class="warning-callout" aria-label="Archive warnings">
+                  <div class="warning-header">
+                    <AlertTriangle size={16} class="archive-warning-icon" />
+                    <div class="warning-messages">
+                      {#each $archiveMetadata.warnings as warning}
+                        <p>{warning}</p>
                       {/each}
                     </div>
+                    {#if missingFiles.length}
+                      <button
+                        type="button"
+                        class="btn btn-secondary btn-sm warning-toggle"
+                        aria-expanded={showMissingDetails}
+                        aria-controls="archive-missing-files"
+                        on:click={() => showMissingDetails = !showMissingDetails}
+                      >
+                        {showMissingDetails ? 'Hide missing files' : 'Show missing files'}
+                        {#if showMissingDetails}
+                          <ChevronUp size={14} />
+                        {:else}
+                          <ChevronDown size={14} />
+                        {/if}
+                      </button>
+                    {/if}
+                  </div>
+                  {#if missingFiles.length}
+                    <div class="missing-files-details" id="archive-missing-files" hidden={!showMissingDetails}>
+                      <p class="missing-files-title">
+                        {missingFiles.length < $archiveMetadata.missingMediaCount
+                          ? `Showing ${missingFiles.length} of ${$archiveMetadata.missingMediaCount.toLocaleString()} missing files`
+                          : 'Missing files'}
+                      </p>
+                      <ul class="missing-files-list">
+                        {#each missingFiles as sample}
+                          <li class="missing-file-item">
+                            <span class="mf-path">{sample.path}</span>
+                            {#if sample.timestamp || sample.date || sample.cameraType}
+                              <div class="mf-meta tabular-nums">
+                                {#if sample.cameraType}
+                                  <span class="mf-cam">{sample.cameraType}</span>
+                                {/if}
+                                {#if sample.timestamp || sample.date}
+                                  <span class="mf-time">
+                                    <Clock size={13} />
+                                    {sample.timestamp || sample.date}
+                                  </span>
+                                {/if}
+                              </div>
+                            {/if}
+                          </li>
+                        {/each}
+                      </ul>
+                    </div>
                   {/if}
-                </div>
+                </section>
               {/if}
             </div>
           {:else}
@@ -875,10 +926,15 @@
                   </ol>
                 </div>
               </div>
+              <button type="button" class="btn btn-secondary btn-sm archive-retry"
+                on:click={() => handleArchiveChange($toolkitConfig.inputPath)}>Check again</button>
             </div>
           {/if}
+        {:else if $photosScan.path === $toolkitConfig.inputPath && $toolkitConfig.inputPath.trim()}
+          <button type="button" class="btn btn-secondary btn-sm archive-retry"
+            on:click={() => handleArchiveChange($toolkitConfig.inputPath)}>Check archive again</button>
         {/if}
-      </div>
+      </section>
 
       <!-- 2. Date Range & Media Filtering -->
       {#if $archiveMetadata && $archiveMetadata.isValid && $archiveMetadata.monthlyHistogram.length > 0}
@@ -918,7 +974,7 @@
         </div>
 
         <DateRangePicker
-          title="2. Date Range &amp; Timeline Filter"
+          title="Date range &amp; timeline filter"
           accentColor="yellow"
           histogram={activeHistogram}
           minDate={activeMinDate}
@@ -931,10 +987,10 @@
       {/if}
 
       <!-- 3. Image Formatting & Conversion -->
-      <div class="card section-card">
+      <section class="card section-card" id="photo-format" aria-labelledby="photo-format-title">
         <div class="section-title-row">
           <Sliders size={18} class="text-sky-400" />
-          <h2 class="title-sm">2. Image Format &amp; Metadata</h2>
+          <h2 id="photo-format-title" class="title-sm">Format &amp; metadata</h2>
         </div>
 
         <div class="options-grid">
@@ -1086,13 +1142,13 @@
           bind:checked={$toolkitConfig.packageLivePhotos}
           accentColor="rose"
         />
-      </div>
+      </section>
 
       <!-- 4. Compositing & Layout -->
-      <div class="card section-card">
+      <section class="card section-card" id="photo-layout" aria-labelledby="photo-layout-title">
         <div class="section-title-row">
           <Layers size={18} class="text-purple-400" />
-          <h2 class="title-sm">3. Camera Compositing &amp; Layout</h2>
+          <h2 id="photo-layout-title" class="title-sm">Camera compositing</h2>
         </div>
 
         <Toggle
@@ -1114,6 +1170,7 @@
                   type="button"
                   class="combine-mode-btn"
                   class:active={$toolkitConfig.combineMode === 'PictureInPicture'}
+                  aria-pressed={$toolkitConfig.combineMode === 'PictureInPicture'}
                   on:click={() => ($toolkitConfig.combineMode = 'PictureInPicture')}
                 >
                   <div class="mini-diagram pip-mini">
@@ -1130,6 +1187,7 @@
                   type="button"
                   class="combine-mode-btn"
                   class:active={$toolkitConfig.combineMode === 'SideBySide'}
+                  aria-pressed={$toolkitConfig.combineMode === 'SideBySide'}
                   on:click={() => ($toolkitConfig.combineMode = 'SideBySide')}
                 >
                   <div class="mini-diagram sbs-mini">
@@ -1163,6 +1221,7 @@
                   type="button"
                   class="perspective-btn"
                   class:active={compositePerspective === 'standard'}
+                  aria-pressed={compositePerspective === 'standard'}
                   on:click={() => setPerspective('standard')}
                 >
                   <div class="persp-head">
@@ -1176,6 +1235,7 @@
                   type="button"
                   class="perspective-btn active-rev"
                   class:active={compositePerspective === 'reversed_only'}
+                  aria-pressed={compositePerspective === 'reversed_only'}
                   on:click={() => setPerspective('reversed_only')}
                 >
                   <div class="persp-head">
@@ -1189,6 +1249,7 @@
                   type="button"
                   class="perspective-btn active-both"
                   class:active={compositePerspective === 'both'}
+                  aria-pressed={compositePerspective === 'both'}
                   on:click={() => setPerspective('both')}
                 >
                   <div class="persp-head">
@@ -1201,18 +1262,25 @@
             </div>
           </div>
         {/if}
-      </div>
+      </section>
     </div>
 
     <!-- Right Column: Live Output Preview Panel -->
     <section class="preview-column" bind:this={previewPanel} tabindex="-1" aria-label="Photo preview">
       <div class="card preview-sticky-card">
         <div class="preview-header">
-          <div class="title-group">
-            <span class="preview-dot"></span>
-            <span class="title-sm font-semibold">
-              {isCompositing ? 'Compositing Preview' : 'Metadata Preview'}
-            </span>
+          <div>
+            <div class="title-group">
+              <span class="preview-dot"></span>
+              <span class="title-sm font-semibold">
+                {isCompositing ? 'Compositing Preview' : 'Metadata Preview'}
+              </span>
+            </div>
+            {#if isCompositing}
+              <div class="bereal-preview-caption">
+                {$toolkitConfig.combineMode === 'PictureInPicture' ? 'Picture-in-Picture' : 'Side-by-Side Split'}
+              </div>
+            {/if}
           </div>
           <span class="badge badge-yellow format-badge tabular-nums">
             {$toolkitConfig.convertFormat === 'Jpeg'
@@ -1253,7 +1321,7 @@
           {/if}
 
           <!-- Animated Morphing Canvas Frame -->
-          <div class="mockup-frame" class:is-sbs={$toolkitConfig.combineMode === 'SideBySide'}>
+          <div class="bereal-preview-frame" class:is-sbs={$toolkitConfig.combineMode === 'SideBySide'}>
             <div
               class="morph-stage"
               class:mode-pip={$toolkitConfig.combineMode === 'PictureInPicture'}
@@ -1276,6 +1344,7 @@
               <!-- Secondary / Selfie Camera Layer (Person Silhouette) -->
               <div
                 class="cam-layer layer-secondary"
+                class:bereal-preview-inset={$toolkitConfig.combineMode === 'PictureInPicture'}
                 class:is-swapped={previewTab === 'reversed' || compositePerspective === 'reversed_only'}
               >
                 <div class="pip-lens-circle"></div>
@@ -1290,7 +1359,7 @@
             </div>
 
             <!-- Dynamic Canvas Spec Overlay (Resolution & Aspect Ratio) -->
-            <div class="canvas-spec-overlay tabular-nums">
+            <div class="canvas-spec-overlay tabular-nums" title="Reference dimensions for native BeReal photos">
               <span>{outputSizeEstimate.resolutionText}</span>
               <span class="spec-dot">•</span>
               <span>{outputSizeEstimate.aspectRatioText}</span>
@@ -1305,7 +1374,7 @@
                   <Camera size={12} />
                   <span>primary/</span>
                 </div>
-                <div class="canvas-spec-overlay standalone-spec tabular-nums">
+                <div class="canvas-spec-overlay standalone-spec tabular-nums" title="Reference dimensions for native BeReal photos">
                   <span>{outputSizeEstimate.resolutionText}</span>
                 </div>
               </div>
@@ -1318,7 +1387,7 @@
                   <Camera size={12} />
                   <span>secondary/</span>
                 </div>
-                <div class="canvas-spec-overlay standalone-spec tabular-nums">
+                <div class="canvas-spec-overlay standalone-spec tabular-nums" title="Reference dimensions for native BeReal photos">
                   <span>{outputSizeEstimate.resolutionText}</span>
                 </div>
               </div>
@@ -1329,24 +1398,10 @@
 
         <!-- Live Output Footprint & Processing Size Panel -->
         <div class="output-size-panel">
-          <div class="size-panel-header">
-            <div class="size-hero">
-              <span class="size-hero-label">Estimated Output Size</span>
-              <span class="size-hero-val tabular-nums">~{outputSizeEstimate.formattedTotal}</span>
-              <span class="size-hero-avg tabular-nums text-muted">
-                (~{outputSizeEstimate.formattedAvgPerPhoto} / photo)
-              </span>
-            </div>
-            <div class="size-pill-stack">
-              <div class="spec-mini-pill">
-                <span class="pill-k">Files</span>
-                <span class="pill-v tabular-nums">{outputSizeEstimate.totalFileCount}</span>
-              </div>
-              <div class="spec-mini-pill">
-                <span class="pill-k">Canvas</span>
-                <span class="pill-v tabular-nums">{outputSizeEstimate.resolutionText}</span>
-              </div>
-            </div>
+          <span class="size-hero-label">Estimated Output Size</span>
+          <div class="size-summary tabular-nums">
+            <span class="size-hero-val">~{outputSizeEstimate.formattedTotal}</span>
+            <span class="size-file-count">{outputSizeEstimate.totalFileCount.toLocaleString()} {outputSizeEstimate.totalFileCount === 1 ? 'file' : 'files'}</span>
           </div>
 
           {#if outputSizeEstimate.hasExtraBreakdown}
@@ -1390,73 +1445,27 @@
             </code>
           </div>
 
-          <div class="info-row">
-            <span class="info-label">Compositing Mode:</span>
-            <span class="text-secondary text-xs font-medium">
-              {#if !isCompositing}
-                Individual Files Only
-              {:else if $toolkitConfig.combineMode === 'PictureInPicture'}
-                Picture-in-Picture ({compositePerspective === 'both' ? 'Dual Angles' : compositePerspective === 'reversed_only' ? 'Reversed' : 'Standard'})
-              {:else}
-                Side-by-Side Split ({compositePerspective === 'both' ? 'Dual Angles' : compositePerspective === 'reversed_only' ? 'Reversed' : 'Standard'})
-              {/if}
-            </span>
-          </div>
-
-          <!-- Rich Feature Identity Cards -->
           {#if $toolkitConfig.embedExif || $toolkitConfig.createMotionPhotos || $toolkitConfig.createLivePhotos}
-            <div class="active-features-cards">
+            <ul class="active-features">
               {#if $toolkitConfig.embedExif}
-                <div class="feature-status-card status-exif">
-                  <div class="feature-status-icon icon-emerald">
-                    <MapPin size={14} />
-                  </div>
-                  <div class="feature-status-body">
-                    <div class="feature-status-head">
-                      <strong class="feature-status-title">EXIF &amp; GPS Injected</strong>
-                      <span class="feature-status-dot dot-emerald"></span>
-                    </div>
-                    <span class="feature-status-desc">Restores capture dates &amp; coordinates</span>
-                  </div>
-                </div>
+                <li>
+                  <MapPin size={14} class="feature-icon text-emerald-400" aria-hidden="true" />
+                  <span>Restore capture dates and GPS</span>
+                </li>
               {/if}
-
               {#if $toolkitConfig.createMotionPhotos}
-                <div class="feature-status-card status-motion">
-                  <div class="feature-status-icon icon-cyan">
-                    <Film size={14} />
-                  </div>
-                  <div class="feature-status-body">
-                    <div class="feature-status-head">
-                      <strong class="feature-status-title">Live &amp; Motion Photos</strong>
-                      <span class="feature-status-badge">Samsung + Google</span>
-                    </div>
-                    <span class="feature-status-desc">SEFH / XMP micro-video muxed</span>
-                  </div>
-                </div>
+                <li title="SEFH / XMP embedded video">
+                  <Film size={14} class="feature-icon text-sky-400" aria-hidden="true" />
+                  <span>Create Motion Photos for Samsung and Google</span>
+                </li>
               {/if}
-
               {#if $toolkitConfig.createLivePhotos}
-                <div class="feature-status-card status-live">
-                  <div class="feature-status-icon icon-rose">
-                    <Smartphone size={14} />
-                  </div>
-                  <div class="feature-status-body">
-                    <div class="feature-status-head">
-                      <strong class="feature-status-title">Apple Live Photos</strong>
-                      <span class="feature-status-badge badge-rose">
-                        {$toolkitConfig.packageLivePhotos ? '.pvt Package' : '.jpg + .mov'}
-                      </span>
-                    </div>
-                    <span class="feature-status-desc">
-                      {$toolkitConfig.packageLivePhotos
-                        ? 'Uncompressed .pvt packages for macOS Photos'
-                        : 'Matching asset identifier & quicktime metadata'}
-                    </span>
-                  </div>
-                </div>
+                <li>
+                  <Smartphone size={14} class="feature-icon text-rose-400" aria-hidden="true" />
+                  <span>Create Apple Live Photos ({$toolkitConfig.packageLivePhotos ? '.pvt packages' : '.jpg + .mov'})</span>
+                </li>
               {/if}
-            </div>
+            </ul>
           {/if}
         </div>
 
@@ -1466,10 +1475,11 @@
             type="button"
             class="btn btn-accent-yellow btn-lg w-full"
             class:btn-disabled-look={!isConfigValid}
+            disabled={checkingDestination}
             on:click={handleStartProcessing}
           >
             <Play size={16} fill="currentColor" />
-            <span>Start Processing Archive &rarr;</span>
+            <span>{checkingDestination ? "Checking destination…" : "Start Processing Archive"}</span>
           </button>
         </div>
       </div>
@@ -1516,33 +1526,40 @@
 <style>
   .option-note { color: var(--text-secondary); font-size: 12px; line-height: 1.6; margin: 10px 0; }
   .config-view {
+    --editor-accent: #b2d6ee;
     display: flex;
     flex-direction: column;
-    gap: 20px;
-    padding-bottom: 40px;
+    gap: 14px;
+    max-width: 1760px;
+    margin-inline: auto;
+    padding-bottom: 28px;
   }
 
-  .top-nav {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px 12px;
+  .workspace-header {
+    padding: clamp(18px, 3.2vw, 48px);
+    border-radius: 16px;
+    background: #22282e;
+    color: var(--editor-accent);
   }
 
-  .header-titles {
-    display: flex;
-    align-items: center;
-    gap: 10px;
+  .workspace-header h1 {
+    font-size: clamp(32px, 5vw, 66px);
+    font-weight: 760;
+    line-height: 1;
+    letter-spacing: -0.04em;
   }
 
-  .preview-shortcut {
-    display: none;
+  .workspace-header p {
+    max-width: 60ch;
+    margin-top: 9px;
+    font-size: clamp(13px, 1.2vw, 16px);
   }
+
+  .preview-shortcut { display: none; }
 
   .main-layout {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) clamp(272px, 29vw, 352px);
+    grid-template-columns: minmax(0, 1fr) minmax(280px, min(34%, 400px));
     gap: var(--workspace-gap);
     align-items: start;
   }
@@ -1558,8 +1575,11 @@
     display: flex;
     flex-direction: column;
     gap: 14px;
+    padding: clamp(15px, 2vw, 30px);
     background: #111116;
   }
+
+  .section-title-row h2 { font-size: clamp(18px, 1.65vw, 25px); }
 
   .section-title-row {
     display: flex;
@@ -1569,7 +1589,8 @@
 
   .options-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+    max-inline-size: 720px;
     gap: 12px;
     align-items: start;
   }
@@ -1597,7 +1618,8 @@
     border-radius: var(--radius-md);
     padding: 3px;
     gap: 3px;
-    height: 34px;
+    min-height: 36px;
+    flex-wrap: wrap;
     align-items: center;
   }
 
@@ -1607,7 +1629,8 @@
     align-items: center;
     justify-content: center;
     gap: 4px;
-    padding: 3px 6px;
+    min-height: 28px;
+    padding: 4px 6px;
     background: transparent;
     border: 1px solid transparent;
     border-radius: calc(var(--radius-sm) - 1px);
@@ -1689,8 +1712,8 @@
   }
 
   .metadata-banner {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+    display: flex;
+    flex-wrap: wrap;
     gap: 8px;
     background: #0d0d10;
     border: 1px solid var(--border-subtle);
@@ -1699,6 +1722,8 @@
   }
 
   .meta-item {
+    flex: 1 1 min(100%, 112px);
+    min-width: 0;
     display: flex;
     flex-direction: column;
     gap: 4px;
@@ -1722,8 +1747,9 @@
   }
 
   .meta-span-row {
-    grid-column: 1 / -1;
+    flex: 0 0 100%;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: center;
     gap: 8px;
@@ -1744,50 +1770,6 @@
     border: 1px solid rgba(251, 146, 60, 0.25);
     padding: 1px 7px;
     border-radius: var(--radius-full);
-  }
-
-  .missing-files-list {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    margin-top: 8px;
-    max-height: 180px;
-    overflow-y: auto;
-  }
-
-  .missing-files-title {
-    font-size: 11px;
-    color: var(--text-muted);
-    font-weight: 600;
-    margin-bottom: 2px;
-  }
-
-  .missing-file-item {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 11px;
-    background: rgba(0, 0, 0, 0.35);
-    padding: 3px 8px;
-    border-radius: var(--radius-sm);
-    border: 1px solid rgba(239, 68, 68, 0.15);
-    word-break: break-all;
-  }
-
-  .mf-date {
-    color: #38bdf8;
-    font-size: 10px;
-    flex-shrink: 0;
-  }
-
-  .mf-cam {
-    color: #fb923c;
-    font-size: 10px;
-    flex-shrink: 0;
-  }
-
-  .mf-path {
-    color: #fca5a5;
   }
 
   .status-box-scanning {
@@ -1840,8 +1822,13 @@
     gap: 8px;
   }
 
+  .archive-retry {
+    align-self: flex-start;
+  }
+
   .badge-row {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
   }
@@ -1917,114 +1904,103 @@
   }
 
   .warning-callout {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    background: rgba(245, 158, 11, 0.08);
-    border: 1px solid rgba(245, 158, 11, 0.25);
-    padding: 10px 12px;
-    border-radius: var(--radius-sm);
-    font-size: 12px;
+    background: color-mix(in srgb, var(--status-warning) 6%, var(--bg-card));
+    border: 1px solid color-mix(in srgb, var(--status-warning) 28%, var(--border-subtle));
+    padding: 12px 14px;
+    border-radius: var(--radius-md);
   }
 
-  .warning-header-btn {
+  .warning-header {
     display: flex;
-    justify-content: space-between;
+    flex-wrap: wrap;
     align-items: center;
-    cursor: pointer;
-    background: transparent;
-    border: none;
-    width: 100%;
-    text-align: left;
-    padding: 0;
-    font-family: inherit;
-    color: inherit;
+    gap: 8px 10px;
   }
 
-  .warning-title {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    color: #fbbf24;
-    font-weight: 500;
+  .warning-header :global(.archive-warning-icon) {
+    color: var(--status-warning);
+    flex-shrink: 0;
   }
 
-  .btn-toggle-details {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    background: transparent;
-    border: none;
-    color: #fbbf24;
-    font-size: 11px;
-    cursor: pointer;
-    opacity: 0.85;
-    transition: opacity 0.15s;
+  .warning-messages {
+    flex: 1 1 240px;
+    min-width: 0;
+    color: var(--text-main);
+    font-size: 13px;
+    font-weight: 600;
   }
 
-  .btn-toggle-details:hover {
-    opacity: 1;
-    text-decoration: underline;
+  .warning-messages p + p {
+    margin-top: 4px;
   }
 
-  .missing-files-list {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    background: rgba(0, 0, 0, 0.3);
-    padding: 8px 10px;
-    border-radius: var(--radius-sm);
-    max-height: 120px;
-    overflow-y: auto;
+  .warning-toggle {
+    margin-inline-start: auto;
+    white-space: nowrap;
+  }
+
+  .missing-files-details {
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border-medium);
   }
 
   .missing-files-title {
-    font-size: 11px;
-    color: var(--text-muted);
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .missing-files-list {
+    list-style: none;
+    margin: 0;
+    padding: 2px 0 0;
   }
 
   .missing-file-item {
     display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 11px;
-    color: #fca5a5;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 16px;
+    padding: 8px 0;
+    font-size: 12px;
   }
 
-  .mf-time {
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-    padding: 1px 5px;
-    background: rgba(245, 158, 11, 0.15);
-    border: 1px solid rgba(245, 158, 11, 0.3);
-    color: #fbbf24;
-    border-radius: 3px;
-    font-size: 10px;
-    font-weight: 600;
-    flex-shrink: 0;
+  .missing-file-item + .missing-file-item {
+    border-top: 1px solid var(--border-subtle);
   }
 
-  .mf-date {
-    color: #f59e0b;
-    flex-shrink: 0;
-  }
-
-  .mf-cam {
-    color: #c084fc;
-    background: rgba(168, 85, 247, 0.15);
-    padding: 1px 4px;
-    border-radius: 3px;
-    font-size: 10px;
-    flex-shrink: 0;
+  .missing-file-item:last-child {
+    padding-bottom: 0;
   }
 
   .mf-path {
-    overflow: hidden;
-    text-overflow: ellipsis;
+    flex: 1 1 360px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--text-main);
+    user-select: text;
+  }
+
+  .mf-meta, .mf-time {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-secondary);
+  }
+
+  .mf-meta {
+    flex-wrap: wrap;
+    gap: 6px 10px;
+  }
+
+  .mf-cam {
+    padding: 2px 6px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-card-hover);
+    text-transform: capitalize;
+    font-size: 11px;
+    font-weight: 600;
   }
 
   .error-callout-body {
@@ -2133,16 +2109,17 @@
   .preview-column {
     position: sticky;
     top: 14px;
-    min-width: 0;
     scroll-margin-top: 14px;
+    padding-block-end: 24px;
+    min-width: 0;
   }
 
   .preview-sticky-card {
     display: flex;
     flex-direction: column;
     gap: 10px;
-    background: #111115;
-    padding: 14px 16px;
+    background: #181f27;
+    padding: clamp(14px, 2vw, 28px);
     border-radius: var(--radius-lg);
     border: 1px solid var(--border-medium);
   }
@@ -2179,15 +2156,17 @@
   /* ── Perspective Segmented Selector ── */
   .perspective-segmented {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 6px;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+    gap: 10px;
   }
 
   .perspective-btn {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    padding: 8px 10px;
+    justify-content: center;
+    min-height: 72px;
+    padding: 10px 14px;
     background: #0e0e13;
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-md);
@@ -2226,31 +2205,20 @@
     gap: 6px;
   }
 
+  .persp-head :global(svg) {
+    flex-shrink: 0;
+  }
+
   .persp-title {
-    font-size: 11.5px;
+    font-size: 13px;
     font-weight: 600;
     color: var(--text-main);
   }
 
   .persp-desc {
-    font-size: 10px;
-    color: var(--text-muted);
-    line-height: 1.25;
-  }
-
-  .mockup-frame {
-    width: 100%;
-    aspect-ratio: 3 / 4;
-    background: #000000;
-    border-radius: var(--radius-lg);
-    border: 2px solid var(--border-medium);
-    overflow: hidden;
-    position: relative;
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.7);
-  }
-
-  .mockup-frame.is-sbs {
-    aspect-ratio: 4 / 3;
+    font-size: 12px;
+    color: var(--text-secondary);
+    line-height: 1.4;
   }
 
   .canvas-spec-overlay {
@@ -2288,15 +2256,16 @@
   /* ── Combine Mode Segmented Cards ── */
   .combine-mode-segmented {
     display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 8px;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+    gap: 10px;
   }
 
   .combine-mode-btn {
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 9px 12px;
+    gap: 12px;
+    min-height: 76px;
+    padding: 12px 14px;
     background: #0e0e13;
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-md);
@@ -2317,8 +2286,8 @@
   }
 
   .mini-diagram {
-    width: 26px;
-    height: 32px;
+    width: 32px;
+    height: 40px;
     background: #1c1c26;
     border: 1px solid rgba(255, 255, 255, 0.15);
     border-radius: 4px;
@@ -2374,7 +2343,7 @@
   }
 
   .mode-name {
-    font-size: 12.5px;
+    font-size: 13px;
     font-weight: 600;
     color: var(--text-main);
   }
@@ -2384,29 +2353,19 @@
   }
 
   .mode-subtext {
-    font-size: 11px;
-    color: var(--text-muted);
-    line-height: 1.25;
+    font-size: 12px;
+    color: var(--text-secondary);
+    line-height: 1.4;
   }
 
   /* ── Morphing Stage Canvas ── */
-  .mockup-frame {
-    width: 100%;
-    max-width: min(220px, 28vh);
-    margin: 0 auto;
-    aspect-ratio: 3 / 4;
-    background: #000000;
-    border-radius: var(--radius-lg);
-    border: 2px solid var(--border-medium);
-    overflow: hidden;
-    position: relative;
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.7);
+  .bereal-preview-frame {
     transition: aspect-ratio 0.45s cubic-bezier(0.16, 1, 0.3, 1), max-width 0.45s cubic-bezier(0.16, 1, 0.3, 1);
   }
 
-  .mockup-frame.is-sbs {
+  .bereal-preview-frame.is-sbs {
     aspect-ratio: 3 / 2;
-    max-width: min(290px, 32vh);
+    max-width: min(460px, 47dvh);
   }
 
   .morph-stage {
@@ -2439,19 +2398,11 @@
   }
 
   .morph-stage.mode-pip .layer-secondary {
-    top: 2.08333%;
-    left: 2.77778%;
-    width: 30.37037%;
-    aspect-ratio: 82 / 109;
-    border-radius: 10.06% / 7.57%;
-    border: 1px solid #000000;
-    box-shadow: none;
     z-index: 10;
-    background: linear-gradient(135deg, #312e81 0%, #1e1b4b 100%);
   }
 
   .morph-stage.mode-pip .layer-secondary.is-swapped {
-    background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
+    --bereal-preview-inset-fill: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
   }
 
   /* Mode: Side-by-Side */
@@ -2607,19 +2558,16 @@
     box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45);
   }
 
-  .size-panel-header {
+  .size-summary {
     display: flex;
+    align-items: baseline;
     flex-wrap: wrap;
-    align-items: flex-start;
-    gap: 8px 12px;
+    gap: 2px 10px;
   }
 
-  .size-hero {
-    display: flex;
-    flex-direction: column;
-    flex: 1 0 auto;
-    gap: 4px;
-    max-width: 100%;
+  .size-file-count {
+    color: var(--text-secondary);
+    font-size: 11.5px;
   }
 
   .size-hero-label {
@@ -2637,43 +2585,6 @@
     color: #ffe600;
     letter-spacing: -0.02em;
     text-shadow: 0 0 16px rgba(255, 230, 0, 0.3);
-  }
-
-  .size-hero-avg {
-    font-size: 11px;
-  }
-
-  .size-pill-stack {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-
-  .spec-mini-pill {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 2px;
-    background: rgba(255, 255, 255, 0.04);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    padding: 2.5px 7px;
-    border-radius: var(--radius-sm);
-  }
-
-  .pill-k {
-    font-size: 9px;
-    text-transform: uppercase;
-    color: var(--text-muted);
-    font-weight: 600;
-    line-height: 1.1;
-  }
-
-  .pill-v {
-    font-size: 10.5px;
-    font-weight: 600;
-    color: var(--text-main);
-    line-height: 1.2;
-    white-space: nowrap;
   }
 
   .size-breakdown-bar {
@@ -2746,135 +2657,31 @@
     border: 1px solid rgba(251, 191, 36, 0.2);
   }
 
-  /* ── Active Features Rich Visual Identity Cards ── */
-  .active-features-cards {
+  .active-features {
     display: flex;
     flex-direction: column;
     gap: 6px;
-    padding-top: 6px;
-    border-top: 1px solid rgba(255, 255, 255, 0.06);
+    list-style: none;
+    margin: 0;
+    padding: 8px 0 0;
+    border-top: 1px solid var(--border-subtle);
   }
 
-  .feature-status-card {
+  .active-features li {
     display: flex;
     align-items: center;
-    gap: 9px;
-    padding: 7px 10px;
-    border-radius: var(--radius-md);
-    transition: all var(--transition-fast);
-  }
-
-  .status-exif {
-    background: rgba(16, 185, 129, 0.08);
-    border: 1px solid rgba(16, 185, 129, 0.3);
-  }
-
-  .status-motion {
-    background: rgba(6, 182, 212, 0.08);
-    border: 1px solid rgba(6, 182, 212, 0.3);
-  }
-
-  .status-live {
-    background: rgba(244, 63, 94, 0.08);
-    border: 1px solid rgba(244, 63, 94, 0.3);
-  }
-
-  .feature-status-icon {
-    width: 26px;
-    height: 26px;
-    border-radius: var(--radius-sm);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-  }
-
-  .icon-emerald {
-    background: rgba(16, 185, 129, 0.18);
-    color: #34d399;
-    border: 1px solid rgba(16, 185, 129, 0.35);
-    box-shadow: 0 0 10px rgba(16, 185, 129, 0.2);
-  }
-
-  .icon-cyan {
-    background: rgba(6, 182, 212, 0.18);
-    color: #38bdf8;
-    border: 1px solid rgba(6, 182, 212, 0.35);
-    box-shadow: 0 0 10px rgba(6, 182, 212, 0.2);
-  }
-
-  .icon-rose {
-    background: rgba(244, 63, 94, 0.18);
-    color: #fb7185;
-    border: 1px solid rgba(244, 63, 94, 0.35);
-    box-shadow: 0 0 10px rgba(244, 63, 94, 0.2);
-  }
-
-  .feature-status-body {
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-    min-width: 0;
-    flex: 1;
-  }
-
-  .feature-status-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-  }
-
-  .feature-status-title {
+    gap: 8px;
     font-size: 11.5px;
-    font-weight: 600;
+    color: var(--text-secondary);
   }
 
-  .status-exif .feature-status-title {
-    color: #34d399;
-  }
-
-  .status-motion .feature-status-title {
-    color: #38bdf8;
-  }
-
-  .status-live .feature-status-title {
-    color: #fb7185;
-  }
-
-  .feature-status-dot.dot-emerald {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: #34d399;
-    box-shadow: 0 0 6px rgba(52, 211, 153, 0.9);
-  }
-
-  .feature-status-badge {
-    font-size: 9.5px;
-    font-variant-numeric: tabular-nums;
-    font-weight: 700;
-    padding: 1px 4px;
-    border-radius: 3px;
-    background: rgba(6, 182, 212, 0.2);
-    color: #38bdf8;
-    border: 1px solid rgba(6, 182, 212, 0.35);
-  }
-
-  .feature-status-badge.badge-rose {
-    background: rgba(244, 63, 94, 0.2);
-    color: #fda4af;
-    border: 1px solid rgba(244, 63, 94, 0.35);
-  }
-
-  .feature-status-desc {
-    font-size: 10px;
-    color: var(--text-muted);
-    line-height: 1.25;
+  .active-features :global(.feature-icon) {
+    flex-shrink: 0;
   }
 
   /* Standalone Individual Photos Grid */
   .standalone-canvas-grid {
+    margin-block-end: 10px;
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 10px;
@@ -3003,21 +2810,15 @@
     font-weight: 600;
   }
 
-  @media (max-height: 700px) {
-    .preview-column {
-      position: static;
-    }
-  }
-
-  @media (max-width: 860px) {
-    .preview-shortcut {
-      display: inline-flex;
-    }
+  @media (max-width: 860px), (max-height: 700px) {
+    .preview-shortcut { display: inline-flex; margin-top: 12px; }
     .main-layout {
       grid-template-columns: minmax(0, 1fr);
     }
     .preview-column {
       position: static;
+      inline-size: min(100%, 480px);
+      justify-self: center;
     }
   }
 </style>

@@ -19,6 +19,7 @@ pub fn create_apple_live_photo_pair(
     datetime: &DateTime<Utc>,
     location: Option<&Location>,
     caption: Option<&str>,
+    fallback_timezone: Option<&str>,
 ) -> Result<(PathBuf, PathBuf)> {
     if !output_dir.exists() {
         std::fs::create_dir_all(output_dir)
@@ -43,6 +44,7 @@ pub fn create_apple_live_photo_pair(
         location,
         caption,
         Some(&asset_id),
+        fallback_timezone,
     ).with_context(|| format!("Failed to write Apple Live Photo metadata to {}", dest_jpg.display()));
     if let Err(error) = still_result {
         let _ = std::fs::remove_file(&dest_jpg);
@@ -53,7 +55,7 @@ pub fn create_apple_live_photo_pair(
     // Copying the source codec can leave a valid MOV that Photos cannot import.
     let movie_result = (|| -> Result<()> {
         let ffmpeg = video_ops::detect_ffmpeg().context("FFmpeg is required for Apple Live Photos")?;
-        let output = video_ops::silent_command(&ffmpeg)
+        let output = video_ops::bounded_output(video_ops::silent_command(&ffmpeg)
             .arg("-i").arg(bts_video_path)
             .args(["-map", "0:v:0", "-map", "0:a?"])
             .args(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-preset", "medium"])
@@ -66,8 +68,7 @@ pub fn create_apple_live_photo_pair(
             .arg("-metadata:g")
             .arg(format!("com.apple.quicktime.content.identifier={asset_id}"))
             .args(["-f", "mov", "-y"])
-            .arg(&dest_mov)
-            .output()
+            .arg(&dest_mov), 120)
             .with_context(|| format!("Failed to run FFmpeg for {}", bts_video_path.display()))?;
         if !output.status.success() {
             anyhow::bail!("FFmpeg could not create the Live Photo MOV: {}", String::from_utf8_lossy(&output.stderr));
@@ -185,6 +186,7 @@ pub fn create_apple_live_photo_package(
     datetime: &DateTime<Utc>,
     location: Option<&Location>,
     caption: Option<&str>,
+    fallback_timezone: Option<&str>,
 ) -> Result<PathBuf> {
     anyhow::ensure!(
         package_path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("pvt")),
@@ -206,6 +208,7 @@ pub fn create_apple_live_photo_package(
             datetime,
             location,
             caption,
+            fallback_timezone,
         )?;
         std::fs::write(
             package_path.join("metadata.plist"),
@@ -248,7 +251,7 @@ mod tests {
         let package = root.join("memory.pvt");
         let dt = Utc.with_ymd_and_hms(2024, 3, 15, 12, 0, 0).unwrap();
         let location = Location { latitude: 51.5074, longitude: -0.1278 };
-        create_apple_live_photo_package(&image_path, &video_path, &package, &dt, Some(&location), Some("A memory with caption")).unwrap();
+        create_apple_live_photo_package(&image_path, &video_path, &package, &dt, Some(&location), Some("A memory with caption"), None).unwrap();
         assert!(package.join("memory.jpg").is_file());
         assert!(package.join("memory.mov").is_file());
         let plist = std::fs::read_to_string(package.join("metadata.plist")).unwrap();

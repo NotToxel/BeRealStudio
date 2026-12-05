@@ -16,6 +16,7 @@
     openBatchExport,
     openBatchTimezone,
     getFormattedExportFilename,
+    memoryExportSavePath,
     formatMemoryCaptureTime,
   } from '$lib/memoriesStore';
   import { exportSingleMemory, revealInFolder, isTauri } from '$lib/tauri';
@@ -113,7 +114,7 @@
           : [{ name: 'JPEG Image', extensions: ['jpg', 'jpeg'] }];
 
       const savePath = await save({
-        defaultPath: defaultFilename,
+        defaultPath: await memoryExportSavePath(defaultFilename),
         filters,
       });
 

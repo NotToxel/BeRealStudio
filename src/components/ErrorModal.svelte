@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { dialogFocus } from "$lib/dialogFocus";
   import NavigationState from '$components/NavigationState.svelte';
   import { activeError } from '$lib/stores';
   import { diagnoseError, type ErrorDiagnosis } from '$lib/errorHelper';
@@ -12,6 +13,13 @@
 
   let showDetails = false;
   let copied = false;
+  let copyError = '';
+  let copyResetTimer: ReturnType<typeof setTimeout> | undefined;
+  $: if (!$activeError) {
+    clearTimeout(copyResetTimer);
+    copied = false;
+    copyError = '';
+  }
 
   $: diagnosis = $activeError
     ? diagnoseError($activeError.details ? `${$activeError.message}\n${$activeError.details}` : $activeError.message, $activeError.title)
@@ -21,10 +29,12 @@
     activeError.set(null);
     showDetails = false;
     copied = false;
+    copyError = "";
   }
 
-  function handleCopyReport() {
+  async function handleCopyReport() {
     if (!$activeError || !diagnosis) return;
+    const errorToCopy = $activeError;
     const report = [
       `=== BeReal Studio Error Diagnostic Report ===`,
       `Time: ${new Date().toISOString()}`,
@@ -39,9 +49,19 @@
       $activeError.details || $activeError.message,
     ].join('\n');
 
-    navigator.clipboard.writeText(report);
-    copied = true;
-    setTimeout(() => (copied = false), 2000);
+    try {
+      await navigator.clipboard.writeText(report);
+      if ($activeError !== errorToCopy) return;
+      copyError = '';
+      copied = true;
+      clearTimeout(copyResetTimer);
+      copyResetTimer = setTimeout(() => (copied = false), 2000);
+    } catch {
+      if ($activeError !== errorToCopy) return;
+      copied = false;
+      showDetails = true;
+      copyError = 'Could not copy the report. You can select and copy the details below.';
+    }
   }
 
   function handleKeydown(e: KeyboardEvent) {
@@ -59,6 +79,8 @@
   <div
     class="overlay"
     role="dialog"
+    use:dialogFocus
+    aria-label={$activeError.title}
     aria-modal="true"
     tabindex="-1"
     on:click|self={handleClose}
@@ -90,8 +112,12 @@
       <div class="modal-body">
         <!-- Explanation -->
         <p class="error-msg text-secondary text-sm">
-          {diagnosis.explanation}
+          {$activeError.message}
         </p>
+        {#if diagnosis.category !== "General"}
+          <p class="text-secondary text-sm">{diagnosis.explanation}</p>
+        {/if}
+        {#if copyError}<p role="alert">{copyError}</p>{/if}
 
         <!-- Suggested Resolution Steps -->
         {#if diagnosis.suggestion}

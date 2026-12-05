@@ -7,10 +7,12 @@
     btsExportPreferences,
     isMemoryVideo,
     getSafeImageSrc,
+    globalPerspective,
     type PhotoExportPreferences,
     type VideoExportPreferences,
     type BtsExportPreferences,
     getFormattedExportFilename,
+    memoryExportSavePath,
   } from '$lib/memoriesStore';
   import { exportSingleMemory } from '$lib/tauri';
   import type { PhotoEdits, PipCorner } from '$lib/types';
@@ -25,10 +27,18 @@
   import Sparkles from 'lucide-svelte/icons/sparkles';
   import Check from 'lucide-svelte/icons/check';
   import Loader2 from 'lucide-svelte/icons/loader-circle';
-  import Lock from 'lucide-svelte/icons/lock';
   import CircleHelp from 'lucide-svelte/icons/circle-help';
+  import ArrowLeftRight from 'lucide-svelte/icons/arrow-left-right';
+  import RotateCw from 'lucide-svelte/icons/rotate-cw';
+  import Undo2 from 'lucide-svelte/icons/undo-2';
+  import SlidersHorizontal from 'lucide-svelte/icons/sliders-horizontal';
   import PhotoPreview from './PhotoPreview.svelte';
-  import { defaultPhotoEdits, getPhotoEdits, getSavedPhotoEdit, openOrientationEditor, savedPhotoEdits } from '$lib/photoEdits';
+  import ExportImageFormat from './ExportImageFormat.svelte';
+  import ExportMetadata from './ExportMetadata.svelte';
+  import Toggle from '$components/Toggle.svelte';
+  import ExportCaptureTimezone from './ExportCaptureTimezone.svelte';
+  import { getSystemTimezone } from '$lib/timezones';
+  import { activePhotoArchive, defaultPhotoEdits, getPhotoEdits, getSavedPhotoEdit, openOrientationEditor, photoEditKey, rememberViewerCameraSwap, savedPhotoEdits, viewerCameraSwaps, viewerInsetCorners } from '$lib/photoEdits';
 
   let isExporting = false;
   let exportSuccess = false;
@@ -37,6 +47,12 @@
   $: state = $exportModalState;
   $: memory = state?.memory;
   $: isVideo = isMemoryVideo(memory);
+  $: primaryIsVideo = !!memory?.isVideo || isVideoPreviewPath(memory?.primaryPath);
+  $: secondaryIsVideo = isVideoPreviewPath(memory?.secondaryPath);
+
+  function isVideoPreviewPath(path?: string) {
+    return !!path && (/\.(mp4|mov|m4v|webm)([?#]|$)/i.test(path) || path.startsWith('data:video/'));
+  }
 
   type AnyExportType = 'combined_pip' | 'combined_sidebyside' | 'primary_only' | 'secondary_only' | 'bts_only' | 'motion_photo' | 'apple_live_photo' | 'apple_live_photo_pvt';
 
@@ -44,12 +60,14 @@
   let selectedFormat: 'Jpeg' | 'Png' | 'WebP' = 'Jpeg';
   let selectedCorner: PipCorner = 'top-left';
   let frameOverride: PhotoEdits['frame'] | null = null;
-  let previewAspect = 3 / 4;
+  let primaryRotationOffset = 0;
+  let secondaryRotationOffset = 0;
   let imageQuality: number = 95;
   let embedExif = true;
   let embedGps = true;
+  let fallbackTimezone = getSystemTimezone();
   let makeDefault = false;
-  let initializedState: object | null = null;
+  let initializedMemoryId: string | undefined;
 
   const cornerLabels: Record<PipCorner, string> = {
     'top-left': 'Top-Left (Default)',
@@ -61,22 +79,40 @@
   $: isPipApplicable = (selectedType === 'combined_pip' || selectedType === 'motion_photo' || selectedType === 'apple_live_photo' || selectedType === 'apple_live_photo_pvt') && !!memory?.secondaryPath;
   $: isEditablePhoto = !isVideo && ['combined_pip', 'combined_sidebyside', 'primary_only', 'secondary_only'].includes(selectedType);
   $: photoEdits = $savedPhotoEdits && memory ? getPhotoEdits(memory.primaryPath || '') : { ...defaultPhotoEdits };
-  $: effectivePhotoEdits = { ...photoEdits, frame: frameOverride ?? photoEdits.frame, pipCorner: selectedCorner };
+  $: viewerKey = memory?.primaryPath ? photoEditKey(memory.primaryPath, $activePhotoArchive) : undefined;
+  $: viewerCorner = viewerKey ? $viewerInsetCorners[viewerKey] : undefined;
+  $: exportSwapped = isEditablePhoto && !!memory?.secondaryPath && ((viewerKey ? $viewerCameraSwaps[viewerKey] : undefined) ?? ($globalPerspective === 'secondary'));
+  $: exportPrimaryPath = exportSwapped ? memory?.secondaryPath : memory?.primaryPath;
+  $: exportSecondaryPath = exportSwapped ? memory?.primaryPath : memory?.secondaryPath;
+  $: primaryRotation = (photoEdits.primaryRotation + primaryRotationOffset) % 360;
+  $: secondaryRotation = (photoEdits.secondaryRotation + secondaryRotationOffset) % 360;
+  $: effectivePhotoEdits = {
+    primaryRotation: exportSwapped ? secondaryRotation : primaryRotation,
+    secondaryRotation: exportSwapped ? primaryRotation : secondaryRotation,
+    frame: frameOverride ?? photoEdits.frame,
+    pipCorner: selectedCorner,
+  };
+  $: hasLayoutEdits = exportSwapped || primaryRotation !== 0 || secondaryRotation !== 0 ||
+    effectivePhotoEdits.frame !== 'auto' || selectedCorner !== 'top-left';
   $: if (state?.isOpen && memory && $savedPhotoEdits) {
     const savedCorner = getSavedPhotoEdit(memory.primaryPath || '')?.edits.pipCorner;
-    if (!isVideo && savedCorner) selectedCorner = savedCorner;
+    if (!isVideo && savedCorner && !state.initialCorner && !viewerCorner) selectedCorner = savedCorner;
   }
 
   // Sync state when modal is opened for a specific memory
-  $: if (!state?.isOpen) initializedState = null;
-  $: if (state?.isOpen && memory && initializedState !== state) {
-    initializedState = state;
+  $: if (!state?.isOpen) initializedMemoryId = undefined;
+  $: if (state?.isOpen && memory && initializedMemoryId !== memory.id) {
+    initializedMemoryId = memory.id;
     frameOverride = null;
+    primaryRotationOffset = 0;
+    secondaryRotationOffset = 0;
+    fallbackTimezone = getSystemTimezone();
+    const initialCorner = state.initialCorner ?? viewerCorner;
     const savedCorner = getSavedPhotoEdit(memory.primaryPath || '')?.edits.pipCorner;
-    if (!isVideo && savedCorner) {
+    if (initialCorner) {
+      selectedCorner = initialCorner;
+    } else if (!isVideo && savedCorner) {
       selectedCorner = savedCorner;
-    } else if (state.initialCorner) {
-      selectedCorner = state.initialCorner;
     } else if (isVideo) {
       selectedCorner = $videoExportPreferences.pipCorner || 'top-left';
     } else {
@@ -116,9 +152,35 @@
     }
   }
 
+  function swapExportCameras() {
+    if (memory?.primaryPath && memory.secondaryPath) {
+      rememberViewerCameraSwap(memory.primaryPath, $activePhotoArchive, !exportSwapped);
+    }
+  }
+
+  function rotateExportCamera(view: 'primary' | 'secondary') {
+    if ((view === 'secondary') !== exportSwapped) {
+      secondaryRotationOffset = (secondaryRotationOffset + 90) % 360;
+    } else {
+      primaryRotationOffset = (primaryRotationOffset + 90) % 360;
+    }
+  }
+
+  function resetPhotoLayout() {
+    primaryRotationOffset = (360 - photoEdits.primaryRotation) % 360;
+    secondaryRotationOffset = (360 - photoEdits.secondaryRotation) % 360;
+    frameOverride = 'auto';
+    selectedCorner = 'top-left';
+    if (exportSwapped && memory?.primaryPath) {
+      rememberViewerCameraSwap(memory.primaryPath, $activePhotoArchive, false);
+    }
+  }
+
   async function handleConfirmExport() {
-    if (!memory || !memory.primaryPath) return;
+    if (!memory || !exportPrimaryPath) return;
     const editsSnapshot = { ...effectivePhotoEdits };
+    const primaryPath = exportPrimaryPath;
+    const secondaryPath = exportSecondaryPath;
 
     try {
       isExporting = true;
@@ -152,7 +214,8 @@
 
       const isVideoExport = isVideo || selectedType === 'bts_only';
       const ext = selectedType === 'apple_live_photo_pvt' ? 'pvt' : isVideoExport ? 'mp4' : selectedFormat.toLowerCase() === 'png' ? 'png' : selectedFormat.toLowerCase() === 'webp' ? 'webp' : 'jpg';
-      const defaultFilename = getFormattedExportFilename(memory, selectedType, ext);
+      const captureZone = memory.timezoneOverride ?? memory.timezone ?? fallbackTimezone;
+      const defaultFilename = getFormattedExportFilename({ ...memory, timezoneOverride: captureZone }, selectedType, ext);
 
       const filters = isVideoExport
         ? [{ name: 'MP4 Video', extensions: ['mp4'] }]
@@ -163,7 +226,7 @@
           : [{ name: `${selectedFormat} Image`, extensions: [ext] }];
 
       const savePath = await save({
-        defaultPath: defaultFilename,
+        defaultPath: await memoryExportSavePath(defaultFilename),
         filters,
       });
 
@@ -174,8 +237,8 @@
 
       await exportSingleMemory({
         memoryIndex: memory.index,
-        primaryPath: memory.primaryPath,
-        secondaryPath: memory.secondaryPath,
+        primaryPath,
+        secondaryPath,
         btsPath: memory.btsPath,
         outputPath: savePath,
         exportType: selectedType,
@@ -183,11 +246,11 @@
         quality: imageQuality,
         embedExif: isVideoExport ? true : embedExif,
         takenAt: memory.takenAt,
-        fallbackTimezone: memory.timezoneOverride,
+        fallbackTimezone: captureZone,
         latitude: embedGps && memory.location ? memory.location.latitude : undefined,
         longitude: embedGps && memory.location ? memory.location.longitude : undefined,
         caption: memory.caption,
-        pipCorner: selectedCorner,
+        pipCorner: editsSnapshot.pipCorner,
         photoEdits: editsSnapshot,
       });
 
@@ -426,13 +489,29 @@
         {/if}
 
         <!-- Secondary Camera Corner Selection (Only for PIP-based layouts) -->
-        {#if isEditablePhoto && memory.primaryPath}
+        {#if isEditablePhoto && exportPrimaryPath}
           <div class="orientation-export-preview">
-            <PhotoPreview primaryPath={memory.primaryPath} secondaryPath={memory.secondaryPath} kind={selectedType} edits={effectivePhotoEdits} on:dimensions={(event) => previewAspect = event.detail.width / event.detail.height} />
+            <div class="export-preview-frame">
+              <PhotoPreview fill primaryPath={exportPrimaryPath} secondaryPath={exportSecondaryPath} kind={selectedType} edits={effectivePhotoEdits} />
+            </div>
+            <div class="export-preview-actions" role="group" aria-label="Camera controls">
+              {#if memory.secondaryPath}
+                <button type="button" on:click={swapExportCameras} aria-pressed={exportSwapped} disabled={isExporting}><ArrowLeftRight size={14} /> Swap cameras</button>
+              {/if}
+              {#if selectedType === 'primary_only' || selectedType === 'secondary_only'}
+                <button type="button" on:click={() => rotateExportCamera(selectedType === 'secondary_only' ? 'secondary' : 'primary')} disabled={isExporting}><RotateCw size={14} /> Rotate photo</button>
+              {:else}
+                <button type="button" on:click={() => rotateExportCamera('primary')} disabled={isExporting}><RotateCw size={14} /> Rotate main</button>
+                {#if exportSecondaryPath}
+                  <button type="button" on:click={() => rotateExportCamera('secondary')} disabled={isExporting}><RotateCw size={14} /> {selectedType === 'combined_pip' ? 'Rotate inset' : 'Rotate second'}</button>
+                {/if}
+              {/if}
+            </div>
             <div class="export-frame-picker" role="group" aria-label="Export frame"><span>Frame</span>{#each ['auto', 'portrait', 'landscape'] as frame}<button type="button" class:chosen={effectivePhotoEdits.frame === frame} on:click={() => frameOverride = frame as PhotoEdits['frame']}>{frame === 'auto' ? 'Auto' : frame === 'portrait' ? 'Portrait' : 'Landscape'}</button>{/each}</div>
-            {#if previewAspect > 1 && effectivePhotoEdits.frame === 'auto' && selectedType !== 'combined_sidebyside'}<p class="export-landscape-hint">This BeReal may suit a landscape frame. <button type="button" on:click={() => frameOverride = 'landscape'}>Preview landscape</button></p>{/if}
-            <button type="button" class="orientation-edit-link" on:click={() => openOrientationEditor(memory)}>Adjust orientation & layout</button>
-            <p>Saved camera rotations apply to this photo export.</p>
+            <div class="export-preview-actions" role="group" aria-label="Photo layout">
+              <button type="button" on:click={() => openOrientationEditor(memory)} disabled={isExporting}><SlidersHorizontal size={14} /> Adjust orientation &amp; layout</button>
+              <button type="button" on:click={resetPhotoLayout} disabled={isExporting || !hasLayoutEdits}><Undo2 size={14} /> Reset photo layout</button>
+            </div>
           </div>
         {:else if !isVideo && (photoEdits.primaryRotation || photoEdits.secondaryRotation || photoEdits.frame !== 'auto')}
           <p class="orientation-export-note">Photo orientation adjustments apply to still-photo exports. Motion and Live Photos keep their original layout to match the video.</p>
@@ -448,91 +527,46 @@
               <!-- Interactive Visual Mini Canvas -->
               <div class="mini-canvas-card">
                 {#if memory.primaryPath}
-                  <img src={getSafeImageSrc(memory.primaryPath)} alt="Primary view" class="mini-primary-img" />
+                  {@render cornerPreviewMedia(memory.primaryPath, primaryIsVideo, 'mini-primary-media')}
                 {:else}
                   <div class="mini-empty-bg"></div>
                 {/if}
 
-                <!-- Clickable Corner Quadrants -->
-                <button
-                  type="button"
-                  class="mini-corner-quadrant top-left"
-                  class:active={selectedCorner === 'top-left'}
-                  on:click={() => (selectedCorner = 'top-left')}
-                  title="Place secondary in Top-Left"
-                >
-                  {#if selectedCorner === 'top-left'}
-                    <div class="mini-pip-preview">
-                      {#if memory.secondaryPath}
-                        <img src={getSafeImageSrc(memory.secondaryPath)} alt="Secondary view" />
-                      {/if}
-                    </div>
-                  {:else}
-                    <span class="quadrant-hint">↖</span>
-                  {/if}
-                </button>
-
-                <button
-                  type="button"
-                  class="mini-corner-quadrant top-right"
-                  class:active={selectedCorner === 'top-right'}
-                  on:click={() => (selectedCorner = 'top-right')}
-                  title="Place secondary in Top-Right"
-                >
-                  {#if selectedCorner === 'top-right'}
-                    <div class="mini-pip-preview">
-                      {#if memory.secondaryPath}
-                        <img src={getSafeImageSrc(memory.secondaryPath)} alt="Secondary view" />
-                      {/if}
-                    </div>
-                  {:else}
-                    <span class="quadrant-hint">↗</span>
-                  {/if}
-                </button>
-
-                <button
-                  type="button"
-                  class="mini-corner-quadrant bottom-left"
-                  class:active={selectedCorner === 'bottom-left'}
-                  on:click={() => (selectedCorner = 'bottom-left')}
-                  title="Place secondary in Bottom-Left"
-                >
-                  {#if selectedCorner === 'bottom-left'}
-                    <div class="mini-pip-preview">
-                      {#if memory.secondaryPath}
-                        <img src={getSafeImageSrc(memory.secondaryPath)} alt="Secondary view" />
-                      {/if}
-                    </div>
-                  {:else}
-                    <span class="quadrant-hint">↙</span>
-                  {/if}
-                </button>
-
-                <button
-                  type="button"
-                  class="mini-corner-quadrant bottom-right"
-                  class:active={selectedCorner === 'bottom-right'}
-                  on:click={() => (selectedCorner = 'bottom-right')}
-                  title="Place secondary in Bottom-Right"
-                >
-                  {#if selectedCorner === 'bottom-right'}
-                    <div class="mini-pip-preview">
-                      {#if memory.secondaryPath}
-                        <img src={getSafeImageSrc(memory.secondaryPath)} alt="Secondary view" />
-                      {/if}
-                    </div>
-                  {:else}
-                    <span class="quadrant-hint">↘</span>
-                  {/if}
-                </button>
+                {#each [
+                  { corner: 'top-left', label: 'top left', arrow: '↖' },
+                  { corner: 'top-right', label: 'top right', arrow: '↗' },
+                  { corner: 'bottom-left', label: 'bottom left', arrow: '↙' },
+                  { corner: 'bottom-right', label: 'bottom right', arrow: '↘' },
+                ] as { corner, label, arrow }}
+                  <button
+                    type="button"
+                    class="mini-corner-quadrant {corner}"
+                    class:active={selectedCorner === corner}
+                    aria-pressed={selectedCorner === corner}
+                    aria-label="Place secondary in {label}"
+                    on:click={() => (selectedCorner = corner as PipCorner)}
+                    title="Place secondary in {label}"
+                  >
+                    {#if selectedCorner === corner}
+                      <div class="mini-pip-preview">
+                        {#if memory.secondaryPath}
+                          {@render cornerPreviewMedia(memory.secondaryPath, secondaryIsVideo)}
+                        {/if}
+                      </div>
+                    {:else}
+                      <span class="quadrant-hint" aria-hidden="true">{arrow}</span>
+                    {/if}
+                  </button>
+                {/each}
               </div>
 
               <!-- 2x2 Button Controls -->
-              <div class="corner-buttons-grid">
+              <div class="corner-buttons-grid" role="group" aria-label="Secondary view placement">
                 <button
                   type="button"
                   class="corner-btn"
                   class:is-active={selectedCorner === 'top-left'}
+                  aria-pressed={selectedCorner === 'top-left'}
                   on:click={() => (selectedCorner = 'top-left')}
                 >
                   <div class="corner-btn-header">
@@ -546,6 +580,7 @@
                   type="button"
                   class="corner-btn"
                   class:is-active={selectedCorner === 'top-right'}
+                  aria-pressed={selectedCorner === 'top-right'}
                   on:click={() => (selectedCorner = 'top-right')}
                 >
                   <div class="corner-btn-header">
@@ -559,6 +594,7 @@
                   type="button"
                   class="corner-btn"
                   class:is-active={selectedCorner === 'bottom-left'}
+                  aria-pressed={selectedCorner === 'bottom-left'}
                   on:click={() => (selectedCorner = 'bottom-left')}
                 >
                   <div class="corner-btn-header">
@@ -572,6 +608,7 @@
                   type="button"
                   class="corner-btn"
                   class:is-active={selectedCorner === 'bottom-right'}
+                  aria-pressed={selectedCorner === 'bottom-right'}
                   on:click={() => (selectedCorner = 'bottom-right')}
                 >
                   <div class="corner-btn-header">
@@ -612,99 +649,26 @@
               {/if}
             </div>
 
-            <div class="format-pills-row">
-              <button
-                type="button"
-                class="format-pill-btn"
-                class:active={selectedFormat === 'Jpeg'}
-                on:click={() => (selectedFormat = 'Jpeg')}
-              >
-                JPEG
-              </button>
-              <button
-                type="button"
-                class="format-pill-btn"
-                class:active={selectedFormat === 'WebP'}
-                disabled={selectedType === 'motion_photo' || selectedType === 'apple_live_photo' || selectedType === 'apple_live_photo_pvt'}
-                title={selectedType === 'motion_photo' || selectedType === 'apple_live_photo' || selectedType === 'apple_live_photo_pvt' ? 'WebP format is not supported for Live & Motion Photos (JPEG required)' : 'WebP image'}
-                on:click={() => (selectedFormat = 'WebP')}
-              >
-                <span>WEBP</span>
-                {#if selectedType === 'motion_photo' || selectedType === 'apple_live_photo' || selectedType === 'apple_live_photo_pvt'}
-                  <Lock size={11} class="lock-icon" />
-                {/if}
-              </button>
-              <button
-                type="button"
-                class="format-pill-btn"
-                class:active={selectedFormat === 'Png'}
-                disabled={selectedType === 'motion_photo' || selectedType === 'apple_live_photo' || selectedType === 'apple_live_photo_pvt'}
-                title={selectedType === 'motion_photo' || selectedType === 'apple_live_photo' || selectedType === 'apple_live_photo_pvt' ? 'PNG format is not supported for Live & Motion Photos (JPEG required)' : 'Lossless PNG'}
-                on:click={() => (selectedFormat = 'Png')}
-              >
-                <span>PNG</span>
-                {#if selectedType === 'motion_photo' || selectedType === 'apple_live_photo' || selectedType === 'apple_live_photo_pvt'}
-                  <Lock size={11} class="lock-icon" />
-                {/if}
-              </button>
-            </div>
-
-            {#if selectedFormat === 'Jpeg'}
-              <div class="quality-number-row">
-                <span class="quality-label">JPEG Quality</span>
-                <div class="number-stepper">
-                  <button
-                    type="button"
-                    class="stepper-btn"
-                    on:click={() => (imageQuality = Math.max(50, imageQuality - 5))}
-                    disabled={imageQuality <= 50}
-                  >-</button>
-                  <input
-                    type="number"
-                    min="50"
-                    max="100"
-                    step="1"
-                    bind:value={imageQuality}
-                    class="quality-number-input"
-                  />
-                  <button
-                    type="button"
-                    class="stepper-btn"
-                    on:click={() => (imageQuality = Math.min(100, imageQuality + 5))}
-                    disabled={imageQuality >= 100}
-                  >+</button>
-                  <span class="unit-text">%</span>
-                </div>
-              </div>
-            {/if}
+            <ExportImageFormat
+              bind:format={selectedFormat}
+              bind:quality={imageQuality}
+              jpegOnly={selectedType === 'motion_photo' || selectedType === 'apple_live_photo' || selectedType === 'apple_live_photo_pvt'}
+            />
           </div>
         {/if}
 
-          <!-- Metadata & Location Options -->
-          <div class="metadata-section">
-            <div class="section-label">METADATA &amp; LOCATION</div>
+        <ExportMetadata bind:embedExif bind:embedGps showGps={!!memory.location}
+          gpsDescription={memory.location ? `${memory.location.latitude.toFixed(3)}, ${memory.location.longitude.toFixed(3)}` : undefined}
+          disabled={isExporting} />
 
-            <div class="checkbox-row">
-              <label class="toggle-label">
-                <input type="checkbox" bind:checked={embedExif} />
-                <span>Embed full EXIF timestamps &amp; camera profile</span>
-              </label>
-
-              {#if memory.location}
-                <label class="toggle-label">
-                  <input type="checkbox" bind:checked={embedGps} />
-                  <span>Embed GPS coordinates ({memory.location.latitude.toFixed(3)}, {memory.location.longitude.toFixed(3)})</span>
-                </label>
-              {/if}
-            </div>
-          </div>
+        {#if !memory.timezone && !memory.timezoneOverride}
+          <ExportCaptureTimezone bind:value={fallbackTimezone} description="This memory has no capture time zone. Choose the zone to use for its export." />
+        {/if}
 
         <!-- Remember as Default Option -->
         <div class="default-preference-row">
-          <label class="toggle-label make-default-label">
-            <input type="checkbox" bind:checked={makeDefault} />
-            <span>Always use these settings for 1-click downloads (don't ask again)</span>
-          </label>
+          <Toggle label="Use for one-click downloads" description="Skip this dialog on future one-click downloads"
+            accentColor="cyan" bind:checked={makeDefault} disabled={isExporting} />
         </div>
       </div>
 
@@ -745,15 +709,41 @@
   </div>
 {/if}
 
+{#snippet cornerPreviewMedia(path: string, video: boolean, mediaClass = '')}
+  {#if video}
+    <video class={mediaClass} src={getSafeImageSrc(path)} muted playsinline preload="auto" aria-hidden="true">
+      <track kind="captions" />
+    </video>
+  {:else}
+    <img class={mediaClass} src={getSafeImageSrc(path)} alt="" draggable="false" />
+  {/if}
+{/snippet}
+
 <style>
   .orientation-export-preview { max-width: 330px; margin: 20px auto; text-align: center; }
-  .orientation-edit-link { margin-top: 10px; color: var(--status-info); font-size: 12px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
-  .orientation-export-preview p, .orientation-export-note { color: var(--text-secondary); font-size: 11px; line-height: 1.6; margin-top: 8px; }
+  .export-preview-frame { aspect-ratio: 1; }
+  .orientation-export-note { color: var(--text-secondary); font-size: 11px; line-height: 1.6; margin-top: 8px; }
   .export-frame-picker { display: flex; flex-wrap: wrap; gap: 4px; justify-content: center; align-items: center; margin-top: 12px; font-size: 11px; color: var(--text-secondary); }
   .export-frame-picker button { padding: 5px 8px; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); color: var(--text-secondary); cursor: pointer; }
   .export-frame-picker button.chosen { color: var(--text-main); border-color: var(--border-focus); background: var(--bg-card-hover); }
-  .export-landscape-hint button { color: var(--status-info); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
   .photo-corners .mini-canvas-card { display: none; }
+  .photo-corners .corner-selector-container { grid-template-columns: minmax(0, 1fr); }
+  .export-preview-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .export-preview-actions button {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 6px 8px;
+    border: 1px solid var(--border-medium);
+    border-radius: var(--radius-sm);
+    color: var(--text-primary);
+    background: var(--bg-card);
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .export-preview-actions button:hover,
+  .export-preview-actions button[aria-pressed='true'] { border-color: var(--border-focus); background: var(--bg-card-hover); }
+  .export-preview-actions button:disabled { opacity: .55; cursor: default; }
   .modal-backdrop {
     position: fixed;
     inset: 0;
@@ -1006,54 +996,6 @@
     color: var(--text-secondary);
   }
 
-  .format-pills-row {
-    display: flex;
-    gap: 8px;
-  }
-
-  .format-pill-btn {
-    flex: 1;
-    padding: 7px 12px;
-    background: #161622;
-    border: 1.5px solid var(--border-subtle);
-    border-radius: var(--radius-sm);
-    color: var(--text-secondary);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 5px;
-    font-size: 12px;
-    font-weight: 700;
-    cursor: pointer;
-    transition: all 0.15s ease;
-  }
-
-  .format-pill-btn:hover:not(:disabled) {
-    background: #1f1f2e;
-    color: #ffffff;
-  }
-
-  .format-pill-btn.active {
-    background: rgba(56, 189, 248, 0.15);
-    border-color: #38bdf8;
-    color: #38bdf8;
-  }
-
-  .format-pill-btn:disabled {
-    opacity: 0.28;
-    cursor: not-allowed;
-    background: rgba(14, 14, 20, 0.4);
-    border: 1.5px dashed rgba(255, 255, 255, 0.08);
-    color: var(--text-muted);
-    text-decoration: line-through;
-    pointer-events: none;
-  }
-
-  :global(.lock-icon) {
-    color: var(--text-muted);
-    opacity: 0.7;
-  }
-
   /* Corner Selection Section */
   .corner-selection-section {
     display: flex;
@@ -1087,7 +1029,7 @@
     grid-template-rows: 1fr 1fr;
   }
 
-  .mini-primary-img {
+  .mini-primary-media {
     position: absolute;
     inset: 0;
     width: 100%;
@@ -1145,7 +1087,9 @@
     background: #000;
   }
 
-  .mini-pip-preview img {
+  .mini-pip-preview :is(img, video) {
+    display: block;
+    pointer-events: none;
     width: 100%;
     height: 100%;
     object-fit: cover;
@@ -1153,7 +1097,7 @@
 
   .corner-buttons-grid {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
   }
 
@@ -1207,118 +1151,9 @@
     margin-top: 2px;
   }
 
-  .quality-number-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    background: #14141e;
-    padding: 8px 12px;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border-subtle);
-  }
-
-  .quality-label {
-    font-size: 12px;
-    font-weight: 600;
-    color: #ffffff;
-  }
-
-  .number-stepper {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-
-  .stepper-btn {
-    width: 26px;
-    height: 26px;
-    border-radius: 6px;
-    background: rgba(255, 255, 255, 0.08);
-    border: 1px solid var(--border-subtle);
-    color: #ffffff;
-    font-weight: 700;
-    font-size: 14px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-    transition: all 0.15s ease;
-  }
-
-  .stepper-btn:hover:not(:disabled) {
-    background: rgba(56, 189, 248, 0.2);
-    border-color: #38bdf8;
-    color: #38bdf8;
-  }
-
-  .stepper-btn:disabled {
-    opacity: 0.3;
-    cursor: not-allowed;
-  }
-
-  .quality-number-input {
-    width: 48px;
-    height: 26px;
-    background: #09090e;
-    border: 1px solid var(--border-medium);
-    border-radius: 6px;
-    color: #38bdf8;
-    font-weight: 700;
-    font-size: 13px;
-    text-align: center;
-    outline: none;
-    appearance: textfield;
-    -moz-appearance: textfield;
-  }
-
-  .quality-number-input::-webkit-outer-spin-button,
-  .quality-number-input::-webkit-inner-spin-button {
-    -webkit-appearance: none;
-    margin: 0;
-  }
-
-  .unit-text {
-    font-size: 12px;
-    font-weight: 700;
-    color: var(--text-muted);
-  }
-
-  .metadata-section {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding-top: 6px;
-    border-top: 1px solid var(--border-subtle);
-  }
-
-  .checkbox-row {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-
-  .toggle-label {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 12px;
-    color: var(--text-secondary);
-    cursor: pointer;
-  }
-
-  .toggle-label input[type="checkbox"] {
-    accent-color: #38bdf8;
-    cursor: pointer;
-  }
-
   .default-preference-row {
     padding-top: 8px;
     border-top: 1px solid var(--border-subtle);
-  }
-
-  .make-default-label {
-    font-weight: 600;
-    color: #38bdf8;
   }
 
   .modal-footer {

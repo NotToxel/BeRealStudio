@@ -27,6 +27,7 @@ const VIEWS = [
 
 function findBrowserBinary() {
   const candidates = [
+    process.env.SCREENSHOT_BROWSER_PATH,
     'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
     'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
     'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
@@ -38,7 +39,7 @@ function findBrowserBinary() {
   ];
 
   for (const bin of candidates) {
-    if (fs.existsSync(bin)) return bin;
+    if (bin && fs.existsSync(bin)) return bin;
   }
   return 'msedge';
 }
@@ -144,16 +145,20 @@ async function main() {
         });
       }
       if (item.view === 'memories') {
-        await page.waitForFunction(() => {
-          const frames = [...document.querySelectorAll('.explorer-view-stage.is-active .bereal-frame-container')];
-          return frames.length === 5 && frames.every((frame) => {
+        await page.waitForFunction((calendar) => {
+          const stage = document.querySelector('.explorer-view-stage.is-active');
+          const frames = [...(stage?.querySelectorAll(calendar
+            ? '.day-cell.has-memory .bereal-frame-container, .day-preview-image .bereal-frame-container'
+            : '.bereal-frame-container') ?? [])];
+          const hasExpectedFrames = calendar ? frames.length > 0 : frames.length === 5;
+          return hasExpectedFrames && frames.every((frame) => {
             const preview = frame.querySelector('.photo-preview');
             const photo = preview?.querySelector('img');
             const { width, height } = frame.getBoundingClientRect();
             return preview?.getAttribute('aria-busy') === 'false' && photo?.complete &&
-              photo.naturalWidth > 0 && Math.abs(width / height - 0.75) < 0.02;
+              photo.naturalWidth > 0 && (calendar || Math.abs(width / height - 0.75) < 0.02);
           });
-        }, { timeout: 30000 });
+        }, { timeout: 30000 }, item.tab === 'Calendar');
       } else {
         await page.waitForFunction(() => [...document.images]
           .filter((img) => img.getBoundingClientRect().width > 0)

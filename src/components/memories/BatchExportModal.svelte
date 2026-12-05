@@ -1,19 +1,23 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { dialogFocus } from "$lib/dialogFocus";
+  import { withDeadline } from "$lib/jobCancellation";
   import {
     selectedMemoryIds,
     selectedMemories,
     clearSelection,
+    isMemoryVideo,
+    memoryExportFolders,
+    memoryExportSavePath,
   } from '$lib/memoriesStore';
   import {
+    cancelJob,
     pickFolder,
     saveFilePicker,
     showInFolder,
-    listCommonTimezones,
     exportSelectedMemories,
     exportSelectedMemoriesZip,
   } from '$lib/tauri';
-  import type { TimezoneOption, BatchExportItem, BatchExportResult, PipCorner } from '$lib/types';
+  import type { BatchExportItem, BatchExportOptions, BatchExportResult, ExplorerMemory, PipCorner } from '$lib/types';
   import X from 'lucide-svelte/icons/circle-x';
   import Download from 'lucide-svelte/icons/download';
   import Folder from 'lucide-svelte/icons/folder';
@@ -22,58 +26,130 @@
   import Loader from 'lucide-svelte/icons/loader';
   import Globe from 'lucide-svelte/icons/globe';
   import Sparkles from 'lucide-svelte/icons/sparkles';
+  import Camera from 'lucide-svelte/icons/camera';
+  import CircleUser from 'lucide-svelte/icons/circle-user';
+  import Columns2 from 'lucide-svelte/icons/columns-2';
+  import Film from 'lucide-svelte/icons/film';
+  import Layers from 'lucide-svelte/icons/layers';
   import { currentView, recapperConfig } from '$lib/stores';
-  import TimezonePicker from '$components/TimezonePicker.svelte';
-  import { getSystemTimezone, withSystemTimezone } from '$lib/timezones';
+  import ExportImageFormat from './ExportImageFormat.svelte';
+  import ExportMetadata from './ExportMetadata.svelte';
+  import ExportCaptureTimezone from './ExportCaptureTimezone.svelte';
+  import { getSystemTimezone } from '$lib/timezones';
 
   export let isOpen = false;
   export let onClose: () => void;
   export let defaultAsZip = false;
 
   let outputMode: 'folder' | 'zip' = defaultAsZip ? 'zip' : 'folder';
-  let outputFolder = '';
+  let outputFolder = $memoryExportFolders.group;
   let outputZipPath = '';
-  let exportType: 'combined_pip' | 'combined_sidebyside' | 'primary_only' | 'secondary_only' | 'bts_only' | 'motion_photo' | 'apple_live_photo' = 'combined_pip';
+  type Composition = BatchExportOptions['exportType'];
+  const compositions: { value: Composition; label: string; description: string; icon: typeof Camera }[] = [
+    { value: 'combined_pip', label: 'Picture-in-Picture', description: 'Secondary camera inset', icon: Layers },
+    { value: 'combined_sidebyside', label: 'Side-by-Side', description: 'Both cameras in one frame', icon: Columns2 },
+    { value: 'primary_only', label: 'Main Camera Only', description: 'Main camera capture', icon: Camera },
+    { value: 'secondary_only', label: 'Selfie Camera Only', description: 'Secondary camera capture', icon: CircleUser },
+    { value: 'bts_only', label: 'Behind the Scenes', description: 'Original BTS video clip', icon: Film },
+    { value: 'motion_photo', label: 'Motion Photo', description: 'JPEG with embedded video', icon: Film },
+    { value: 'apple_live_photo', label: 'Apple Live Photo', description: 'JPEG and MOV pair', icon: Sparkles },
+    { value: 'apple_live_photo_pvt', label: 'Apple Live Photo Package', description: 'Importable .pvt package', icon: FileArchive },
+  ];
+  const liveCompositions: Composition[] = ['motion_photo', 'apple_live_photo', 'apple_live_photo_pvt'];
+  let exportTypes: Composition[] = [$selectedMemories.some(memory => memory.secondaryPath) ? 'combined_pip' : 'primary_only'];
   let pipCorner: PipCorner = 'top-left';
   let format: 'Jpeg' | 'WebP' | 'Png' = 'Jpeg';
   let quality = 95;
   let embedExif = true;
+  let embedGps = true;
   let fallbackTimezone = getSystemTimezone();
-  let timezones: TimezoneOption[] = [];
+
+  function supportsComposition(memory: ExplorerMemory, composition: Composition) {
+    if (!memory.primaryPath) return false;
+    if (liveCompositions.includes(composition)) return !!memory.btsPath && !isMemoryVideo(memory);
+    if (composition === 'bts_only') return !!memory.btsPath;
+    return composition === 'primary_only' || !!memory.secondaryPath;
+  }
+
+  function toggleComposition(composition: Composition) {
+    exportTypes = exportTypes.includes(composition)
+      ? exportTypes.filter(value => value !== composition)
+      : [...exportTypes, composition];
+  }
+
+  $: availableCounts = new Map(compositions.map(({ value }) => [
+    value, $selectedMemories.filter(memory => supportsComposition(memory, value)).length,
+  ]));
+  $: outputCount = exportTypes.reduce((total, value) => total + (availableCounts.get(value) ?? 0), 0);
+  $: includesLive = exportTypes.some(value => liveCompositions.includes(value));
+  $: includesStill = exportTypes.some(value => !liveCompositions.includes(value) && value !== 'bts_only' &&
+    $selectedMemories.some(memory => !isMemoryVideo(memory) && supportsComposition(memory, value)));
+  $: needsCorner = exportTypes.includes('combined_pip') || includesLive;
 
   const cornerLabels: Record<PipCorner, string> = {
-    'top-left': 'Top-Left (Default)',
+    'top-left': 'Top-Left',
     'top-right': 'Top-Right',
     'bottom-left': 'Bottom-Left',
     'bottom-right': 'Bottom-Right',
   };
 
+  const cornerChoices: { value: PipCorner; arrow: string }[] = [
+    { value: 'top-left', arrow: '↖' },
+    { value: 'top-right', arrow: '↗' },
+    { value: 'bottom-left', arrow: '↙' },
+    { value: 'bottom-right', arrow: '↘' },
+  ];
+
   let isExporting = false;
+  let exportId = '';
+  let exportingMode: 'folder' | 'zip' = 'folder';
+  let finishedItems = 0;
+  let requestedItems = 0;
+  let writingZip = false;
+  let cancelling = false;
+
+  function updateExportProgress(completed: number | null) {
+    if (completed === null) writingZip = true;
+    else finishedItems = Math.max(finishedItems, completed);
+  }
+
+  async function handleCancelExport() {
+    if (cancelling || !isExporting) return;
+    const id = exportId;
+    cancelling = true;
+    try {
+      const confirmed = await withDeadline(cancelJob(id, exportingMode === 'zip'), 5000, 'The export did not acknowledge cancellation.');
+      if (!confirmed && exportId === id) {
+        errorMessage = 'The export may already be finishing.';
+        cancelling = false;
+      }
+    } catch {
+      if (exportId === id) {
+        errorMessage = 'Could not confirm cancellation. The export may still be running.';
+        cancelling = false;
+      }
+    }
+  }
   let exportResult: BatchExportResult | null = null;
   let errorMessage: string | null = null;
 
   $: count = $selectedMemoryIds.size;
-  $: needsFallback = $selectedMemories.some((m) => !m.timezone && !m.timezoneOverride);
-
-  onMount(async () => {
-    try {
-      timezones = withSystemTimezone(await listCommonTimezones());
-    } catch (e) {
-      console.error('Failed to load timezones:', e);
-    }
-  });
+  $: fallbackCount = $selectedMemories.filter(memory => !memory.timezone && !memory.timezoneOverride).length;
+  $: hasLocation = $selectedMemories.some(memory => !!memory.location);
 
   async function handlePickFolder() {
-    const chosen = await pickFolder('Select Destination Directory for BeReal Export');
+    const chosen = await pickFolder('Select Destination Directory for BeReal Export', outputFolder || undefined);
     if (chosen) outputFolder = chosen;
   }
 
   async function handlePickZip() {
-    const chosen = await saveFilePicker('Save BeReal Export ZIP Archive', 'bereal_memories_export.zip', ['zip']);
+    const defaultPath = outputZipPath || await memoryExportSavePath('bereal_memories_export.zip', 'group');
+    const chosen = await saveFilePicker('Save BeReal Export ZIP Archive', defaultPath, ['zip']);
     if (chosen) outputZipPath = chosen;
   }
 
   async function handleStartExport() {
+    if (isExporting || !outputCount) return;
     if (outputMode === 'folder' && !outputFolder) {
       errorMessage = 'Please select a destination folder.';
       return;
@@ -85,6 +161,12 @@
 
     errorMessage = null;
     isExporting = true;
+    exportingMode = outputMode;
+    exportId = crypto.randomUUID();
+    finishedItems = 0;
+    requestedItems = outputCount;
+    writingZip = false;
+    cancelling = false;
     exportResult = null;
 
     const items: BatchExportItem[] = $selectedMemories.map((m) => ({
@@ -93,10 +175,10 @@
       secondaryPath: m.secondaryPath,
       btsPath: m.btsPath,
       takenAt: m.takenAt,
-      latitude: m.location?.latitude,
-      longitude: m.location?.longitude,
+      latitude: embedGps ? m.location?.latitude : undefined,
+      longitude: embedGps ? m.location?.longitude : undefined,
       caption: m.caption,
-      timezoneOverride: m.timezoneOverride,
+      timezoneOverride: m.timezoneOverride ?? m.timezone,
     }));
 
     try {
@@ -104,31 +186,35 @@
         const res = await exportSelectedMemoriesZip({
           items,
           outputZipPath,
-          exportType,
+          exportType: exportTypes[0],
+          exportTypes,
           format,
           quality,
           embedExif,
           fallbackTimezone,
           pipCorner,
-        });
+        }, exportId, updateExportProgress);
         exportResult = res;
       } else {
         const res = await exportSelectedMemories({
           items,
           outputDir: outputFolder,
-          exportType,
+          exportType: exportTypes[0],
+          exportTypes,
           format,
           quality,
           embedExif,
           fallbackTimezone,
           pipCorner,
-        });
+        }, exportId, updateExportProgress);
         exportResult = res;
       }
     } catch (e: any) {
       errorMessage = String(e?.message || e);
     } finally {
       isExporting = false;
+      exportId = "";
+      cancelling = false;
     }
   }
 
@@ -153,8 +239,8 @@
 
 {#if isOpen}
   <!-- Backdrop -->
-  <div class="modal-backdrop" on:click={onClose} role="presentation">
-    <div class="modal-card" on:click|stopPropagation on:keydown|stopPropagation role="dialog" aria-modal="true" tabindex="-1">
+  <div class="modal-backdrop" on:click={() => { if (!isExporting) onClose(); }} role="presentation">
+    <div class="modal-card" on:click|stopPropagation on:keydown|stopPropagation role="dialog" aria-label="Export selected memories" aria-modal="true" use:dialogFocus tabindex="-1">
       <!-- Header -->
       <div class="modal-header">
         <div class="header-icon-wrap">
@@ -170,7 +256,7 @@
             Exporting {count} selected {count === 1 ? 'BeReal memory' : 'BeReal memories'}
           </p>
         </div>
-        <button type="button" class="close-modal-btn" on:click={onClose} title="Close" aria-label="Close dialog">
+        <button type="button" class="close-modal-btn" on:click={onClose} disabled={isExporting} title="Close" aria-label="Close dialog">
           <X size={18} />
         </button>
       </div>
@@ -181,25 +267,33 @@
           <div class="complete-success-icon">
             <Check size={28} strokeWidth={3} />
           </div>
-          <h3 class="complete-title">Export Complete!</h3>
+          <h3 class="complete-title">{exportResult.cancelled ? 'Export stopped' : !exportResult.successCount ? 'No files exported' : exportResult.errorCount ? 'Export finished with issues' : 'Export complete'}</h3>
           <p class="complete-stats">
-            Successfully exported {exportResult.successCount} of {exportResult.totalRequested} items.
+            Saved {exportResult.successCount} of {exportResult.totalRequested} items.
             {#if exportResult.errorCount > 0}
               <span class="text-rose-400">({exportResult.errorCount} failed)</span>
             {/if}
           </p>
 
+          {#if exportResult.errors.length}
+            <details>
+              <summary>View export errors</summary>
+              <ul>{#each exportResult.errors as error}<li>{error}</li>{/each}</ul>
+            </details>
+          {/if}
           <div class="complete-actions">
-            {#if outputMode === 'folder' && outputFolder}
+            {#if exportResult.successCount > 0 && exportingMode === 'folder' && outputFolder}
               <button type="button" class="btn-create-recap" on:click={handleCreateRecapFromExport}>
                 <Sparkles size={14} class="text-amber-300" />
                 <span>Create Recap Video</span>
               </button>
             {/if}
+            {#if exportResult.successCount > 0}
             <button type="button" class="btn-open-folder" on:click={handleOpenOutput}>
               <Folder size={14} />
               <span>Reveal in File Manager</span>
             </button>
+            {/if}
             <button type="button" class="btn-done" on:click={onClose}>
               Done
             </button>
@@ -208,8 +302,61 @@
       {:else}
         <!-- Config Body -->
         <div class="modal-body custom-thick-scrollbar">
-          <!-- Target Mode Tabs -->
+          <div class="config-section">
+            <span class="section-label">Composition styles</span>
+            <p class="export-help">Choose one or more styles. Each memory is exported in the selected styles it supports.</p>
+            <div class="types-grid" role="group" aria-label="Composition styles">
+              {#each compositions as option}
+                {@const available = availableCounts.get(option.value) ?? 0}
+                <button type="button" class="type-btn" class:is-active={exportTypes.includes(option.value)}
+                  aria-pressed={exportTypes.includes(option.value)} disabled={isExporting || !available}
+                  on:click={() => toggleComposition(option.value)}>
+                  <span class="type-name"><svelte:component this={option.icon} size={14} aria-hidden="true" /> {option.label}</span>
+                  <span class="type-desc">{available ? option.description : 'Unavailable for this selection'}</span>
+                  {#if available && available < count}<span class="type-desc">{available} of {count} memories</span>{/if}
+                </button>
+              {/each}
+            </div>
+          </div>
+
           <p class="saved-orientation-note">Still-photo exports use each memory’s saved camera rotations, frame and inset corner. The corner below is the default for memories without a saved placement. Motion and Live Photos keep their original layout to match the video.</p>
+
+          {#if needsCorner}
+            <div class="config-section">
+              <div class="section-label-row">
+                <span class="section-label">Secondary View Placement</span>
+                <span class="section-badge">{cornerLabels[pipCorner]}</span>
+              </div>
+              <div class="corner-pills-row" role="group" aria-label="Secondary view placement">
+                {#each cornerChoices as { value, arrow }}
+                  <button type="button" class="corner-pill-btn" class:is-active={pipCorner === value}
+                    aria-pressed={pipCorner === value} on:click={() => pipCorner = value}>
+                    <span class="corner-arrow" aria-hidden="true">{arrow}</span>
+                    <span>{cornerLabels[value]}</span>
+                  </button>
+                {/each}
+              </div>
+            </div>
+          {/if}
+
+          {#if includesStill || includesLive}
+            <div class="config-section">
+              <span class="section-label">Image format</span>
+              {#if includesLive}<p class="export-help">Live and Motion Photos always use JPEG.</p>{/if}
+              <ExportImageFormat bind:format bind:quality jpegOnly={!includesStill} showJpegQuality={includesLive} />
+            </div>
+          {/if}
+
+          {#if includesStill || includesLive || hasLocation}
+            <ExportMetadata bind:embedExif bind:embedGps showExif={includesStill || includesLive}
+              showGps={hasLocation} disabled={isExporting} />
+          {/if}
+
+          {#if fallbackCount}
+            <ExportCaptureTimezone bind:value={fallbackTimezone}
+              description={fallbackCount === 1 ? 'One selected memory has no capture time zone. This zone applies to that memory.' : `${fallbackCount} selected memories have no capture time zone. This zone applies to those memories.`} />
+          {/if}
+
           <div class="config-section">
             <span class="section-label">Export Destination Format</span>
             <div class="target-mode-tabs">
@@ -257,145 +404,13 @@
             </div>
           </div>
 
-          <!-- Composition / Export Type -->
-          <div class="config-section">
-            <span class="section-label">Composition Style</span>
-            <div class="types-grid">
-              <button
-                type="button"
-                class="type-btn"
-                class:is-active={exportType === 'combined_pip'}
-                on:click={() => (exportType = 'combined_pip')}
-              >
-                <span class="type-name">Picture-in-Picture (PIP)</span>
-                <span class="type-desc">Native BeReal overlay frame</span>
-              </button>
-              <button
-                type="button"
-                class="type-btn"
-                class:is-active={exportType === 'combined_sidebyside'}
-                on:click={() => (exportType = 'combined_sidebyside')}
-              >
-                <span class="type-name">Side-by-Side</span>
-                <span class="type-desc">Both cameras side by side</span>
-              </button>
-              <button
-                type="button"
-                class="type-btn"
-                class:is-active={exportType === 'primary_only'}
-                on:click={() => (exportType = 'primary_only')}
-              >
-                <span class="type-name">Main Camera Only</span>
-                <span class="type-desc">Front-facing scene</span>
-              </button>
-              <button
-                type="button"
-                class="type-btn"
-                class:is-active={exportType === 'secondary_only'}
-                on:click={() => (exportType = 'secondary_only')}
-              >
-                <span class="type-name">Selfie Camera Only</span>
-                <span class="type-desc">Secondary camera capture</span>
-              </button>
-              <button
-                type="button"
-                class="type-btn"
-                class:is-active={exportType === 'apple_live_photo'}
-                on:click={() => (exportType = 'apple_live_photo')}
-              >
-                <span class="type-name">Apple Live Photo</span>
-                <span class="type-desc">JPEG + synced QuickTime .mov</span>
-              </button>
-              <button
-                type="button"
-                class="type-btn"
-                class:is-active={exportType === 'motion_photo'}
-                on:click={() => (exportType = 'motion_photo')}
-              >
-                <span class="type-name">Motion Photo</span>
-                <span class="type-desc">Embedded Samsung/Google binary</span>
-              </button>
-            </div>
-          </div>
-
-          <!-- PIP Corner Placement (when PIP is applicable) -->
-          {#if exportType === 'combined_pip' || exportType === 'apple_live_photo' || exportType === 'motion_photo'}
-            <div class="config-section">
-              <div class="section-label-row">
-                <span class="section-label">Secondary View Corner</span>
-                <span class="section-badge">{cornerLabels[pipCorner]}</span>
-              </div>
-              <div class="corner-pills-row">
-                <button
-                  type="button"
-                  class="corner-pill-btn"
-                  class:is-active={pipCorner === 'top-left'}
-                  on:click={() => (pipCorner = 'top-left')}
-                >
-                  <span class="corner-arrow">↖</span>
-                  <span>Top-Left</span>
-                </button>
-                <button
-                  type="button"
-                  class="corner-pill-btn"
-                  class:is-active={pipCorner === 'top-right'}
-                  on:click={() => (pipCorner = 'top-right')}
-                >
-                  <span class="corner-arrow">↗</span>
-                  <span>Top-Right</span>
-                </button>
-                <button
-                  type="button"
-                  class="corner-pill-btn"
-                  class:is-active={pipCorner === 'bottom-left'}
-                  on:click={() => (pipCorner = 'bottom-left')}
-                >
-                  <span class="corner-arrow">↙</span>
-                  <span>Bottom-Left</span>
-                </button>
-                <button
-                  type="button"
-                  class="corner-pill-btn"
-                  class:is-active={pipCorner === 'bottom-right'}
-                  on:click={() => (pipCorner = 'bottom-right')}
-                >
-                  <span class="corner-arrow">↘</span>
-                  <span>Bottom-Right</span>
-                </button>
-              </div>
-            </div>
+          {#if isExporting}
+            <p role="status">
+              {cancelling ? 'Stopping export…' : writingZip ? 'Writing ZIP archive…' : 'Processed ' + finishedItems + ' of ' + requestedItems + ' versions'}
+            </p>
           {/if}
-
-          <!-- Format & EXIF -->
-          <div class="config-row-2col">
-            <div class="config-section">
-              <span class="section-label">Image Format</span>
-              <select class="settings-select" bind:value={format}>
-                <option value="Jpeg">JPEG (Full EXIF & IPTC parity)</option>
-                <option value="WebP">WebP (Modern compressed)</option>
-                <option value="Png">PNG (Lossless)</option>
-              </select>
-            </div>
-
-            <div class="config-section">
-              <span class="section-label">Quality ({quality}%)</span>
-              <input type="range" min="80" max="100" class="quality-slider" bind:value={quality} />
-            </div>
-          </div>
-
-          {#if needsFallback}
-            <div class="config-section">
-              <span class="section-label">Fallback Capture Time Zone</span>
-              <TimezonePicker
-                bind:value={fallbackTimezone}
-                {timezones}
-                variant="inline"
-              />
-            </div>
-          {/if}
-
           {#if errorMessage}
-            <div class="error-banner">
+            <div class="error-banner" role="alert">
               {errorMessage}
             </div>
           {/if}
@@ -403,21 +418,21 @@
 
         <!-- Footer -->
         <div class="modal-footer">
-          <button type="button" class="btn-cancel" on:click={onClose} disabled={isExporting}>
-            Cancel
+          <button type="button" class="btn-cancel" on:click={isExporting ? handleCancelExport : onClose} disabled={cancelling}>
+            {isExporting ? 'Stop export' : 'Cancel'}
           </button>
           <button
             type="button"
             class="btn-start"
             on:click={handleStartExport}
-            disabled={isExporting}
+            disabled={isExporting || !outputCount}
           >
             {#if isExporting}
               <Loader size={14} class="animate-spin" />
-              <span>Exporting {count} Items...</span>
+              <span>Exporting {outputCount}…</span>
             {:else}
               <Download size={14} />
-              <span>Export {count} {count === 1 ? 'Memory' : 'Memories'}</span>
+              <span>Export {outputCount} {outputCount === 1 ? 'version' : 'versions'}</span>
             {/if}
           </button>
         </div>
@@ -427,6 +442,11 @@
 {/if}
 
 <style>
+  .export-help { margin: 0; color: var(--text-secondary); font-size: 12px; }
+  .type-btn:disabled { opacity: .5; cursor: default; }
+  .type-name { display: flex; align-items: center; gap: 6px; }
+  .type-name :global(svg) { flex: none; color: var(--status-info); }
+
   .saved-orientation-note { color: var(--text-secondary); font-size: 12px; line-height: 1.6; margin-bottom: 20px; }
   .modal-backdrop {
     position: fixed;
@@ -693,32 +713,6 @@
   .corner-arrow {
     font-size: 12px;
     font-weight: 700;
-  }
-
-  .config-row-2col {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 12px;
-  }
-
-  .settings-select {
-    width: 100%;
-    height: 36px;
-    padding: 0 10px;
-    background: #09090d;
-    border: 1px solid var(--border-medium);
-    border-radius: 8px;
-    color: #ffffff;
-    font-size: 12px;
-    outline: none;
-  }
-
-
-
-  .quality-slider {
-    width: 100%;
-    height: 36px;
-    accent-color: #ffe600;
   }
 
   .error-banner {

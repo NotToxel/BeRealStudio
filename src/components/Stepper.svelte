@@ -109,10 +109,9 @@
 
   .controls-row {
     display: flex;
-    gap: 6px;
+    gap: 8px;
     align-items: center;
-    flex-wrap: nowrap;
-    height: 32px;
+    flex-wrap: wrap;
     width: 100%;
     box-sizing: border-box;
   }
@@ -125,18 +124,18 @@
     border-radius: var(--radius-md);
     padding: 2px;
     gap: 1px;
-    height: 32px;
+    min-height: 36px;
     align-items: center;
-    flex: 1;
+    flex-wrap: wrap;
+    max-width: 100%;
     min-width: 0;
     box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.4);
     box-sizing: border-box;
   }
 
   .preset-pill {
-    flex: 1;
-    min-width: 0;
-    padding: 3px 4px;
+    min-width: 36px;
+    padding: 4px 7px;
     font-size: 11px;
     font-weight: 600;
     color: var(--text-muted);
@@ -146,7 +145,7 @@
     cursor: pointer;
     transition: color 120ms ease, background 120ms ease, border-color 120ms ease;
     white-space: nowrap;
-    height: 26px;
+    min-height: 30px;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -194,7 +193,7 @@
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-md);
     padding: 2px;
-    height: 32px;
+    height: 36px;
     flex-shrink: 0;
     width: 96px;
     box-sizing: border-box;

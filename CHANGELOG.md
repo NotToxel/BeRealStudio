@@ -2,6 +2,14 @@
 
 This page highlights changes people will notice when using BeReal Studio. For the full story behind a release, see its [release notes](docs/releases/).
 
+## 2.9.0 — Calendar previews, flexible exports & refreshed workflows
+
+- Preview a selected day in the Memories calendar and switch between posts from that day.
+- Export several camera compositions in one batch, directly to a folder or into a ZIP.
+- Find format, metadata, and camera controls in the reorganized Photo Toolkit. Recap configuration groups media sources, text overlays, and pacing.
+
+[Read the complete v2.9.0 release notes](docs/releases/v2.9.0.md)
+
 ## 2.8.0 — Photo corrections, archive reopening & export activity
 
 - Rotate either camera in a still photo, adjust the composition, and review locally generated orientation suggestions. Photo edits carry through supported exports.

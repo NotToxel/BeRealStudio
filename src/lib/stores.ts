@@ -211,7 +211,7 @@ export function createActiveJob(
     memoriesCount: params.memoriesCount,
     dateRange: params.dateRange,
     startTime: Date.now(),
-    stage: 'Scanning',
+    stage: 'Starting',
     current: 0,
     total: params.memoriesCount || 0,
     percentage: 0,
@@ -354,9 +354,8 @@ if (typeof window !== 'undefined') {
   });
 }
 
-export function recordActivity(entry: Omit<ActivityRecord, 'id' | 'timestamp'>) {
-  // If task was cancelled and produced 0 files/memories, do not pollute generation history
-  if (entry.status === 'cancelled' && (!entry.itemCount || entry.itemCount === 0) && (!entry.memoriesCount || entry.memoriesCount === 0)) {
+export function recordActivity(entry: Omit<ActivityRecord, 'id' | 'timestamp'>, id?: string) {
+  if (entry.status === 'cancelled' && entry.type === 'archive' && !entry.itemCount && !entry.memoriesCount) {
     return;
   }
   if (entry.type === 'archive') {
@@ -374,7 +373,7 @@ export function recordActivity(entry: Omit<ActivityRecord, 'id' | 'timestamp'>) 
   }
   const newRecord: ActivityRecord = {
     ...entry,
-    id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    id: id ?? `act_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
     timestamp: new Date().toISOString(),
   };
   activityHistory.update((list) => [newRecord, ...list.slice(0, 49)]);
@@ -396,4 +395,4 @@ export function deleteActivityRecord(id: string) {
 export const hwInfoStore = writable<HardwareAccelerationInfo | null>(null);
 export const exiftoolStore = writable<{ path: string | null; checked: boolean }>({ path: null, checked: false });
 
-export const processingSettingsSaveStatus = writable<'idle' | 'saving' | 'saved' | 'error'>('idle');
+export const processingSettingsSaveStatus = writable<'idle' | 'saving' | 'saved' | 'cached' | 'error'>('idle');

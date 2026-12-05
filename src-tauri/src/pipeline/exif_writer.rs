@@ -1,3 +1,4 @@
+use crate::pipeline::video_ops::bounded_output;
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use img_parts::{jpeg::Jpeg, ImageEXIF};
@@ -24,7 +25,7 @@ pub fn detect_exiftool() -> Option<PathBuf> {
     // 1. Query system PATH for absolute binary location
     #[cfg(target_os = "windows")]
     {
-        if let Ok(output) = silent_command("where.exe").arg("exiftool").output() {
+        if let Ok(output) = bounded_output(silent_command("where.exe").arg("exiftool"), 10) {
             if output.status.success() {
                 let stdout = String::from_utf8_lossy(&output.stdout);
                 if let Some(first_line) = stdout.lines().next() {
@@ -38,7 +39,7 @@ pub fn detect_exiftool() -> Option<PathBuf> {
     }
     #[cfg(not(target_os = "windows"))]
     {
-        if let Ok(output) = silent_command("which").arg("exiftool").output() {
+        if let Ok(output) = bounded_output(silent_command("which").arg("exiftool"), 10) {
             if output.status.success() {
                 let stdout = String::from_utf8_lossy(&output.stdout);
                 if let Some(first_line) = stdout.lines().next() {
@@ -89,7 +90,7 @@ pub fn detect_exiftool() -> Option<PathBuf> {
     }
 
     // 4. Fallback check if directly runnable via PATH
-    if let Ok(output) = silent_command("exiftool").arg("-ver").output() {
+    if let Ok(output) = bounded_output(silent_command("exiftool").arg("-ver"), 10) {
         if output.status.success() {
             return Some(PathBuf::from("exiftool"));
         }
@@ -119,15 +120,14 @@ pub fn extract_gps_batch(
         return map;
     }
 
-    let output = silent_command(exiftool_path)
+    let output = bounded_output(silent_command(exiftool_path)
         .arg("-@")
         .arg(&temp_file)
         .arg("-GPSLatitude")
         .arg("-GPSLongitude")
         .arg("-n")
         .arg("-j")
-        .arg("-q")
-        .output();
+        .arg("-q"), 60);
 
     let _ = std::fs::remove_file(&temp_file);
 
@@ -251,7 +251,7 @@ pub fn write_metadata_exiftool_with_options(
 
     cmd.arg(path);
 
-    let output = cmd.output().with_context(|| format!("Failed to run ExifTool on {}", path.display()))?;
+    let output = bounded_output(&mut cmd, 30).with_context(|| format!("Failed to run ExifTool on {}", path.display()))?;
     if !output.status.success() {
         let err = String::from_utf8_lossy(&output.stderr);
         log::warn!("ExifTool note on {}: {}", path.display(), err);
@@ -281,8 +281,9 @@ pub fn write_metadata_with_apple_id(
     location: Option<&Location>,
     caption: Option<&str>,
     apple_asset_id: Option<&str>,
+    fallback_timezone: Option<&str>,
 ) -> Result<()> {
-    write_metadata_full(path, datetime, location, caption, apple_asset_id, true, None)
+    write_metadata_full(path, datetime, location, caption, apple_asset_id, true, fallback_timezone)
 }
 
 /// Write full metadata with explicit adjust_timezone parameter and optional fallback timezone.
@@ -826,7 +827,7 @@ mod tests {
         image.save(&path).unwrap();
         let dt = Utc.with_ymd_and_hms(2024, 3, 15, 12, 0, 0).unwrap();
         let id = "C09DCB26-D321-4254-9F68-2E2E7FA16155";
-        write_metadata_with_apple_id(&path, &dt, None, None, Some(id)).unwrap();
+        write_metadata_with_apple_id(&path, &dt, None, None, Some(id), None).unwrap();
         let output = std::process::Command::new(exiftool)
             .args(["-s3", "-MediaGroupUUID"])
             .arg(&path)

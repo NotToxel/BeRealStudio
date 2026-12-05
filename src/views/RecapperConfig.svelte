@@ -1,8 +1,25 @@
+<script module lang="ts">
+  import { writable } from 'svelte/store';
+  import type { ArchiveInfo } from '$lib/types';
+
+  const folderScan = writable<{ path: string; pending: boolean; metadata?: ArchiveInfo; error?: 'empty' | 'unreadable'; retried?: boolean }>({
+    path: '', pending: false,
+  });
+  const audioScan = writable<{ path: string; pending: boolean; waveform?: number[]; failed?: boolean }>({
+    path: '', pending: false,
+  });
+  let folderRequest = 0;
+  let audioRequest = 0;
+  let previewPanel: HTMLElement;
+</script>
+
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { listenWithDeadline, withDeadline } from '$lib/jobCancellation';
+  import { onDestroy, onMount } from 'svelte';
   import { normalizeRecapFontSize } from '$lib/recapFontSize';
   import { JOB_CANCELLED } from '$lib/jobCancellation';
   import { get } from 'svelte/store';
+  import { demoRecapInputFolder, isDemoExplicitlyRequested } from '$lib/devMode';
   import {
     currentView,
     toolkitConfig,
@@ -33,6 +50,8 @@
     archiveMetadata,
   } from '$lib/stores';
   import {
+    isTauri,
+    listInterruptedJobs,
     scanArchive,
     startRecapper,
     onRecapperProgress,
@@ -46,7 +65,9 @@
     checkDestinationStatus,
   } from '$lib/tauri';
   import Modal from '$components/Modal.svelte';
-  import type { SpeedMode, ArchiveInfo } from '$lib/types';
+  import type { SpeedMode } from '$lib/types';
+  import FolderSearch from 'lucide-svelte/icons/folder-search';
+  import RefreshCw from 'lucide-svelte/icons/refresh-cw';
   import Music from 'lucide-svelte/icons/music';
   import Type from 'lucide-svelte/icons/type';
   import Activity from 'lucide-svelte/icons/activity';
@@ -75,71 +96,65 @@
   import { BUILTIN_FONT_OPTIONS } from '$lib/fonts';
   import RuleEditor from '$components/RuleEditor.svelte';
 
-  let audioWaveform: number[] = [];
-  let isAnalyzingAudio = false;
   let selectedMemoriesCount = 0;
-  let recapperArchiveMeta: ArchiveInfo | null = null;
-  let isScanningInputFolder = false;
-  let lastScannedFolder = '';
+  let retryFinished = false;
+  let folderDebounce: ReturnType<typeof setTimeout> | undefined;
 
-  async function handleFolderScan(folderPath: string) {
-    if (!folderPath || folderPath.trim().length === 0) {
-      recapperArchiveMeta = null;
-      lastScannedFolder = '';
-      return;
-    }
-    if (folderPath === lastScannedFolder && recapperArchiveMeta?.isValid) {
-      return;
-    }
-    lastScannedFolder = folderPath;
-    isScanningInputFolder = true;
+  $: folderStatus = $folderScan.path === $recapperConfig.inputFolder ? $folderScan : undefined;
+  $: recapperArchiveMeta = folderStatus?.metadata;
+  $: audioStatus = $audioScan.path === $recapperConfig.musicPath ? $audioScan : undefined;
+
+  async function handleFolderScan(path: string) {
+    const request = ++folderRequest;
+    retryFinished = false;
+    const previous = get(folderScan);
+    const retried = path === previous.path && Boolean(previous.error);
+    folderScan.set(retried
+      ? { ...previous, pending: true }
+      : { path, pending: Boolean(path.trim()) });
+    if (!path.trim()) return;
     try {
-      const meta = await scanArchive(folderPath);
-      if (meta.isValid && meta.entryCount > 0) {
-        recapperArchiveMeta = meta;
-      } else {
-        recapperArchiveMeta = null;
-      }
-    } catch (e) {
-      recapperArchiveMeta = null;
+      const demoArchive = !isTauri() && path === demoRecapInputFolder && isDemoExplicitlyRequested()
+        ? get(currentArchive)
+        : null;
+      const meta = demoArchive ?? await withDeadline(scanArchive(path), 30000, "The folder scan is taking longer than expected.");
+      if (request !== folderRequest) return;
+      folderScan.set(meta.isValid && meta.entryCount > 0
+        ? { path, pending: false, metadata: meta, retried }
+        : { path, pending: false, error: 'empty', retried });
+    } catch {
+      if (request === folderRequest) folderScan.set({ path, pending: false, error: 'unreadable', retried });
     } finally {
-      isScanningInputFolder = false;
+      if (request === folderRequest) retryFinished = retried;
     }
   }
 
-  let folderDebounce: ReturnType<typeof setTimeout> | null = null;
-  $: if ($recapperConfig.inputFolder !== lastScannedFolder || (!recapperArchiveMeta && $recapperConfig.inputFolder)) {
-    if (folderDebounce) clearTimeout(folderDebounce);
-    folderDebounce = setTimeout(() => {
-      handleFolderScan($recapperConfig.inputFolder);
-    }, 250);
-  }
+  $: scheduleFolderScan($recapperConfig.inputFolder);
 
-  $: if ($recapperConfig.musicPath) {
-    loadWaveform($recapperConfig.musicPath);
-  } else {
-    audioWaveform = [];
-  }
-
-  async function loadWaveform(path: string) {
-    if (!path) {
-      audioWaveform = [];
+  function scheduleFolderScan(path: string) {
+    clearTimeout(folderDebounce);
+    if (path === get(folderScan).path) return;
+    if (!path.trim()) {
+      void handleFolderScan(path);
       return;
     }
+    folderDebounce = setTimeout(() => void handleFolderScan(path), 250);
+  }
+
+  onDestroy(() => clearTimeout(folderDebounce));
+
+  $: void loadWaveform($recapperConfig.musicPath);
+
+  async function loadWaveform(path: string, retry = false) {
+    if (!retry && path === get(audioScan).path) return;
+    const request = ++audioRequest;
+    audioScan.set({ path, pending: Boolean(path) });
+    if (!path) return;
     try {
-      isAnalyzingAudio = true;
-      const analysis = await analyzeAudio(path, 100);
-      audioWaveform = analysis.waveform;
-    } catch (e) {
-      const fallback: number[] = [];
-      for (let i = 0; i < 100; i++) {
-        const base = Math.sin((i / 100) * Math.PI * 4) * 0.35 + 0.45;
-        const noise = Math.sin(i * 1.8) * 0.15;
-        fallback.push(Math.max(0.08, Math.min(1.0, base + noise)));
-      }
-      audioWaveform = fallback;
-    } finally {
-      isAnalyzingAudio = false;
+      const analysis = await withDeadline(analyzeAudio(path, 100), 30000, "Audio analysis is taking longer than expected.");
+      if (request === audioRequest) audioScan.set({ path, pending: false, waveform: analysis.waveform });
+    } catch {
+      if (request === audioRequest) audioScan.set({ path, pending: false, failed: true });
     }
   }
 
@@ -248,9 +263,6 @@
   ];
 
   onMount(async () => {
-    if ($recapperConfig.inputFolder && (!recapperArchiveMeta || !recapperArchiveMeta.isValid)) {
-      handleFolderScan($recapperConfig.inputFolder);
-    }
     try {
       const status = await checkOfflineGeoDb();
       offlineGeoDbStatus.set(status);
@@ -261,25 +273,15 @@
 
   async function handleDownloadGeoDb() {
     isDownloadingGeoDb.set(true);
-    const unlisten = await onDownloadProgress((p) => {
-      downloadGeoDbProgress.set(p);
-      if (p.percentage >= 100) {
-        setTimeout(async () => {
-          isDownloadingGeoDb.set(false);
-          const status = await checkOfflineGeoDb();
-          offlineGeoDbStatus.set(status);
-          unlisten();
-        }, 800);
-      }
-    });
-
+    let unlisten: (() => void) | undefined;
     try {
+      unlisten = await listenWithDeadline(onDownloadProgress(p => downloadGeoDbProgress.set(p)));
       await downloadOfflineGeoDb();
-      const status = await checkOfflineGeoDb();
-      offlineGeoDbStatus.set(status);
-    } catch (e: any) {
-      alert(`Offline database download error:\n${e}`);
+      offlineGeoDbStatus.set(await checkOfflineGeoDb());
+    } catch (error) {
+      activeError.set({ title: 'Offline Database Setup Failed', message: 'Try the download again.', details: String(error) });
     } finally {
+      unlisten?.();
       isDownloadingGeoDb.set(false);
     }
   }
@@ -339,7 +341,10 @@
 
   let showOverwriteModal = false;
 
+  let checkingDestination = false;
+
   async function handleStartRecapper() {
+    if (checkingDestination) return;
     missingInputFolder = !$recapperConfig.inputFolder || $recapperConfig.inputFolder.trim() === '';
     missingMusicPath = !$recapperConfig.musicPath || $recapperConfig.musicPath.trim() === '';
     missingOutputPath = !$recapperConfig.outputPath || $recapperConfig.outputPath.trim() === '';
@@ -360,14 +365,27 @@
       return;
     }
 
+    const checkedConfig = JSON.stringify($recapperConfig);
+    checkingDestination = true;
     try {
-      const destStatus = await checkDestinationStatus($recapperConfig.outputPath);
+      const destStatus = await withDeadline(checkDestinationStatus($recapperConfig.outputPath), 15000, "The destination check did not respond.");
+      if (checkedConfig !== JSON.stringify($recapperConfig)) {
+        activeError.set({ title: 'Settings Changed', message: 'Check the current settings, then start again.' });
+        return;
+      }
       if (destStatus.exists) {
         showOverwriteModal = true;
         return;
       }
-    } catch (e) {
-      console.warn('Destination status check error:', e);
+    } catch (error) {
+      activeError.set({
+        title: 'Could Not Check Destination',
+        message: 'Check that the destination is available, then try again.',
+        details: String(error),
+      });
+      return;
+    } finally {
+      checkingDestination = false;
     }
 
     executeRecapperStart();
@@ -393,7 +411,7 @@
     liveLogs.set([]);
     progressState.set({
       jobId: job.id,
-      stage: 'Scanning',
+      stage: 'Starting',
       current: 0,
       total: 0,
       percentage: 0,
@@ -401,18 +419,25 @@
     isProcessing.set(true);
 
     // Targeted listeners
-    const unlistenProgress = await onJobProgress(job.id, (p) => {
-      updateActiveJobProgress(job.id, p);
-      if (get(progressState).jobId === job.id) progressState.set(p);
-    });
+    let unlistenProgress: (() => void) | undefined;
+    let unlistenLog: (() => void) | undefined;
 
-    const unlistenLog = await onJobLog(job.id, (l) => {
-      appendActiveJobLog(job.id, l);
-      if (get(progressState).jobId === job.id) liveLogs.update((logs) => [...logs.slice(-499), l]);
-    });
+    currentView.set("processing");
 
-    // Start background processing
-    startRecapper(config, job.id)
+    void (async () => {
+      unlistenProgress = await listenWithDeadline(onJobProgress(job.id, (p) => {
+        updateActiveJobProgress(job.id, p);
+        if (get(progressState).jobId === job.id) progressState.set(p);
+      }));
+
+      unlistenLog = await listenWithDeadline(onJobLog(job.id, (l) => {
+        appendActiveJobLog(job.id, l);
+        if (get(progressState).jobId === job.id) liveLogs.update((logs) => [...logs.slice(-499), l]);
+      }));
+
+      // Start background processing
+      return startRecapper(config, job.id);
+    })()
       .then((res) => {
         completeActiveJob(job.id, res);
         recapperResult.set(res);
@@ -433,59 +458,77 @@
           currentView.set('complete');
         }
       })
-      .catch((e: unknown) => {
+      .catch(async (e: unknown) => {
         if (String(e) === JOB_CANCELLED) {
           cancelActiveJobById(job.id);
+          recordActivity({
+            type: 'recapper',
+            title: job.title,
+            outputPath: job.outputPath,
+            inputPath: job.inputPath,
+            durationSecs: (Date.now() - job.startTime) / 1000,
+            status: 'cancelled',
+            itemCount: 0,
+            details: 'Stopped before saving the video.',
+          });
           if (get(currentView) === 'processing' && get(progressState).jobId === job.id) currentView.set('recapper-config');
           return;
         }
         errorActiveJob(job.id, String(e));
+        const recoverable = String(e).includes('Remaining files are in');
+        const recoveryPath = recoverable
+          ? await withDeadline(listInterruptedJobs(), 2000, 'Recovery details are unavailable.')
+              .then(jobs => jobs.find(entry => entry.id === job.id)?.staging)
+              .catch(() => undefined)
+          : undefined;
+        recordActivity({
+          type: 'recapper',
+          title: job.title,
+          inputPath: job.inputPath,
+          outputPath: job.outputPath,
+          status: 'error',
+          itemCount: 0,
+          durationSecs: (Date.now() - job.startTime) / 1000,
+          details: String(e),
+          recoveryPath,
+        }, job.id);
+        if (get(currentView) === 'processing' && get(progressState).jobId === job.id) {
+          currentView.set('recapper-config');
+        }
         activeError.set({
           title: 'Recapper Error',
           message: 'An error occurred during recap video generation.',
           details: String(e),
         });
-        if (get(currentView) === 'processing' && get(progressState).jobId === job.id) {
-          currentView.set('recapper-config');
-        }
       })
       .finally(() => {
         clearCancellationRequest(job.id);
         if (get(progressState).jobId === job.id) isProcessing.set(false);
-        unlistenProgress();
-        unlistenLog();
+        unlistenProgress?.();
+        unlistenLog?.();
       });
 
-    // Navigate to processing view or activity
-    currentView.set('processing');
   }
-  let previewPanel: HTMLElement;
 </script>
 
 <div class="config-view">
-  <!-- Top Bar -->
-  <div class="top-nav">
-    <div class="header-titles">
-      <h1 class="title-md font-bold">Recap Video Generator</h1>
-    </div>
-    <button
-      type="button"
-      class="btn btn-secondary btn-sm preview-shortcut"
-      on:click={() => {
-        previewPanel.focus({ preventScroll: true });
-        previewPanel.scrollIntoView({ block: 'start' });
-      }}
-    >Preview &amp; export</button>
-  </div>
+  <header class="workspace-header">
+    <h1>Recap video</h1>
+    <p>Set your music, style the overlays, and tune how quickly your memories play.</p>
+    <button type="button" class="btn btn-secondary preview-shortcut" on:click={() => {
+      previewPanel.focus({ preventScroll: true });
+      previewPanel.scrollIntoView({ block: 'start' });
+    }}>Preview &amp; export</button>
+  </header>
 
   <div class="main-layout">
     <!-- Left Column: Settings Form -->
     <div class="form-column">
       <!-- 1. Input & Music Files -->
-      <div class="card section-card" id="media-sources-section">
+      <section class="card section-card" id="media-sources-section" aria-labelledby="media-sources-section-title">
         <div class="section-title-row">
           <Music size={18} class="text-purple-400" />
-          <h2 class="title-sm">1. Media Sources</h2>
+          <h2 id="media-sources-section-title" class="title-sm">Media sources</h2>
         </div>
 
         {#if $toolkitConfig.outputPath}
@@ -553,6 +596,41 @@
           bind:value={$recapperConfig.inputFolder}
         />
 
+        {#if $recapperConfig.inputFolder.trim()}
+          <div class="folder-status" class:folder-warning={folderStatus?.error}
+            class:folder-rechecked={retryFinished}>
+            <div class="folder-status-icon" aria-hidden="true"><FolderSearch size={17} /></div>
+            <div role="status" class="folder-status-copy">
+              {#if !folderStatus || (folderStatus.pending && !folderStatus.error)}
+                <strong>Checking folder…</strong>
+              {:else if folderStatus.error === 'empty'}
+                <strong>{folderStatus.retried ? 'Still no readable memories' : 'No readable memories'}</strong>
+                <span>Choose a folder with processed BeReal photos, or add photos here and check again.</span>
+              {:else if folderStatus.error === 'unreadable'}
+                <strong>{folderStatus.retried ? 'Folder still unavailable' : 'Could not read this folder'}</strong>
+                <span>Check that the folder is available, or choose another folder.</span>
+              {:else if folderStatus.metadata}
+                <strong>{folderStatus.metadata.entryCount.toLocaleString()} memories found</strong>
+              {/if}
+            </div>
+            <span class="sr-only" role="status">
+              {#if folderStatus?.pending && folderStatus.error}Rechecking folder…{:else if retryFinished}Folder check complete.{/if}
+            </span>
+            {#if !folderStatus || folderStatus.pending || folderStatus.error}
+              <button type="button" class="btn btn-secondary btn-sm folder-retry"
+                aria-disabled={!folderStatus?.error || folderStatus.pending}
+                on:click={() => {
+                  if (folderStatus?.error && !folderStatus.pending) void handleFolderScan($recapperConfig.inputFolder);
+                }}>
+                <span class="folder-retry-icon" class:checking={folderStatus?.pending} aria-hidden="true">
+                  <RefreshCw size={13} />
+                </span>
+                Check again
+              </button>
+            {/if}
+          </div>
+        {/if}
+
         <FilePicker
           id="recapper-music-path"
           label="Soundtrack Audio File"
@@ -578,11 +656,11 @@
           isMissing={missingOutputPath}
           bind:value={$recapperConfig.outputPath}
         />
-      </div>
+      </section>
 
       <!-- 2. Date Range & Timeline Filter -->
       <DateRangePicker
-        title="2. Date Range & Timeline Filter"
+        title="Date range & timeline filter"
         accentColor="purple"
         histogram={recapperArchiveMeta?.monthlyHistogram || $archiveMetadata?.monthlyHistogram || []}
         minDate={recapperArchiveMeta?.earliestDate?.slice(0, 10) || $archiveMetadata?.earliestDate?.slice(0, 10) || ''}
@@ -594,18 +672,17 @@
       />
 
       <!-- 3. Typography & Overlays -->
-      <div class="card section-card">
+      <section class="card section-card" id="recap-overlays" aria-labelledby="recap-overlays-title">
         <div class="section-title-row">
           <Type size={18} class="text-purple-400" />
-          <h2 class="title-sm">3. Typography &amp; Visual Overlays</h2>
+          <h2 id="recap-overlays-title" class="title-sm">Typography &amp; overlays</h2>
         </div>
 
-        <FontPicker
-          label="Font Family"
-          bind:selectedPath={$recapperConfig.fontPath}
-        />
+        <div class="typography-grid">
+          <div class="font-family-field">
+            <FontPicker label="Font Family" bind:selectedPath={$recapperConfig.fontPath} />
+          </div>
 
-        <div class="options-grid">
           <FontSizePicker
             label="Font Size"
             bind:value={$recapperConfig.fontSize}
@@ -643,90 +720,94 @@
 
           {#if $recapperConfig.dateEnabled}
             <div class="sub-options-box">
-              <!-- Format Presets -->
-              <div class="field-group">
-                <span class="label">Date Format Presets</span>
-                <div class="presets-wrap">
-                  {#each DATE_PRESETS as p}
-                    <button
-                      type="button"
-                      class="preset-pill"
-                      class:active={$recapperConfig.dateFormat === p.format}
-                      on:click={() => ($recapperConfig.dateFormat = p.format)}
-                    >
-                      {p.label}
-                    </button>
-                  {/each}
-                </div>
-              </div>
+              <div class="overlay-options-grid date-options-grid">
+                <div class="date-format-fields">
+                  <!-- Format Presets -->
+                  <div class="field-group">
+                    <span class="label">Date Format Presets</span>
+                    <div class="presets-wrap">
+                      {#each DATE_PRESETS as p}
+                        <button
+                          type="button"
+                          class="preset-pill"
+                          class:active={$recapperConfig.dateFormat === p.format}
+                          on:click={() => ($recapperConfig.dateFormat = p.format)}
+                        >
+                          {p.label}
+                        </button>
+                      {/each}
+                    </div>
+                  </div>
 
-              <!-- Token Inserters -->
-              <div class="field-group">
-                <div class="tokens-header">
-                  <span class="label">Insert Format Tokens (at cursor)</span>
-                  <button type="button" class="btn-token-reset" on:click={resetDateFormat}>
-                    <RotateCcw size={11} /> Reset Pattern
-                  </button>
-                </div>
-                <div class="tokens-wrap">
-                  {#each DATE_TOKENS as tok}
-                    <button
-                      type="button"
-                      class="token-btn"
-                      on:click={() => insertToken(tok.token)}
-                      title="Insert {tok.token} at cursor position"
-                    >
-                      <Plus size={11} class="text-purple-400" />
-                      <span>{tok.label}</span>
-                      <code class="token-code">{tok.token}</code>
-                    </button>
-                  {/each}
-                </div>
-              </div>
+                  <!-- Token Inserters -->
+                  <div class="field-group">
+                    <div class="tokens-header">
+                      <span class="label">Insert Format Tokens (at cursor)</span>
+                      <button type="button" class="btn-token-reset" on:click={resetDateFormat}>
+                        <RotateCcw size={11} /> Reset Pattern
+                      </button>
+                    </div>
+                    <div class="tokens-wrap">
+                      {#each DATE_TOKENS as tok}
+                        <button
+                          type="button"
+                          class="token-btn"
+                          on:click={() => insertToken(tok.token)}
+                          title="Insert {tok.token} at cursor position"
+                        >
+                          <Plus size={11} class="text-purple-400" />
+                          <span>{tok.label}</span>
+                          <code class="token-code">{tok.token}</code>
+                        </button>
+                      {/each}
+                    </div>
+                  </div>
 
-              <div class="field-group">
-                <label for="date-fmt-input" class="label">Custom Pattern</label>
-                <input
-                  id="date-fmt-input"
-                  type="text"
-                  class="input-text tabular-nums"
-                  bind:this={customPatternInput}
-                  bind:value={$recapperConfig.dateFormat}
-                  placeholder="%d %B %Y"
-                />
-                <div class="token-preview">
-                  <Sparkles size={11} class="text-purple-400" />
-                  <span>Preview: </span>
-                  <strong class="text-purple-300 tabular-nums">{formatSampleDate($recapperConfig.dateFormat)}</strong>
+                  <div class="field-group">
+                    <label for="date-fmt-input" class="label">Custom Pattern</label>
+                    <input
+                      id="date-fmt-input"
+                      type="text"
+                      class="input-text tabular-nums"
+                      bind:this={customPatternInput}
+                      bind:value={$recapperConfig.dateFormat}
+                      placeholder="%d %B %Y"
+                    />
+                    <div class="token-preview">
+                      <Sparkles size={11} class="text-purple-400" />
+                      <span>Preview: </span>
+                      <strong class="text-purple-300 tabular-nums">{formatSampleDate($recapperConfig.dateFormat)}</strong>
+                    </div>
+                  </div>
                 </div>
-              </div>
 
-              <!-- Visual Screen Position Selector -->
-              <div class="field-group">
-                <span class="label">Screen Position</span>
-                <div class="pos-visual-grid">
-                  {#each [
-                    { id: 'BottomCenter', label: 'Bottom Center', desc: 'Default baseline' },
-                    { id: 'BottomLeft', label: 'Bottom Left', desc: 'Lower-left' },
-                    { id: 'BottomRight', label: 'Bottom Right', desc: 'Lower-right' },
-                    { id: 'TopRight', label: 'Top Right', desc: 'Header angle' },
-                  ] as pos}
-                    <button
-                      type="button"
-                      class="pos-card-btn"
-                      class:active={$recapperConfig.datePosition === pos.id}
-                      on:click={() => ($recapperConfig.datePosition = pos.id as import('$lib/types').TextPosition)}
-                    >
-                      <div class="pos-mini-screen">
-                        <div class="screen-pip-hint"></div>
-                        <div class="pos-screen-dot pos-dot-{pos.id.toLowerCase()}"></div>
-                      </div>
-                      <div class="pos-card-info">
-                        <span class="pos-card-title">{pos.label}</span>
-                        <span class="pos-card-desc">{pos.desc}</span>
-                      </div>
-                    </button>
-                  {/each}
+                <!-- Visual Screen Position Selector -->
+                <div class="field-group">
+                  <span class="label">Screen Position</span>
+                  <div class="pos-visual-grid">
+                    {#each [
+                      { id: 'BottomCenter', label: 'Bottom Center', desc: 'Default baseline' },
+                      { id: 'BottomLeft', label: 'Bottom Left', desc: 'Lower-left' },
+                      { id: 'BottomRight', label: 'Bottom Right', desc: 'Lower-right' },
+                      { id: 'TopRight', label: 'Top Right', desc: 'Header angle' },
+                    ] as pos}
+                      <button
+                        type="button"
+                        class="pos-card-btn"
+                        class:active={$recapperConfig.datePosition === pos.id}
+                        on:click={() => ($recapperConfig.datePosition = pos.id as import('$lib/types').TextPosition)}
+                      >
+                        <div class="pos-mini-screen">
+                          <div class="screen-pip-hint"></div>
+                          <div class="pos-screen-dot pos-dot-{pos.id.toLowerCase()}"></div>
+                        </div>
+                        <div class="pos-card-info">
+                          <span class="pos-card-title">{pos.label}</span>
+                          <span class="pos-card-desc">{pos.desc}</span>
+                        </div>
+                      </button>
+                    {/each}
+                  </div>
                 </div>
               </div>
             </div>
@@ -748,79 +829,83 @@
 
           {#if $recapperConfig.locationEnabled}
             <div class="sub-options-box">
-              <!-- Visual Geocoding Engine Selector -->
-              <div class="field-group">
-                <span class="label">Geocoding Service Engine</span>
-                <div class="geo-service-grid">
-                  <button
-                    type="button"
-                    class="geo-service-btn"
-                    class:active={$recapperConfig.geocodingMode === 'Online'}
-                    on:click={() => ($recapperConfig.geocodingMode = 'Online')}
-                  >
-                    <div class="geo-icon-circle icon-cloud">
-                      <Cloud size={16} />
-                    </div>
-                    <div class="geo-btn-titles">
-                      <span class="geo-btn-title">Nominatim OpenStreetMap</span>
-                      <span class="geo-btn-sub">Sends GPS coordinates to Nominatim to look up place names</span>
-                    </div>
-                  </button>
+              <div class="overlay-options-grid location-options-grid">
+                <!-- Visual Geocoding Engine Selector -->
+                <div class="field-group">
+                  <span class="label">Geocoding Service Engine</span>
+                  <div class="geo-service-grid">
+                    <button
+                      type="button"
+                      class="geo-service-btn"
+                      class:active={$recapperConfig.geocodingMode === 'Online'}
+                      aria-pressed={$recapperConfig.geocodingMode === 'Online'}
+                      on:click={() => ($recapperConfig.geocodingMode = 'Online')}
+                    >
+                      <div class="geo-icon-circle icon-cloud">
+                        <Cloud size={16} />
+                      </div>
+                      <div class="geo-btn-titles">
+                        <span class="geo-btn-title">Nominatim OpenStreetMap</span>
+                        <span class="geo-btn-sub">Sends GPS coordinates to Nominatim to look up place names</span>
+                      </div>
+                    </button>
 
-                  <button
-                    type="button"
-                    class="geo-service-btn"
-                    class:active={$recapperConfig.geocodingMode === 'Offline'}
-                    on:click={() => ($recapperConfig.geocodingMode = 'Offline')}
-                  >
-                    <div class="geo-icon-circle icon-db">
-                      <Database size={16} />
-                    </div>
-                    <div class="geo-btn-titles">
-                      <span class="geo-btn-title">Offline Reverse Database</span>
-                      <span class="geo-btn-sub">Local offline location database lookup</span>
-                    </div>
-                  </button>
+                    <button
+                      type="button"
+                      class="geo-service-btn"
+                      class:active={$recapperConfig.geocodingMode === 'Offline'}
+                      aria-pressed={$recapperConfig.geocodingMode === 'Offline'}
+                      on:click={() => ($recapperConfig.geocodingMode = 'Offline')}
+                    >
+                      <div class="geo-icon-circle icon-db">
+                        <Database size={16} />
+                      </div>
+                      <div class="geo-btn-titles">
+                        <span class="geo-btn-title">Offline Reverse Database</span>
+                        <span class="geo-btn-sub">Local offline location database lookup</span>
+                      </div>
+                    </button>
+                  </div>
                 </div>
-              </div>
 
-              <div class="divider"></div>
+                <!-- Visual Stack Order Selector -->
+                <div class="field-group">
+                  <span class="label">Location Stack Order</span>
+                  <div class="stack-order-grid">
+                    <button
+                      type="button"
+                      class="stack-order-btn"
+                      class:active={$recapperConfig.locationPosition === 'BelowDate'}
+                      aria-pressed={$recapperConfig.locationPosition === 'BelowDate'}
+                      on:click={() => ($recapperConfig.locationPosition = 'BelowDate')}
+                    >
+                      <div class="stack-preview-box">
+                        <span class="stack-pill pill-date">25 August 2026</span>
+                        <span class="stack-pill pill-loc">📍 London, United Kingdom</span>
+                      </div>
+                      <div class="stack-btn-titles">
+                        <span class="stack-btn-title">Below Date (Default)</span>
+                        <span class="stack-btn-sub">Date on top, location underneath</span>
+                      </div>
+                    </button>
 
-              <!-- Visual Stack Order Selector -->
-              <div class="field-group">
-                <span class="label">Location Stack Order</span>
-                <div class="stack-order-grid">
-                  <button
-                    type="button"
-                    class="stack-order-btn"
-                    class:active={$recapperConfig.locationPosition === 'BelowDate'}
-                    on:click={() => ($recapperConfig.locationPosition = 'BelowDate')}
-                  >
-                    <div class="stack-preview-box">
-                      <span class="stack-pill pill-date">25 August 2026</span>
-                      <span class="stack-pill pill-loc">📍 London, United Kingdom</span>
-                    </div>
-                    <div class="stack-btn-titles">
-                      <span class="stack-btn-title">Below Date (Default)</span>
-                      <span class="stack-btn-sub">Date on top, location underneath</span>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    class="stack-order-btn"
-                    class:active={$recapperConfig.locationPosition === 'AboveDate'}
-                    on:click={() => ($recapperConfig.locationPosition = 'AboveDate')}
-                  >
-                    <div class="stack-preview-box">
-                      <span class="stack-pill pill-loc">📍 London, United Kingdom</span>
-                      <span class="stack-pill pill-date">25 August 2026</span>
-                    </div>
-                    <div class="stack-btn-titles">
-                      <span class="stack-btn-title">Above Date</span>
-                      <span class="stack-btn-sub">Location on top, date underneath</span>
-                    </div>
-                  </button>
+                    <button
+                      type="button"
+                      class="stack-order-btn"
+                      class:active={$recapperConfig.locationPosition === 'AboveDate'}
+                      aria-pressed={$recapperConfig.locationPosition === 'AboveDate'}
+                      on:click={() => ($recapperConfig.locationPosition = 'AboveDate')}
+                    >
+                      <div class="stack-preview-box">
+                        <span class="stack-pill pill-loc">📍 London, United Kingdom</span>
+                        <span class="stack-pill pill-date">25 August 2026</span>
+                      </div>
+                      <div class="stack-btn-titles">
+                        <span class="stack-btn-title">Above Date</span>
+                        <span class="stack-btn-sub">Location on top, date underneath</span>
+                      </div>
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -918,13 +1003,13 @@
             </div>
           {/if}
         </div>
-      </div>
+      </section>
 
       <!-- 4. Pacing & Timing Settings -->
-      <div class="card section-card">
+      <section class="card section-card" id="recap-pacing" aria-labelledby="recap-pacing-title">
         <div class="section-title-row">
           <Activity size={18} class="text-sky-400" />
-          <h2 class="title-sm">4. Speed Transitions &amp; Pacing</h2>
+          <h2 id="recap-pacing-title" class="title-sm">Speed &amp; pacing</h2>
         </div>
 
         <!-- Speed Mode Cards Grid with Inline Sparklines -->
@@ -934,6 +1019,7 @@
               type="button"
               class="speed-mode-card"
               class:active={$recapperConfig.speedMode === m.id}
+              aria-pressed={$recapperConfig.speedMode === m.id}
               on:click={() => ($recapperConfig.speedMode = m.id)}
             >
               <div class="mode-head">
@@ -950,6 +1036,11 @@
           {/each}
         </div>
 
+        {#if audioStatus?.pending}
+          <p role="status">Analyzing audio…</p>
+        {:else if audioStatus?.failed}
+          <p role="alert">Could not read this audio track. Choose a different file or retry. <button type="button" class="btn btn-secondary btn-sm" on:click={() => loadWaveform($recapperConfig.musicPath, true)}>Retry audio</button></p>
+        {/if}
         <!-- Animated Timeline Preview for the Selected Mode with Start & End Padding -->
         <div class="timeline-preview-card">
           <SpeedCurvePreview
@@ -957,111 +1048,114 @@
             animated={true}
             startPadding={$recapperConfig.startPadding}
             endPadding={$recapperConfig.endPadding}
-            waveform={audioWaveform}
+            waveform={audioStatus?.waveform ?? []}
           />
         </div>
 
-        <div class="options-grid">
-          <Stepper
-            label="Start Hold Padding"
-            bind:value={$recapperConfig.startPadding}
-            min={0}
-            max={10}
-            step={0.5}
-            unit="s"
-            presets={[
-              { label: 'Off', value: 0 },
-              { label: '1.5s', value: 1.5 },
-              { label: '3s', value: 3 },
-              { label: '5s', value: 5 },
-            ]}
-            accentColor="cyan"
-          />
+        <div class="pacing-controls">
+          <div class="pacing-fields">
+            <Stepper
+              label="Start Hold Padding"
+              bind:value={$recapperConfig.startPadding}
+              min={0}
+              max={10}
+              step={0.5}
+              unit="s"
+              presets={[
+                { label: 'Off', value: 0 },
+                { label: '1.5s', value: 1.5 },
+                { label: '3s', value: 3 },
+                { label: '5s', value: 5 },
+              ]}
+              accentColor="cyan"
+            />
 
-          <Stepper
-            label="End Hold Padding"
-            bind:value={$recapperConfig.endPadding}
-            min={0}
-            max={10}
-            step={0.5}
-            unit="s"
-            presets={[
-              { label: 'Off', value: 0 },
-              { label: '1.5s', value: 1.5 },
-              { label: '3s', value: 3 },
-              { label: '5s', value: 5 },
-            ]}
-            accentColor="cyan"
-          />
-        </div>
+            <Stepper
+              label="End Hold Padding"
+              bind:value={$recapperConfig.endPadding}
+              min={0}
+              max={10}
+              step={0.5}
+              unit="s"
+              presets={[
+                { label: 'Off', value: 0 },
+                { label: '1.5s', value: 1.5 },
+                { label: '3s', value: 3 },
+                { label: '5s', value: 5 },
+              ]}
+              accentColor="cyan"
+            />
+          </div>
 
-        <div class="options-grid">
-          <Stepper
-            label="Min Video Length"
-            bind:value={$recapperConfig.minDurationSecs}
-            min={0}
-            max={300}
-            step={5}
-            unit="s"
-            presets={[
-              { label: 'Auto', value: 0 },
-              { label: '15s', value: 15 },
-              { label: '30s', value: 30 },
-              { label: '60s', value: 60 },
-            ]}
-            accentColor="violet"
-          />
+          <div class="pacing-fields">
+            <Stepper
+              label="Min Video Length"
+              bind:value={$recapperConfig.minDurationSecs}
+              min={0}
+              max={300}
+              step={5}
+              unit="s"
+              presets={[
+                { label: 'Auto', value: 0 },
+                { label: '15s', value: 15 },
+                { label: '30s', value: 30 },
+                { label: '60s', value: 60 },
+              ]}
+              accentColor="violet"
+            />
 
-          <Stepper
-            label="Max Video Length"
-            bind:value={$recapperConfig.maxDurationSecs}
-            min={0}
-            max={600}
-            step={5}
-            unit="s"
-            presets={[
-              { label: 'Full Track', value: 0 },
-              { label: '30s', value: 30 },
-              { label: '60s', value: 60 },
-              { label: '120s', value: 120 },
-            ]}
-            accentColor="violet"
-          />
-        </div>
+            <Stepper
+              label="Max Video Length"
+              bind:value={$recapperConfig.maxDurationSecs}
+              min={0}
+              max={600}
+              step={5}
+              unit="s"
+              presets={[
+                { label: 'Full Track', value: 0 },
+                { label: '30s', value: 30 },
+                { label: '60s', value: 60 },
+                { label: '120s', value: 120 },
+              ]}
+              accentColor="violet"
+            />
+          </div>
 
-        <div class="divider"></div>
-
-        <!-- Framerate Selector -->
-        <div class="field-group">
-          <span class="label">Framerate</span>
-          <div class="fps-pills">
-            {#each [24, 30, 60] as fpsVal}
-              <button
-                type="button"
-                class="fps-pill"
-                class:active={$recapperConfig.fps === fpsVal}
-                on:click={() => ($recapperConfig.fps = fpsVal)}
-              >
-                {fpsVal} FPS
-              </button>
-            {/each}
+          <div class="field-group">
+            <span class="label">Framerate</span>
+            <div class="fps-pills">
+              {#each [24, 30, 60] as fpsVal}
+                <button
+                  type="button"
+                  class="fps-pill"
+                  class:active={$recapperConfig.fps === fpsVal}
+                  aria-pressed={$recapperConfig.fps === fpsVal}
+                  on:click={() => ($recapperConfig.fps = fpsVal)}
+                >
+                  {fpsVal} FPS
+                </button>
+              {/each}
+            </div>
           </div>
         </div>
-      </div>
+      </section>
     </div>
 
     <!-- Right Column: Live Updating Preview Mockup -->
     <section class="preview-column" bind:this={previewPanel} tabindex="-1" aria-label="Recap preview">
       <div class="card preview-sticky-card">
         <div class="preview-header">
-          <div class="title-group">
-            <span class="preview-dot"></span>
-            <span class="title-sm font-semibold">Live Preview</span>
+          <div>
+            <div class="title-group">
+              <span class="preview-dot"></span>
+              <span class="title-sm font-semibold">Live Preview</span>
+            </div>
+            <p class="bereal-preview-caption">3:4 portrait</p>
           </div>
         </div>
 
         <!-- Live Mockup Canvas (3:4 portrait) -->
-        <div class="mockup-frame">
+        <div class="bereal-preview-frame">
           <div class="mockup-screen">
             <div class="simulated-photo">
               <!-- Primary Background Camera Badge (dynamically positioned to avoid text overlay clipping) -->
@@ -1075,7 +1169,7 @@
               </div>
 
               <!-- Secondary PIP in top-left -->
-              <div class="simulated-pip">
+              <div class="simulated-pip bereal-preview-inset">
                 <div class="pip-lens-circle"></div>
                 <div class="camera-badge badge-secondary" title="Person Silhouette (Selfie)">
                   <User size={13} class="badge-icon text-purple-300" />
@@ -1122,10 +1216,11 @@
             type="button"
             class="btn btn-accent-violet btn-lg w-full"
             class:btn-disabled-look={!isConfigValid}
+            disabled={checkingDestination}
             on:click={handleStartRecapper}
           >
             <Play size={16} fill="currentColor" />
-            <span>Generate Recap Video &rarr;</span>
+            <span>{checkingDestination ? "Checking destination…" : "Generate Recap Video"}</span>
           </button>
         </div>
       </div>
@@ -1171,33 +1266,40 @@
 
 <style>
   .config-view {
+    --editor-accent: #e1c7ff;
     display: flex;
     flex-direction: column;
-    gap: 20px;
-    padding-bottom: 40px;
+    gap: 14px;
+    max-width: 1760px;
+    margin-inline: auto;
+    padding-bottom: 28px;
   }
 
-  .top-nav {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px 12px;
+  .workspace-header {
+    padding: clamp(18px, 3.2vw, 48px);
+    border-radius: 16px;
+    background: #292333;
+    color: var(--editor-accent);
   }
 
-  .header-titles {
-    display: flex;
-    align-items: center;
-    gap: 10px;
+  .workspace-header h1 {
+    font-size: clamp(32px, 5vw, 66px);
+    font-weight: 760;
+    line-height: 1;
+    letter-spacing: -0.04em;
   }
 
-  .preview-shortcut {
-    display: none;
+  .workspace-header p {
+    max-width: 60ch;
+    margin-top: 9px;
+    font-size: clamp(13px, 1.2vw, 16px);
   }
+
+  .preview-shortcut { display: none; }
 
   .main-layout {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) clamp(272px, 29vw, 352px);
+    grid-template-columns: minmax(0, 1fr) minmax(280px, min(34%, 400px));
     gap: var(--workspace-gap);
     align-items: start;
   }
@@ -1213,7 +1315,85 @@
     display: flex;
     flex-direction: column;
     gap: 14px;
+    padding: clamp(15px, 2vw, 30px);
     background: #111116;
+  }
+
+  .section-title-row h2 { font-size: clamp(18px, 1.65vw, 25px); }
+
+  .folder-status {
+    display: flex;
+    flex-wrap: wrap;
+    align-content: center;
+    align-items: center;
+    gap: 8px 10px;
+    min-block-size: 100px;
+    margin-top: -6px;
+    padding: 10px 12px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    background: #0d0d10;
+  }
+
+  .folder-status-icon {
+    display: grid;
+    place-items: center;
+    inline-size: 32px;
+    block-size: 32px;
+    flex: none;
+    border-radius: var(--radius-sm);
+    background: #1c1b22;
+    color: var(--text-secondary);
+  }
+
+  .folder-status-copy {
+    display: grid;
+    gap: 2px;
+    flex: 1 1 min(100% - 42px, 210px);
+    min-inline-size: 0;
+    font-size: var(--text-sm);
+  }
+
+  .folder-status-copy span {
+    color: var(--text-secondary);
+  }
+
+  .folder-warning {
+    border-color: rgb(251 191 36 / 22%);
+    background: rgb(251 191 36 / 5%);
+  }
+
+  .folder-warning .folder-status-icon {
+    background: rgb(251 191 36 / 12%);
+    color: #fbbf24;
+  }
+
+  .folder-retry {
+    margin-inline-start: auto;
+  }
+
+  .folder-retry-icon {
+    display: grid;
+    inline-size: 13px;
+    place-items: center;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .folder-warning.folder-rechecked {
+      animation: confirm-folder-check 750ms ease-out;
+    }
+
+    .folder-retry-icon.checking {
+      animation: rotate-folder-retry 1s linear 350ms infinite;
+    }
+  }
+
+  @keyframes confirm-folder-check {
+    from { border-color: rgb(251 191 36 / 52%); }
+  }
+
+  @keyframes rotate-folder-retry {
+    to { transform: rotate(360deg); }
   }
 
   .section-title-row {
@@ -1222,11 +1402,133 @@
     gap: 10px;
   }
 
-  .options-grid {
+  #recap-overlays {
+    container-type: inline-size;
+  }
+
+  .typography-grid,
+  .overlay-options-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
-    gap: 12px;
+    gap: 16px;
     align-items: start;
+  }
+
+  .date-format-fields {
+    display: grid;
+    gap: 14px;
+    min-width: 0;
+  }
+
+  .font-family-field {
+    min-width: 0;
+  }
+
+  @container (570px <= width < 960px) {
+    .overlay-options-grid .pos-visual-grid {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+  }
+
+  @container (min-width: 630px) {
+    .typography-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      column-gap: 24px;
+    }
+
+    .font-family-field {
+      grid-column: 1 / -1;
+      max-inline-size: 560px;
+    }
+  }
+
+  @container (min-width: 960px) {
+    .typography-grid {
+      grid-template-columns: minmax(0, 1.4fr) repeat(2, minmax(0, 1fr));
+    }
+
+    .font-family-field {
+      grid-column: auto;
+    }
+
+    .date-options-grid {
+      grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+    }
+
+    .location-options-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .overlay-options-grid {
+      column-gap: 24px;
+    }
+
+    .overlay-options-grid > .field-group:last-child {
+      padding-inline-start: 24px;
+      border-inline-start: 1px solid var(--border-medium);
+    }
+
+  }
+
+  #recap-pacing {
+    container-type: inline-size;
+  }
+
+  .pacing-controls {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+    gap: 16px 24px;
+    align-items: start;
+  }
+
+  .pacing-fields {
+    display: grid;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  .pacing-controls > :not(:first-child) {
+    padding-block-start: 12px;
+    border-block-start: 1px solid var(--border-subtle);
+  }
+
+  @container (min-width: 624px) {
+    .pacing-controls > :nth-child(2) {
+      position: relative;
+      align-self: stretch;
+      padding-block-start: 0;
+      border-block-start: 0;
+    }
+
+    .pacing-controls > :nth-child(2)::before {
+      content: '';
+      position: absolute;
+      inset-block: 0;
+      inset-inline-start: -12px;
+      border-inline-start: 1px solid var(--border-subtle);
+    }
+
+    .pacing-controls > :last-child {
+      grid-column: 1 / -1;
+    }
+  }
+
+  @container (min-width: 948px) {
+    .pacing-controls > :last-child {
+      grid-column: auto;
+      position: relative;
+      align-self: stretch;
+      align-content: start;
+      padding-block-start: 0;
+      border-block-start: 0;
+    }
+
+    .pacing-controls > :last-child::before {
+      content: '';
+      position: absolute;
+      inset-block: 0;
+      inset-inline-start: -12px;
+      border-inline-start: 1px solid var(--border-subtle);
+    }
   }
 
   .field-group {
@@ -1495,15 +1797,16 @@
   /* Speed Modes Grid */
   .speed-modes-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-    gap: 8px;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+    gap: 10px;
   }
 
   .speed-mode-card {
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    padding: 10px 12px;
+    gap: 8px;
+    min-height: 104px;
+    padding: 12px 14px;
     background: #0f0f13;
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-md);
@@ -1542,9 +1845,10 @@
   }
 
   .mode-sparkline-wrap {
-    margin-top: 4px;
+    margin-top: auto;
+    padding-top: 4px;
     display: flex;
-    justify-content: center;
+    justify-content: flex-start;
   }
 
   .active-dot {
@@ -1593,9 +1897,10 @@
   /* Preview column */
   .preview-column {
     position: sticky;
-    top: 16px;
-    min-width: 0;
+    top: 14px;
     scroll-margin-top: 14px;
+    padding-block-end: 24px;
+    min-width: 0;
     align-self: start;
   }
 
@@ -1603,15 +1908,14 @@
     display: flex;
     flex-direction: column;
     gap: 10px;
-    background: #111116;
-    padding: 14px 16px;
+    background: #221c2c;
+    padding: clamp(14px, 2vw, 28px);
     border-radius: var(--radius-lg);
   }
 
   .preview-action-footer {
     display: flex;
     width: 100%;
-    padding-top: 4px;
   }
 
   .preview-action-footer .w-full {
@@ -1641,19 +1945,6 @@
     gap: 8px;
   }
 
-  .mockup-frame {
-    width: 100%;
-    max-width: min(220px, 30vh);
-    margin: 0 auto;
-    aspect-ratio: 3 / 4;
-    background: #000000;
-    border-radius: var(--radius-lg);
-    border: 2px solid var(--border-medium);
-    overflow: hidden;
-    position: relative;
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.7);
-  }
-
   .mockup-screen {
     width: 100%;
     height: 100%;
@@ -1670,15 +1961,6 @@
   }
 
   .simulated-pip {
-    position: absolute;
-    top: 14px;
-    left: 14px;
-    width: 30%;
-    aspect-ratio: 3 / 4;
-    background: linear-gradient(135deg, #312e81 0%, #1e1b4b 100%);
-    border: 2.5px solid #000000;
-    border-radius: 12px;
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.85);
     z-index: 10;
   }
 
@@ -1830,14 +2112,9 @@
   /* Visual Screen Position Grid */
   .pos-visual-grid {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    max-inline-size: 600px;
     gap: 8px;
-  }
-
-  @media (max-width: 600px) {
-    .pos-visual-grid {
-      grid-template-columns: repeat(2, 1fr);
-    }
   }
 
   .pos-card-btn {
@@ -1939,20 +2216,16 @@
   /* Geocoding Service Grid */
   .geo-service-grid {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+    max-inline-size: 640px;
     gap: 10px;
-  }
-
-  @media (max-width: 600px) {
-    .geo-service-grid {
-      grid-template-columns: 1fr;
-    }
   }
 
   .geo-service-btn {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+    min-height: 76px;
     padding: 12px 14px;
     background: #09090d;
     border: 1px solid var(--border-subtle);
@@ -2003,6 +2276,7 @@
   }
 
   .geo-btn-titles {
+    min-width: 0;
     display: flex;
     flex-direction: column;
     gap: 2px;
@@ -2015,21 +2289,17 @@
   }
 
   .geo-btn-sub {
-    font-size: 11px;
-    color: var(--text-muted);
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--text-secondary);
   }
 
   /* Stack Order Grid */
   .stack-order-grid {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr));
+    max-inline-size: 600px;
     gap: 10px;
-  }
-
-  @media (max-width: 600px) {
-    .stack-order-grid {
-      grid-template-columns: 1fr;
-    }
   }
 
   .stack-order-btn {
@@ -2237,21 +2507,15 @@
     width: 100%;
   }
 
-  @media (max-height: 700px) {
-    .preview-column {
-      position: static;
-    }
-  }
-
-  @media (max-width: 860px) {
-    .preview-shortcut {
-      display: inline-flex;
-    }
+  @media (max-width: 860px), (max-height: 700px) {
+    .preview-shortcut { display: inline-flex; margin-top: 12px; }
     .main-layout {
       grid-template-columns: minmax(0, 1fr);
     }
     .preview-column {
       position: static;
+      inline-size: min(100%, 480px);
+      justify-self: center;
     }
   }
 </style>

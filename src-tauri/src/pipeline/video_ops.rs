@@ -1,6 +1,8 @@
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::io::{self, Read};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 use crate::pipeline::types::PipCorner;
 
 #[cfg(target_os = "windows")]
@@ -15,12 +17,47 @@ pub fn silent_command<S: AsRef<std::ffi::OsStr>>(program: S) -> Command {
     cmd
 }
 
+pub(crate) fn bounded_output(command: &mut Command, seconds: u64) -> io::Result<Output> {
+    let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let mut stdout = child.stdout.take().expect("piped stdout");
+    let mut stderr = child.stderr.take().expect("piped stderr");
+    std::thread::scope(|scope| {
+        let output = scope.spawn(move || {
+            let mut bytes = Vec::new();
+            stdout.read_to_end(&mut bytes).map(|_| bytes)
+        });
+        let diagnostics = scope.spawn(move || {
+            let mut bytes = Vec::new();
+            stderr.read_to_end(&mut bytes).map(|_| bytes)
+        });
+        let started = Instant::now();
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break Ok(status),
+                Ok(None) if started.elapsed() < Duration::from_secs(seconds) => {
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+                result => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break Err(result.err().unwrap_or_else(|| io::Error::new(
+                        io::ErrorKind::TimedOut, "External media tool stopped responding",
+                    )));
+                }
+            }
+        };
+        Ok(Output {
+            status: status?,
+            stdout: output.join().map_err(|_| io::Error::other("Could not read tool output"))??,
+            stderr: diagnostics.join().map_err(|_| io::Error::other("Could not read tool diagnostics"))??,
+        })
+    })
+}
+
 /// Detect FFmpeg on PATH and return its path.
 pub fn detect_ffmpeg() -> Result<PathBuf> {
     let cmd = if cfg!(target_os = "windows") { "ffmpeg.exe" } else { "ffmpeg" };
-    let output = silent_command(cmd)
-        .arg("-version")
-        .output()
+    let output = bounded_output(silent_command(cmd).arg("-version"), 10)
         .with_context(|| {
             "FFmpeg not found. Please install FFmpeg and ensure it is on your PATH.\n\
              Download: https://ffmpeg.org/download.html"
@@ -29,7 +66,7 @@ pub fn detect_ffmpeg() -> Result<PathBuf> {
     if output.status.success() {
         // Find the actual path via `where`/`which`
         let which_cmd = if cfg!(target_os = "windows") { "where" } else { "which" };
-        if let Ok(out) = silent_command(which_cmd).arg(cmd).output() {
+        if let Ok(out) = bounded_output(silent_command(which_cmd).arg(cmd), 10) {
             if let Ok(path_str) = String::from_utf8(out.stdout) {
                 let path = PathBuf::from(path_str.lines().next().unwrap_or(cmd).trim());
                 return Ok(path);
@@ -73,7 +110,7 @@ pub fn combine_videos_pip(
         overlay_coords
     );
 
-    let status = silent_command(&ffmpeg)
+    let status = bounded_output(silent_command(&ffmpeg)
         .args([
             "-i", primary.to_str().unwrap_or(""),
             "-i", secondary.to_str().unwrap_or(""),
@@ -88,7 +125,7 @@ pub fn combine_videos_pip(
             "-y",
             output.to_str().unwrap_or(""),
         ])
-        .status()
+        , 120).map(|output| output.status)
         .context("Failed to launch FFmpeg for video combining")?;
 
     if !status.success() {
@@ -112,7 +149,7 @@ pub fn combine_videos_side_by_side(
 
     let filter = "[0:v][1:v]hstack=inputs=2[out]";
 
-    let status = silent_command(&ffmpeg)
+    let status = bounded_output(silent_command(&ffmpeg)
         .args([
             "-i", primary.to_str().unwrap_or(""),
             "-i", secondary.to_str().unwrap_or(""),
@@ -127,7 +164,7 @@ pub fn combine_videos_side_by_side(
             "-y",
             output.to_str().unwrap_or(""),
         ])
-        .status()
+        , 120).map(|output| output.status)
         .context("Failed to launch FFmpeg for side-by-side video combining")?;
 
     if !status.success() {
@@ -147,7 +184,7 @@ pub fn set_video_metadata(video_path: &Path, datetime: &chrono::DateTime<chrono:
     if let Ok(ffmpeg) = detect_ffmpeg() {
         let date_str = datetime.format("%Y-%m-%dT%H:%M:%S").to_string();
         let temp_out = video_path.with_extension("_meta_tmp.mp4");
-        let status = silent_command(&ffmpeg)
+        let status = bounded_output(silent_command(&ffmpeg)
             .args([
                 "-i", video_path.to_str().unwrap_or(""),
                 "-metadata", &format!("creation_time={}", date_str),
@@ -156,14 +193,12 @@ pub fn set_video_metadata(video_path: &Path, datetime: &chrono::DateTime<chrono:
                 "-y",
                 temp_out.to_str().unwrap_or(""),
             ])
-            .status();
+            , 30).map(|output| output.status);
 
-        if let Ok(s) = status {
-            if s.success() && temp_out.exists() {
-                let _ = std::fs::rename(&temp_out, video_path);
-            } else {
-                let _ = std::fs::remove_file(&temp_out);
-            }
+        if status.is_ok_and(|status| status.success()) && temp_out.exists() {
+            let _ = std::fs::rename(&temp_out, video_path);
+        } else {
+            let _ = std::fs::remove_file(&temp_out);
         }
     }
     Ok(())
@@ -171,15 +206,14 @@ pub fn set_video_metadata(video_path: &Path, datetime: &chrono::DateTime<chrono:
 
 /// Get the duration of a video file in seconds using FFprobe.
 pub fn get_video_duration(path: &Path) -> Result<f64> {
-    let output = silent_command("ffprobe")
+    let output = bounded_output(silent_command("ffprobe")
         .args([
             "-v", "quiet",
             "-print_format", "json",
             "-show_format",
             path.to_str().unwrap_or(""),
         ])
-        .output()
-        .context("ffprobe not found")?;
+        , 20).context("FFprobe could not read the video")?;
 
     let json: serde_json::Value = serde_json::from_slice(&output.stdout)
         .context("Failed to parse ffprobe output")?;
@@ -187,4 +221,29 @@ pub fn get_video_duration(path: &Path) -> Result<f64> {
         .as_str()
         .context("No duration in ffprobe output")?;
     dur_str.parse::<f64>().context("Cannot parse duration")
+}
+
+#[cfg(all(test, any(windows, unix)))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn external_tool_deadline_kills_and_reaps_the_child() {
+        #[cfg(windows)]
+        let mut command = {
+            let mut command = silent_command("ping.exe");
+            command.args(["-t", "127.0.0.1"]);
+            command
+        };
+        #[cfg(unix)]
+        let mut command = {
+            let mut command = silent_command("sleep");
+            command.arg("30");
+            command
+        };
+        let started = Instant::now();
+        let error = bounded_output(&mut command, 0).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
 }

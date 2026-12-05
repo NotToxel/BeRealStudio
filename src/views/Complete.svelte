@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { withDeadline } from "$lib/jobCancellation";
   import {
     currentView,
     activeFeature,
@@ -27,11 +28,15 @@
     : result.filesConverted + result.combinedCreated + result.reversedCreated));
   $: outputPath = hasOutput ? result?.outputPath : undefined;
 
+  let outputActionError = "";
+
   async function handleOpenOutput() {
     if (outputPath) {
       try {
-        await showInFolder(outputPath);
+        outputActionError = "";
+        await withDeadline(showInFolder(outputPath), 5000, "The file manager did not respond.");
       } catch (e) {
+        outputActionError = 'Could not open the output folder. Check that it still exists.';
         console.error('Failed to open output path:', e);
       }
     }
@@ -40,10 +45,16 @@
   async function handlePlayVideo() {
     if (outputPath) {
       try {
-        await openFile(outputPath);
+        outputActionError = "";
+        await withDeadline(openFile(outputPath), 5000, "The video player did not respond.");
       } catch (e) {
         console.error('Failed to launch video player:', e);
-        await showInFolder(outputPath);
+        outputActionError = 'Could not play the video. Opening its folder instead.';
+        try {
+          await withDeadline(showInFolder(outputPath), 5000, "The file manager did not respond.");
+        } catch {
+          outputActionError = 'Could not open the video or its folder. Check whether the output was moved.';
+        }
       }
     }
   }
@@ -69,6 +80,10 @@
     currentView.set('recapper-config');
   }
 </script>
+
+{#if outputActionError}
+  <p class="text-rose-400 text-sm" role="alert">{outputActionError}</p>
+{/if}
 
 <div class="complete-view">
   {#if !result}
@@ -214,6 +229,7 @@
   .complete-view {
     display: flex;
     flex-direction: column;
+    max-width: 1100px;
     gap: 24px;
     padding-bottom: 40px;
   }

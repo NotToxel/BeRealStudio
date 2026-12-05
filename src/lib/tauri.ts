@@ -3,7 +3,7 @@ import { invoke, convertFileSrc, Channel } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { openPath, openUrl } from '@tauri-apps/plugin-opener';
-import { activePhotoArchive, getPhotoEdits, photoEditsForArchive } from './photoEdits';
+import { getPhotoEdits, photoEditsForArchive } from './photoEdits';
 import type { PhotoEdits, PhotoInspection, PipCorner, OrientationModelStatus } from './types';
 export { openPath, openUrl, convertFileSrc };
 import type {
@@ -65,7 +65,6 @@ export async function extractZip(zipPath: string, destDir: string): Promise<stri
 
 // Memories Explorer
 export async function loadExplorerMemories(archivePath: string): Promise<ExplorerData> {
-  activePhotoArchive.set(archivePath);
   return await safeInvoke<ExplorerData>('load_explorer_memories', { archivePath });
 }
 
@@ -95,17 +94,22 @@ export async function exportSingleMemory(opts: ExportSinglePostOptions): Promise
   return outputPath;
 }
 
-export async function exportSelectedMemories(opts: BatchExportOptions): Promise<BatchExportResult> {
+function batchExportProgress(exportId?: string, onProgress?: (completed: number | null) => void) {
+  const progress = new Channel<number | null>(onProgress);
+  return { exportId, progress };
+}
+
+export async function exportSelectedMemories(opts: BatchExportOptions, exportId?: string, onProgress?: (completed: number | null) => void): Promise<BatchExportResult> {
   const snapshot = { ...opts, items: opts.items.map(item => ({ ...item, photoEdits: item.photoEdits ?? getPhotoEdits(item.primaryPath) })) };
-  const result = await safeInvoke<BatchExportResult>('export_selected_memories', { opts: snapshot });
+  const result = await safeInvoke<BatchExportResult>('export_selected_memories', { opts: snapshot, ...batchExportProgress(exportId, onProgress) });
   const formats = new Set(result.exportedPaths.map(exportExtension).filter(Boolean));
   recordBatchExport(result, opts.outputDir, opts.items, [...formats].join(' / '));
   return result;
 }
 
-export async function exportSelectedMemoriesZip(opts: BatchZipExportOptions): Promise<BatchExportResult> {
+export async function exportSelectedMemoriesZip(opts: BatchZipExportOptions, exportId?: string, onProgress?: (completed: number | null) => void): Promise<BatchExportResult> {
   const snapshot = { ...opts, items: opts.items.map(item => ({ ...item, photoEdits: item.photoEdits ?? getPhotoEdits(item.primaryPath) })) };
-  const result = await safeInvoke<BatchExportResult>('export_selected_memories_zip', { opts: snapshot });
+  const result = await safeInvoke<BatchExportResult>('export_selected_memories_zip', { opts: snapshot, ...batchExportProgress(exportId, onProgress) });
   recordBatchExport(result, opts.outputZipPath, opts.items, 'ZIP');
   return result;
 }
@@ -133,7 +137,7 @@ function recordBatchExport(
     outputPath: result.successCount ? outputPath : '',
     inputPath: '',
     durationSecs: 0,
-    status: !result.successCount ? 'error' : result.errorCount ? 'warning' : 'success',
+    status: result.cancelled ? 'cancelled' : !result.successCount ? 'error' : result.errorCount ? 'warning' : 'success',
     itemCount: result.successCount,
     dateRange: formatActivityDateRange(dates[0], dates.at(-1)),
     details: [format, `${result.successCount} of ${result.totalRequested} memories exported`].filter(Boolean).join(' · '),
@@ -219,6 +223,11 @@ export async function cancelRecapper(): Promise<void> {
 
 export async function cancelJob(jobId: string, deleteFiles: boolean): Promise<boolean> {
   return await safeInvoke<boolean>('cancel_job', { jobId, deleteFiles });
+}
+
+export async function listInterruptedJobs(): Promise<{ id: string; feature: string; destination: string; input: string; staging: string }[]> {
+  if (!isTauri()) return [];
+  return invoke('list_interrupted_jobs');
 }
 
 export async function listActiveJobs(): Promise<string[]> {
@@ -311,12 +320,13 @@ export async function checkHardwareAcceleration(): Promise<HardwareAccelerationI
 }
 
 // File / Folder Pickers
-export async function pickFolder(title?: string): Promise<string | null> {
+export async function pickFolder(title?: string, defaultPath?: string): Promise<string | null> {
   if (!isTauri()) return null;
   const selected = await open({
     directory: true,
     multiple: false,
     title: title || 'Select Folder',
+    defaultPath,
   });
   return typeof selected === 'string' ? selected : null;
 }

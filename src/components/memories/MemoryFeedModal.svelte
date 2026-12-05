@@ -18,9 +18,11 @@
     showMemoryDebugBadges,
     formatMemoryLocation,
     formatMemoryTimeTag,
+    isLateBeReal,
     formatMemoryCaptureTime,
     showMemoryOnMap,
     getFormattedExportFilename,
+    memoryExportSavePath,
   } from '$lib/memoriesStore';
   import { exportSingleMemory } from '$lib/tauri';
   import { save } from '@tauri-apps/plugin-dialog';
@@ -161,7 +163,7 @@
       const defaultFilename = getFormattedExportFilename(mem, prefs.exportType, ext);
 
       const savePath = await save({
-        defaultPath: defaultFilename,
+        defaultPath: await memoryExportSavePath(defaultFilename),
         filters: isVideo ? [{ name: 'MP4 Video', extensions: ['mp4'] }] : [{ name: ext === 'pvt' ? 'Apple Live Photo package' : 'Image', extensions: [ext] }],
       });
 
@@ -272,6 +274,7 @@
           {#each visibleSlice as memory (memory.id)}
             {@const locText = formatMemoryLocation(memory, $memoryHeaderSettings)}
             {@const timeText = formatMemoryTimeTag(memory, $memoryHeaderSettings)}
+            {@const isLate = isLateBeReal(memory)}
 
             <article id="feed-card-{memory.id}" class="feed-post-card">
               <!-- Post Header Row with Avatar, Name, Location/Time, Download & Action Menu -->
@@ -306,7 +309,7 @@
                       {#if timeText}
                         <span
                           class="time-text"
-                          title={`Taken ${formatMemoryCaptureTime(memory)}${memory.isLate
+                          title={`Taken ${formatMemoryCaptureTime(memory)}${isLate
                             ? ` · ${memory.lateExact || memory.lateDuration || 'Posted late'}`
                             : ''}`}
                         >
@@ -349,9 +352,9 @@
                   alt="BeReal {memory.dateFormatted}"
                   size="lg"
                   interactive={true}
-                  isLate={memory.isLate}
-                  lateDuration={memory.lateDuration}
-                  lateExact={memory.lateExact}
+                  {isLate}
+                  lateDuration={isLate ? memory.lateDuration : undefined}
+                  lateExact={isLate ? memory.lateExact : undefined}
                   takenAt={memory.takenAt}
                   rawJson={memory.rawJson}
                   debugInfo={memory.debugInfo}
@@ -362,9 +365,7 @@
               {#if $showMemoryDebugBadges && (memory.rawJson || memory.debugInfo)}
                 <details class="feed-dev-debug-accordion">
                   <summary class="debug-accordion-summary">
-                    <span class="debug-tag {memory.isLate ? 'is-late' : 'is-ontime'}">
-                      {memory.isLate ? `⚠️ LATE (${memory.lateDuration || 'Late'})` : '✓ ON TIME'}
-                    </span>
+                    {#if isLate}<span class="debug-tag is-late">{memory.lateDuration || 'Late'}</span>{/if}
                     <span class="debug-summary-title">🐞 Dev Debug JSON &amp; Extraction</span>
                   </summary>
                   <div class="debug-accordion-body">
@@ -740,11 +741,6 @@
     color: #fca5a5;
   }
 
-  .debug-tag.is-ontime {
-    background: rgba(16, 185, 129, 0.25);
-    border: 1px solid #10b981;
-    color: #6ee7b7;
-  }
 
   .debug-summary-title {
     color: var(--text-secondary);

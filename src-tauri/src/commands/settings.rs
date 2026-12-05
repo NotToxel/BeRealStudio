@@ -13,9 +13,8 @@ pub async fn load_settings(app: AppHandle) -> Result<AppSettings, String> {
         .map_err(|e| format!("Failed to open store: {}", e))?;
 
     if let Some(val) = store.get(SETTINGS_KEY) {
-        if let Ok(settings) = serde_json::from_value::<AppSettings>(val) {
-            return Ok(settings);
-        }
+        return serde_json::from_value::<AppSettings>(val)
+            .map_err(|error| format!("Saved settings could not be read: {error}"));
     }
 
     Ok(AppSettings::default())

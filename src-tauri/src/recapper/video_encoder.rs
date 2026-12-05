@@ -1,20 +1,34 @@
 use anyhow::{Context, Result};
 use image::RgbImage;
 use std::{
-    io::{BufWriter, Write},
+    io::{Read, Write},
     path::Path,
-    process::{Command, Stdio},
+    process::Stdio,
+    sync::{atomic::{AtomicBool, Ordering}, Mutex},
+    thread,
+    time::{Duration, Instant},
 };
 
 use crate::pipeline::types::RecapperConfig;
-use crate::pipeline::video_ops::detect_ffmpeg;
+use crate::pipeline::video_ops::{bounded_output, detect_ffmpeg, silent_command};
+
+fn can_encode(ffmpeg: &Path, encoder: &str) -> bool {
+    bounded_output(
+        silent_command(ffmpeg).args([
+            "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+            "-i", "color=c=black:size=256x256:rate=1", "-frames:v", "1",
+            "-pix_fmt", "yuv420p", "-c:v", encoder, "-f", "null", "-",
+        ]),
+        5,
+    ).is_ok_and(|output| output.status.success())
+}
 
 /// Detect the best available video encoder (NVIDIA NVENC, Intel QSV, AMD AMF, Apple VideoToolbox, or CPU libx264).
 pub fn detect_best_encoder(ffmpeg: &Path) -> (Vec<String>, &'static str) {
-    if let Ok(output) = Command::new(ffmpeg).args(["-hide_banner", "-encoders"]).output() {
+    if let Ok(output) = bounded_output(silent_command(ffmpeg).args(["-hide_banner", "-encoders"]), 10) {
         let text = String::from_utf8_lossy(&output.stdout);
         // 1. NVIDIA NVENC GPU
-        if text.contains("h264_nvenc") {
+        if text.contains("h264_nvenc") && can_encode(ffmpeg, "h264_nvenc") {
             return (
                 vec![
                     "-c:v".into(), "h264_nvenc".into(),
@@ -25,7 +39,7 @@ pub fn detect_best_encoder(ffmpeg: &Path) -> (Vec<String>, &'static str) {
             );
         }
         // 2. Apple VideoToolbox GPU
-        if text.contains("h264_videotoolbox") {
+        if text.contains("h264_videotoolbox") && can_encode(ffmpeg, "h264_videotoolbox") {
             return (
                 vec![
                     "-c:v".into(), "h264_videotoolbox".into(),
@@ -35,7 +49,7 @@ pub fn detect_best_encoder(ffmpeg: &Path) -> (Vec<String>, &'static str) {
             );
         }
         // 3. Intel QuickSync GPU
-        if text.contains("h264_qsv") {
+        if text.contains("h264_qsv") && can_encode(ffmpeg, "h264_qsv") {
             return (
                 vec![
                     "-c:v".into(), "h264_qsv".into(),
@@ -45,7 +59,7 @@ pub fn detect_best_encoder(ffmpeg: &Path) -> (Vec<String>, &'static str) {
             );
         }
         // 4. AMD AMF GPU
-        if text.contains("h264_amf") {
+        if text.contains("h264_amf") && can_encode(ffmpeg, "h264_amf") {
             return (
                 vec![
                     "-c:v".into(), "h264_amf".into(),
@@ -68,6 +82,16 @@ pub fn detect_best_encoder(ffmpeg: &Path) -> (Vec<String>, &'static str) {
     )
 }
 
+struct StopEncoderOnPanic<'a>(&'a AtomicBool);
+
+impl Drop for StopEncoderOnPanic<'_> {
+    fn drop(&mut self) {
+        if thread::panicking() {
+            self.0.store(true, Ordering::Release);
+        }
+    }
+}
+
 /// Encode a slideshow by streaming rendered RGB frames on-demand into FFmpeg stdin.
 /// Memory usage is strictly bounded to a single active frame buffer (zero-copy buffer streaming).
 pub fn encode_slideshow_streaming<F>(
@@ -77,6 +101,7 @@ pub fn encode_slideshow_streaming<F>(
     output_path: &Path,
     config: &RecapperConfig,
     progress_cb: impl Fn(f32),
+    is_cancelled: impl Fn() -> bool + Sync,
 ) -> Result<()>
 where
     F: FnMut() -> Result<Option<(RgbImage, f64)>>,
@@ -90,9 +115,11 @@ where
     let fps = config.fps;
 
     let (encoder_args, encoder_name) = detect_best_encoder(&ffmpeg);
+    anyhow::ensure!(!is_cancelled(), "Recap video generation cancelled");
     log::info!("🎬 Recapper video encoder selected: {}", encoder_name);
 
-    let mut base_cmd = Command::new(&ffmpeg);
+    let mut base_cmd = silent_command(&ffmpeg);
+    base_cmd.args(["-hide_banner", "-nostats", "-loglevel", "warning"]);
     base_cmd.args([
         "-f", "rawvideo",
         "-pixel_format", "rgb24",
@@ -118,49 +145,87 @@ where
         .spawn()
         .context("Failed to launch FFmpeg for streaming encoding")?;
 
-    let child_stdin = child.stdin.take().context("Failed to open FFmpeg stdin")?;
-    let mut writer = BufWriter::with_capacity(1024 * 1024 * 4, child_stdin);
+    let child_stdin = child.stdin.take().expect("piped FFmpeg stdin");
+    let mut stderr = child.stderr.take().expect("piped FFmpeg stderr");
+    let stop = AtomicBool::new(false);
+    let deadline = Mutex::new(None::<Instant>);
 
-    let mut frames_written = 0u64;
-
-    let write_result: Result<()> = (|| {
-        while let Some((img, duration)) = frame_generator()? {
-            let n_frames = (duration * fps as f64).round() as u64;
-            let raw_bytes = img.as_raw();
-
-            for _ in 0..n_frames {
-                if let Err(e) = writer.write_all(raw_bytes) {
-                    return Err(e).context("Failed to stream frame bytes to FFmpeg stdin");
-                }
-                frames_written += 1;
-
-                if total_expected_frames > 0 {
-                    let pct = (frames_written as f32 / total_expected_frames as f32).min(1.0);
-                    progress_cb(pct);
+    thread::scope(|scope| {
+        let diagnostics = scope.spawn(move || {
+            let mut tail = Vec::new();
+            let mut chunk = [0; 4096];
+            while let Ok(size @ 1..) = stderr.read(&mut chunk) {
+                tail.extend_from_slice(&chunk[..size]);
+                if tail.len() > 16_384 {
+                    tail.drain(..tail.len() - 16_384);
                 }
             }
+            tail
+        });
+        let stop_signal = &stop;
+        let write_deadline = &deadline;
+        let cancelled = &is_cancelled;
+        let supervisor = scope.spawn(move || -> Result<_> {
+            loop {
+                let expired = write_deadline.lock().unwrap()
+                    .is_some_and(|deadline| Instant::now() >= deadline);
+                if expired || cancelled() || stop_signal.load(Ordering::Acquire) {
+                    let _ = child.kill();
+                    let status = child.wait()?;
+                    anyhow::ensure!(!expired, "FFmpeg stopped responding while writing video");
+                    return Ok(status);
+                }
+                match child.try_wait() {
+                    Ok(Some(status)) => return Ok(status),
+                    Ok(None) => thread::sleep(Duration::from_millis(50)),
+                    Err(error) => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err(error).context("Could not monitor FFmpeg");
+                    }
+                }
+            }
+        });
+
+        let mut writer = child_stdin;
+        let _stop_on_panic = StopEncoderOnPanic(&stop);
+        let mut frames_written = 0u64;
+        let mut last_update = Instant::now();
+        let write_result: Result<()> = (|| {
+            while let Some((img, duration)) = frame_generator()? {
+                let n_frames = (duration * fps as f64).round() as u64;
+                for _ in 0..n_frames {
+                    anyhow::ensure!(!is_cancelled(), "Recap video generation cancelled");
+                    *deadline.lock().unwrap() = Some(Instant::now() + Duration::from_secs(60));
+                    writer.write_all(img.as_raw()).context("Failed to stream frames to FFmpeg")?;
+                    *deadline.lock().unwrap() = None;
+                    frames_written += 1;
+                    if total_expected_frames > 0 && last_update.elapsed() >= Duration::from_millis(100) {
+                        progress_cb((frames_written as f32 / total_expected_frames as f32).min(1.0));
+                        last_update = Instant::now();
+                    }
+                }
+            }
+            *deadline.lock().unwrap() = Some(Instant::now() + Duration::from_secs(60));
+            writer.flush().context("Failed to flush video frames to FFmpeg")
+        })();
+        if write_result.is_err() {
+            stop.store(true, Ordering::Release);
         }
-        let _ = writer.flush();
+        // Closing stdin signals EOF and starts the finalization deadline.
+        drop(writer);
+
+        let status = supervisor.join().map_err(|_| anyhow::anyhow!("FFmpeg supervisor stopped unexpectedly"))??;
+        let tail = diagnostics.join().unwrap_or_default();
+        if !status.success() && !tail.is_empty() {
+            let text = String::from_utf8_lossy(&tail);
+            let lines: Vec<_> = text.lines().collect();
+            anyhow::bail!("FFmpeg encoding failed ({status}): {}", lines[lines.len().saturating_sub(8)..].join("\\n"));
+        }
+        write_result?;
+        anyhow::ensure!(status.success(), "FFmpeg encoding failed ({status})");
         Ok(())
-    })();
-
-    // Explicitly drop writer to close stdin and signal EOF to FFmpeg
-    drop(writer);
-
-    if let Err(stream_err) = write_result {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err(stream_err);
-    }
-
-    let output = child.wait_with_output().context("FFmpeg encoding process failed")?;
-    if !output.status.success() {
-        let err_tail = String::from_utf8_lossy(&output.stderr);
-        let last_lines = err_tail.lines().rev().take(8).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
-        anyhow::bail!("FFmpeg encoding failed ({}):\n{}", output.status, last_lines);
-    }
-
-    Ok(())
+    })
 }
 
 /// Encode a slideshow by piping raw RGB frames into FFmpeg (memory buffered compatibility).
@@ -193,5 +258,47 @@ pub fn encode_slideshow(
         output_path,
         config,
         progress_cb,
+        || false,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn streaming_encoder_writes_a_playable_container_when_ffmpeg_is_available() {
+        if detect_ffmpeg().is_err() {
+            return;
+        }
+        let directory = std::env::temp_dir().join(format!("bereal-recap-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&directory).unwrap();
+        let audio = directory.join("audio.wav");
+        let video = directory.join("video.mp4");
+        let silence = [0u8; 16_000];
+        let mut wave = b"RIFF".to_vec();
+        wave.extend_from_slice(&(36 + silence.len() as u32).to_le_bytes());
+        wave.extend_from_slice(b"WAVEfmt ");
+        wave.extend_from_slice(&16u32.to_le_bytes());
+        wave.extend_from_slice(&1u16.to_le_bytes());
+        wave.extend_from_slice(&1u16.to_le_bytes());
+        wave.extend_from_slice(&8_000u32.to_le_bytes());
+        wave.extend_from_slice(&16_000u32.to_le_bytes());
+        wave.extend_from_slice(&2u16.to_le_bytes());
+        wave.extend_from_slice(&16u16.to_le_bytes());
+        wave.extend_from_slice(b"data");
+        wave.extend_from_slice(&(silence.len() as u32).to_le_bytes());
+        wave.extend_from_slice(&silence);
+        std::fs::write(&audio, wave).unwrap();
+
+        let config = RecapperConfig { resolution: (256, 256), fps: 10, ..Default::default() };
+        let frames = [(RgbImage::new(256, 256), 1.0)];
+        let result = encode_slideshow(&frames, &audio, &video, &config, |_| {});
+        let bytes = std::fs::read(&video);
+        std::fs::remove_dir_all(directory).unwrap();
+        result.unwrap();
+        let bytes = bytes.unwrap();
+        assert!(bytes.windows(4).any(|atom| atom == b"moov"));
+        assert!(bytes.windows(4).any(|atom| atom == b"mdat"));
+    }
 }

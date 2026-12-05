@@ -81,6 +81,7 @@
   --accent-yellow: #ffe600;
   --accent-emerald: #10b981;
   --accent-violet: #8b5cf6;
+  --accent-recap: #c4b5fd;
   --accent-cyan: #06b6d4;
 
   --status-info: #38bdf8;
@@ -187,6 +188,66 @@ input, select, textarea, pre, code {
   background: #3c3c4e;
 }
 
+/* Page scrollbars follow the active navigation accent. */
+[data-page-scrollbar] {
+  --scrollbar-accent: var(--text-secondary);
+}
+
+[data-page-scrollbar="toolkit-config"] {
+  --scrollbar-accent: var(--accent-yellow);
+}
+
+[data-page-scrollbar="recapper-config"] {
+  --scrollbar-accent: var(--accent-recap);
+}
+
+@media (forced-colors: none) {
+  [data-page-scrollbar]::-webkit-scrollbar:vertical {
+    width: 8px;
+  }
+
+  [data-page-scrollbar]::-webkit-scrollbar-track:vertical {
+    margin-block: 8px;
+    border: 3px solid transparent;
+    border-radius: var(--radius-full);
+    background: transparent padding-box;
+  }
+
+  [data-page-scrollbar]::-webkit-scrollbar-thumb:vertical {
+    min-height: 36px;
+    border: 2px solid transparent;
+    background: #33333e padding-box;
+  }
+
+  [data-page-scrollbar].is-page-scrolling::-webkit-scrollbar-track:vertical,
+  [data-page-scrollbar]::-webkit-scrollbar-track:vertical:hover {
+    background-color: var(--bg-card-hover);
+  }
+
+  [data-page-scrollbar].is-page-scrolling::-webkit-scrollbar-thumb:vertical {
+    background-color: color-mix(in srgb, var(--scrollbar-accent) 55%, #33333e);
+  }
+
+  [data-page-scrollbar]::-webkit-scrollbar-thumb:vertical:hover {
+    background-color: color-mix(in srgb, var(--scrollbar-accent) 80%, #33333e);
+  }
+
+  [data-page-scrollbar]::-webkit-scrollbar-thumb:vertical:active {
+    background-color: var(--scrollbar-accent);
+  }
+
+  @supports not selector(::-webkit-scrollbar) {
+    [data-page-scrollbar] {
+      scrollbar-color: #33333e var(--bg-main);
+    }
+
+    [data-page-scrollbar].is-page-scrolling,
+    [data-page-scrollbar]:hover {
+      scrollbar-color: var(--scrollbar-accent) var(--bg-main);
+    }
+  }
+}
+
 /* Layout Utilities */
 .app-container {
   display: flex;
@@ -204,13 +265,10 @@ input, select, textarea, pre, code {
   overflow-y: auto;
   padding: clamp(14px, 2.8vh, 28px) var(--workspace-gutter);
   scrollbar-gutter: stable both-edges;
-  max-width: 1480px;
   width: 100%;
-  margin: 0 auto;
 }
 
 .main-content.is-memories-view {
-  max-width: 100%;
   padding: 10px var(--workspace-gutter) 14px;
   overflow: hidden;
   display: flex;
@@ -528,4 +586,44 @@ input, select, textarea, pre, code {
   background: rgba(251, 191, 36, 0.15);
   color: #fbbf24;
   border: 1px solid rgba(251, 191, 36, 0.25);
+}
+
+.bereal-preview-caption {
+  margin: 3px 0 0 16px;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+}
+
+.bereal-preview-frame {
+  box-sizing: content-box;
+  width: calc(100% - 4px);
+  max-width: min(310px, 34dvh);
+  margin: 0 auto 10px;
+  aspect-ratio: 3 / 4;
+  background: #000;
+  border: 2px solid var(--border-medium);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  position: relative;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.7);
+}
+
+/* Native BeReal reference: 1080 × 1440 canvas, 29.75px offset,
+   328 × 436 outer inset, 33px corners, and a 4px black border. */
+.bereal-preview-inset {
+  position: absolute;
+  top: calc(100% * 29.75 / 1440);
+  left: calc(100% * 29.75 / 1080);
+  width: calc(100% * 328 / 1080);
+  aspect-ratio: 328 / 436;
+  border-radius: calc(100% * 33 / 328) / calc(100% * 33 / 436);
+  background: #000;
+}
+
+.bereal-preview-inset::before {
+  content: '';
+  position: absolute;
+  inset: calc(100% * 4 / 436) calc(100% * 4 / 328);
+  border-radius: calc(100% * 29 / 320) / calc(100% * 29 / 428);
+  background: var(--bereal-preview-inset-fill, linear-gradient(135deg, #312e81 0%, #1e1b4b 100%));
 }

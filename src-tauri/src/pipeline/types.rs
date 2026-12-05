@@ -554,6 +554,7 @@ pub struct OfflineGeoDbStatus {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum ProcessingStage {
+    Publishing,
     Scanning,
     Extracting,
     Parsing,

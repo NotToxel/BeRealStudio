@@ -2,6 +2,9 @@
   import NavigationState from '$components/NavigationState.svelte';
   import { slide } from 'svelte/transition';
   import type { LocationRule } from '$lib/types';
+  import CountryCodePicker from '$components/CountryCodePicker.svelte';
+  import FilterSelect from '$components/FilterSelect.svelte';
+  import { processingSettingsSaveStatus } from '$lib/stores';
   import { openUrl } from '$lib/tauri';
   import Plus from 'lucide-svelte/icons/plus';
   import Trash2 from 'lucide-svelte/icons/trash-2';
@@ -19,51 +22,16 @@
 
   let isExpanded = false;
 
-  const ISO_COUNTRIES = [
-    { code: 'us', name: 'United States' },
-    { code: 'gb', name: 'United Kingdom' },
-    { code: 'ca', name: 'Canada' },
-    { code: 'au', name: 'Australia' },
-    { code: 'fr', name: 'France' },
-    { code: 'de', name: 'Germany' },
-    { code: 'es', name: 'Spain' },
-    { code: 'it', name: 'Italy' },
-    { code: 'jp', name: 'Japan' },
-    { code: 'nl', name: 'Netherlands' },
-    { code: 'be', name: 'Belgium' },
-    { code: 'ch', name: 'Switzerland' },
-    { code: 'at', name: 'Austria' },
-    { code: 'se', name: 'Sweden' },
-    { code: 'no', name: 'Norway' },
-    { code: 'dk', name: 'Denmark' },
-    { code: 'fi', name: 'Finland' },
-    { code: 'ie', name: 'Ireland' },
-    { code: 'pt', name: 'Portugal' },
-    { code: 'pl', name: 'Poland' },
-    { code: 'gr', name: 'Greece' },
-    { code: 'cz', name: 'Czechia' },
-    { code: 'nz', name: 'New Zealand' },
-    { code: 'br', name: 'Brazil' },
-    { code: 'mx', name: 'Mexico' },
-    { code: 'ar', name: 'Argentina' },
-    { code: 'cl', name: 'Chile' },
-    { code: 'kr', name: 'South Korea' },
-    { code: 'sg', name: 'Singapore' },
-    { code: 'in', name: 'India' },
-    { code: 'za', name: 'South Africa' },
-    { code: 'ae', name: 'United Arab Emirates' },
-    { code: 'tr', name: 'Turkey' },
-    { code: 'is', name: 'Iceland' },
-    { code: 'hr', name: 'Croatia' },
-    { code: 'hu', name: 'Hungary' },
-    { code: 'th', name: 'Thailand' },
-    { code: 'vn', name: 'Vietnam' },
-    { code: 'id', name: 'Indonesia' },
-    { code: 'my', name: 'Malaysia' },
-    { code: 'ph', name: 'Philippines' },
-    { code: 'eg', name: 'Egypt' },
-    { code: 'il', name: 'Israel' },
+  const conditionFields = [
+    { value: 'country_code', label: 'Country' },
+    { value: 'state', label: 'State or region' },
+    { value: 'city', label: 'City' },
   ];
+
+  const conditionExamples: Record<string, string> = {
+    state: 'e.g. California',
+    city: 'e.g. New York',
+  };
 
   async function openIsoGuide() {
     try {
@@ -102,31 +70,19 @@
   ];
 
   function addRule() {
-    const newRule: LocationRule = {
-      comment: 'Custom location rule',
-      condition: { country_code: 'us' },
-      format: '{city}, {state}',
-    };
-    const defIdx = rules.findIndex((r) => r.condition === 'Default');
-    if (defIdx !== -1) {
-      rules = [...rules.slice(0, defIdx), newRule, ...rules.slice(defIdx)];
-    } else {
-      rules = [...rules, newRule];
-    }
+    insertRule({ comment: '', condition: { country_code: '' }, format: '' });
   }
 
   function addExampleSuggestion() {
-    const exampleRule: LocationRule = {
+    insertRule({
       comment: 'United States — city + state',
       condition: { country_code: 'us' },
       format: '{city}, {state}',
-    };
-    const defIdx = rules.findIndex((r) => r.condition === 'Default');
-    if (defIdx !== -1) {
-      rules = [...rules.slice(0, defIdx), exampleRule, ...rules.slice(defIdx)];
-    } else {
-      rules = [...rules, exampleRule];
-    }
+    });
+  }
+
+  function insertRule(rule: LocationRule) {
+    rules = [...matchRules, rule, defaultRule];
   }
 
   function removeRule(globalIndex: number) {
@@ -152,23 +108,17 @@
     return Object.values(cond)[0] || '';
   }
 
-  function updateCondition(idx: number, field: string, value: string) {
-    const target = matchRules[idx];
-    if (!target) return;
-    target.condition = { [field]: value.toLowerCase().trim() };
-    rules = [...matchRules, defaultRule];
+  function updateRule(index: number, changes: Partial<LocationRule>) {
+    rules = rules.map((rule, ruleIndex) => ruleIndex === index ? { ...rule, ...changes } : rule);
   }
 
-  function insertTokenAt(ruleIdx: number, token: string) {
-    if (ruleIdx === -1) {
-      defaultRule.format += (defaultRule.format.length > 0 && !defaultRule.format.endsWith(' ') ? ' ' : '') + token;
-      rules = [...matchRules, defaultRule];
-    } else {
-      const r = matchRules[ruleIdx];
-      if (!r) return;
-      r.format += (r.format.length > 0 && !r.format.endsWith(' ') ? ' ' : '') + token;
-      rules = [...matchRules, defaultRule];
-    }
+  function updateCondition(index: number, field: string, value: string) {
+    updateRule(index, { condition: { [field]: value } });
+  }
+
+  function insertTokenAt(index: number, rule: LocationRule, token: string) {
+    const separator = rule.format.length > 0 && !rule.format.endsWith(' ') ? ' ' : '';
+    updateRule(index, { format: rule.format + separator + token });
   }
 
   // Live simulation helper
@@ -239,12 +189,19 @@
         </div>
       </div>
 
-      <!-- Datalist of Standard ISO Country Codes -->
-      <datalist id="iso-country-codes">
-        {#each ISO_COUNTRIES as c}
-          <option value={c.code}>{c.code.toUpperCase()} — {c.name}</option>
-        {/each}
-      </datalist>
+      {#if $processingSettingsSaveStatus === 'cached' || $processingSettingsSaveStatus === 'error'}
+        <div class="save-status">
+          <p role="status">
+            {$processingSettingsSaveStatus === 'cached'
+              ? 'Changes are cached. The settings file update is pending.'
+              : 'Could not read or save settings.'}
+          </p>
+          <button type="button" class="btn btn-secondary btn-sm"
+            on:click={() => window.dispatchEvent(new Event('retry-processing-settings'))}>
+            Retry save
+          </button>
+        </div>
+      {/if}
 
       <!-- Single Clear Suggestion if no custom rules exist -->
       {#if matchRules.length === 0}
@@ -312,38 +269,49 @@
             <!-- Condition Controls Row -->
             <div class="condition-row">
               <span class="cond-prefix">If</span>
-              <select
-                class="input-select select-field"
-                value={field}
-                on:change={(e) => updateCondition(idx, e.currentTarget.value, val)}
-              >
-                <option value="country_code">country_code</option>
-                <option value="country">country</option>
-                <option value="state">state</option>
-                <option value="city">city</option>
-              </select>
+              <div class="select-field">
+                <FilterSelect
+                  label={`Rule ${idx + 1} match field`}
+                  options={conditionFields}
+                  value={field === 'country' ? 'country_code' : field}
+                  onValueChange={(nextField) => updateCondition(globalIdx, nextField, '')}
+                />
+              </div>
 
               <span class="cond-op">equals</span>
 
-              <input
-                type="text"
-                class="input-text input-val tabular-nums"
-                list={field === 'country_code' ? 'iso-country-codes' : undefined}
-                value={val}
-                placeholder={field === 'country_code'
-                  ? 'e.g. us, gb, ca'
-                  : field === 'city'
-                  ? 'e.g. New York, London'
-                  : field === 'state'
-                  ? 'e.g. California, Ontario'
-                  : 'e.g. United States'}
-                on:input={(e) => updateCondition(idx, field, e.currentTarget.value)}
-              />
+              {#if field === 'country_code' || field === 'country'}
+                <div class="country-value">
+                  <CountryCodePicker
+                    value={field === 'country_code' ? val.toUpperCase() : ''}
+                    legacyName={field === 'country' ? val : ''}
+                    label={`Rule ${idx + 1} country`}
+                    onChange={(code) => updateCondition(globalIdx, 'country_code', code)}
+                  />
+                </div>
+              {:else}
+                <input
+                  type="text"
+                  class="input-text input-val"
+                  aria-label={`Rule ${idx + 1} match value`}
+                  autocomplete="off"
+                  spellcheck={false}
+                  value={val}
+                  placeholder={conditionExamples[field]}
+                  on:input={(e) => updateCondition(globalIdx, field, e.currentTarget.value)}
+                  on:blur={(e) => {
+                    const trimmed = e.currentTarget.value.trim();
+                    if (trimmed !== e.currentTarget.value) updateCondition(globalIdx, field, trimmed);
+                  }}
+                />
+              {/if}
 
               <input
                 type="text"
                 class="input-text input-comment"
-                bind:value={rule.comment}
+                aria-label={`Rule ${idx + 1} description`}
+                value={rule.comment}
+                on:input={(e) => updateRule(globalIdx, { comment: e.currentTarget.value })}
                 placeholder="Description (optional)"
               />
             </div>
@@ -356,7 +324,8 @@
                   id="format-{idx}"
                   type="text"
                   class="input-text input-format tabular-nums"
-                  bind:value={rule.format}
+                  value={rule.format}
+                  on:input={(e) => updateRule(globalIdx, { format: e.currentTarget.value })}
                   placeholder="{'{city}, {state}'}"
                 />
               </div>
@@ -369,7 +338,7 @@
                     type="button"
                     class="token-pill"
                     title="{tok.desc}"
-                    on:click={() => insertTokenAt(idx, tok.label)}
+                    on:click={() => insertTokenAt(globalIdx, rule, tok.label)}
                   >
                     {tok.label}
                   </button>
@@ -403,7 +372,8 @@
                 id="format-default"
                 type="text"
                 class="input-text input-format tabular-nums"
-                bind:value={defaultRule.format}
+                value={defaultRule.format}
+                on:input={(e) => updateRule(rules.indexOf(defaultRule), { format: e.currentTarget.value })}
                 placeholder="{'{city}, {country}'}"
               />
             </div>
@@ -415,7 +385,7 @@
                   type="button"
                   class="token-pill"
                   title="{tok.desc}"
-                  on:click={() => insertTokenAt(-1, tok.label)}
+                  on:click={() => insertTokenAt(rules.indexOf(defaultRule), defaultRule, tok.label)}
                 >
                   {tok.label}
                 </button>
@@ -709,17 +679,37 @@
     font-weight: 500;
   }
 
-  .select-field {
-    padding: 4px 8px;
+  .save-status {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    color: var(--text-secondary);
     font-size: 12px;
-    background: #14141a;
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-sm);
+  }
+
+  .save-status p {
+    margin: 0;
+  }
+
+  .save-status [role="status"] {
     color: var(--text-main);
+    font-weight: 600;
+  }
+
+  .select-field {
+    flex: 0 1 145px;
+  }
+
+  .country-value {
+    flex: 1 1 195px;
+    min-width: 0;
   }
 
   .input-val {
-    width: 90px;
+    flex: 1 1 135px;
+    min-width: 0;
+    min-height: 36px;
     padding: 4px 8px;
     font-size: 12px;
     background: #14141a;

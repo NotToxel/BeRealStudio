@@ -1,12 +1,10 @@
 <script lang="ts">
-  import { tick, onMount } from 'svelte';
+  import { tick } from 'svelte';
   import { getSafeImageSrc, getMediaDataUrl, globalPerspective, globalAudioSettings, showMemoryDebugBadges } from '$lib/memoriesStore';
   import Play from 'lucide-svelte/icons/play';
   import Pause from 'lucide-svelte/icons/pause';
-  import Repeat from 'lucide-svelte/icons/repeat';
   import Film from 'lucide-svelte/icons/film';
-  import Move from 'lucide-svelte/icons/move';
-  import PictureInPicture from 'lucide-svelte/icons/picture-in-picture';
+  import InsetCycleIcon from './InsetCycleIcon.svelte';
   import Camera from 'lucide-svelte/icons/camera';
   import User from 'lucide-svelte/icons/circle-user';
   import Plus from 'lucide-svelte/icons/plus';
@@ -14,7 +12,7 @@
   import RotateCcw from 'lucide-svelte/icons/rotate-ccw';
   import VolumeIcon from '../common/VolumeIcon.svelte';
   import PhotoPreview from './PhotoPreview.svelte';
-  import { getPhotoEdits, savedPhotoEdits, activePhotoArchive } from '$lib/photoEdits';
+  import { defaultPhotoEdits, getPhotoEdits, savedPhotoEdits, activePhotoArchive, photoEditKey, rememberViewerCameraSwap, rememberViewerInsetCorner, viewerCameraSwaps, viewerInsetCorners } from '$lib/photoEdits';
 
   export let primaryAspect: number | undefined = undefined;
   export let primarySrc: string | undefined = undefined;
@@ -26,7 +24,12 @@
   export let dayNumberOverlay: string = '';
   export let badgeText: string = '';
   export let size: 'sm' | 'md' | 'lg' = 'md';
+  export let fillTile = false;
+  export let previewMaxSize: number | undefined = undefined;
   export let allowPreviewSwap: boolean = true;
+  export let separatePhotoInset = false;
+  export let showSwapTooltip = true;
+  export let onPreviewClick: (() => void) | undefined = undefined;
   export let forceSwapped: boolean | undefined = undefined;
   export let isLate: boolean | undefined = undefined;
   export let lateDuration: string | undefined = undefined;
@@ -36,11 +39,8 @@
   export let debugInfo: string | undefined = undefined;
   export let showDebugBadge: boolean | undefined = undefined;
 
-  // Local user toggle override; if null, defaults to $globalPerspective
-  let localSwappedOverride: boolean | null = null;
-  $: swapped = forceSwapped !== undefined
-    ? forceSwapped
-    : (localSwappedOverride !== null ? localSwappedOverride : $globalPerspective === 'secondary');
+  $: viewerKey = primarySrc ? photoEditKey(primarySrc, $activePhotoArchive) : undefined;
+  $: swapped = forceSwapped ?? (!!secondarySrc && ((viewerKey ? $viewerCameraSwaps[viewerKey] : undefined) ?? ($globalPerspective === 'secondary')));
 
   let isPlayingBts = false;
   let isBtsMuted = true;
@@ -57,16 +57,23 @@
   let primaryError = false;
   let secondaryError = false;
 
-  // PIP position: 4 corner presets or free percentage (x, y in %)
-  type PipCorner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+  const corners = ['top-left', 'top-right', 'bottom-right', 'bottom-left'] as const;
+  type PipCorner = typeof corners[number];
   let pipCorner: PipCorner = 'top-left';
   let measuredAspect: number | undefined;
-  $: edits = $savedPhotoEdits && $activePhotoArchive && primarySrc ? getPhotoEdits(primarySrc) : { primaryRotation: 0, secondaryRotation: 0, frame: 'auto' as const };
-  $: if (primarySrc && $savedPhotoEdits) pipCorner = getPhotoEdits(primarySrc).pipCorner || 'top-left';
+  $: edits = $savedPhotoEdits && $activePhotoArchive && primarySrc ? getPhotoEdits(primarySrc) : defaultPhotoEdits;
+  $: pipCorner = (viewerKey ? $viewerInsetCorners[viewerKey] : undefined) ?? edits.pipCorner ?? 'top-left';
+  function moveInset(corner: PipCorner) {
+    if (primarySrc) rememberViewerInsetCorner(primarySrc, $activePhotoArchive, corner);
+  }
   $: isPhotoPair = !isBaseVideo && !isPipVideo;
   $: photoMode = isPhotoPair && !isPlayingBts;
   $: photoSwapped = swapped && !!secondarySrc;
-  $: displayEdits = photoSwapped ? { ...edits, primaryRotation: edits.secondaryRotation, secondaryRotation: edits.primaryRotation, pipCorner } : { ...edits, pipCorner };
+  $: displayEdits = {
+    primaryRotation: photoSwapped ? edits.secondaryRotation : edits.primaryRotation,
+    secondaryRotation: photoSwapped ? edits.primaryRotation : edits.secondaryRotation,
+    frame: edits.frame,
+  };
   $: sourceAspect = photoSwapped ? undefined : primaryAspect;
   $: expectedPhotoAspect = displayEdits.frame === 'portrait' ? 3 / 4
     : displayEdits.frame === 'landscape' ? 4 / 3
@@ -81,22 +88,24 @@
     measuredAspect = undefined;
   }
   $: photoAspect = measuredAspect ?? expectedPhotoAspect ?? 3 / 4;
-  let isDragging = false;
-  let dragStartX = 0;
-  let dragStartY = 0;
-  let pipPosX = 10; // px
-  let pipPosY = 10; // px
   let containerEl: HTMLElement | null = null;
-  let hasMovedCustom = false;
+  let pipWrapper: HTMLElement;
+  let insetDrag: { id: number; x: number; y: number; left: number; top: number; width: number; height: number; insetWidth: number; insetHeight: number } | undefined;
+  let dragPosition: { x: number; y: number } | undefined;
+  let suppressInsetClick = false;
 
-  let dragInitialClientX = 0;
-  let dragInitialClientY = 0;
-  let wasDragged = false;
+  function nearestCorner(position: NonNullable<typeof dragPosition>, bounds: NonNullable<typeof insetDrag>): PipCorner {
+    const vertical = position.y + bounds.insetHeight / 2 < bounds.height / 2 ? 'top' : 'bottom';
+    const horizontal = position.x + bounds.insetWidth / 2 < bounds.width / 2 ? 'left' : 'right';
+    return `${vertical}-${horizontal}`;
+  }
+
+  $: snapCorner = insetDrag && dragPosition ? nearestCorner(dragPosition, insetDrag) : undefined;
 
   function toggleSwap(e?: Event) {
-    if ((!interactive && !allowPreviewSwap) || isDragging || wasDragged) return;
+    if ((!interactive && !allowPreviewSwap) || forceSwapped !== undefined || !primarySrc || !secondarySrc) return;
     e?.stopPropagation();
-    localSwappedOverride = !swapped;
+    rememberViewerCameraSwap(primarySrc, $activePhotoArchive, !swapped);
   }
 
   function toggleVideoMute(e: MouseEvent) {
@@ -161,116 +170,50 @@
     secondaryError = true;
   }
 
-  // Drag & Move PIP handler with 4-Corner Snap & GPU-accelerated transforms
-  let cachedContainerW = 0;
-  let cachedContainerH = 0;
-  let cachedPipW = 0;
-  let cachedPipH = 0;
-  let rafId: number | null = null;
-
-  function startPipDrag(e: MouseEvent | TouchEvent) {
-    if (!interactive || size !== 'lg' || !containerEl) return;
-    e.stopPropagation();
-    isDragging = true;
-    wasDragged = false;
-
-    const clientX = 'touches' in e ? e.touches[0].clientX : e.clientX;
-    const clientY = 'touches' in e ? e.touches[0].clientY : e.clientY;
-    dragInitialClientX = clientX;
-    dragInitialClientY = clientY;
-
-    // Cache container and PIP element dimensions once at start of drag
-    const cRect = containerEl.getBoundingClientRect();
-    cachedContainerW = cRect.width;
-    cachedContainerH = cRect.height;
-    cachedPipW = cRect.width * (328 / 1080);
-    cachedPipH = cachedPipW * (436 / 328);
-
-    const pipEl = containerEl.querySelector('.pip-frame-wrapper') as HTMLElement;
-    if (pipEl) {
-      const pRect = pipEl.getBoundingClientRect();
-      pipPosX = pRect.left - cRect.left;
-      pipPosY = pRect.top - cRect.top;
-      hasMovedCustom = true;
-    }
-
-    dragStartX = clientX - pipPosX;
-    dragStartY = clientY - pipPosY;
-
-    window.addEventListener('mousemove', onPipDragMove, { passive: true });
-    window.addEventListener('mouseup', onPipDragEnd);
-    window.addEventListener('touchmove', onPipDragMove, { passive: true });
-    window.addEventListener('touchend', onPipDragEnd);
+  function startPipDrag(event: PointerEvent) {
+    suppressInsetClick = false;
+    if (!interactive || size !== 'lg' || !containerEl || !event.isPrimary || event.button !== 0) return;
+    const frame = containerEl.getBoundingClientRect();
+    const inset = pipWrapper.getBoundingClientRect();
+    insetDrag = {
+      id: event.pointerId, x: event.clientX, y: event.clientY,
+      left: inset.left - frame.left, top: inset.top - frame.top,
+      width: frame.width, height: frame.height, insetWidth: inset.width, insetHeight: inset.height,
+    };
+    (event.currentTarget as HTMLButtonElement).setPointerCapture(event.pointerId);
   }
 
-  function onPipDragMove(e: MouseEvent | TouchEvent) {
-    if (!isDragging) return;
-    const clientX = 'touches' in e ? e.touches[0].clientX : e.clientX;
-    const clientY = 'touches' in e ? e.touches[0].clientY : e.clientY;
-
-    if (Math.hypot(clientX - dragInitialClientX, clientY - dragInitialClientY) > 4) {
-      wasDragged = true;
-    }
-
-    let newX = clientX - dragStartX;
-    let newY = clientY - dragStartY;
-
-    // Constrain inside container bounds with 6px margin using cached dimensions
-    newX = Math.max(6, Math.min(newX, cachedContainerW - cachedPipW - 6));
-    newY = Math.max(6, Math.min(newY, cachedContainerH - cachedPipH - 6));
-
-    if (rafId) cancelAnimationFrame(rafId);
-    rafId = requestAnimationFrame(() => {
-      pipPosX = newX;
-      pipPosY = newY;
-    });
+  function movePipDrag(event: PointerEvent) {
+    if (insetDrag?.id !== event.pointerId) return;
+    const dx = event.clientX - insetDrag.x;
+    const dy = event.clientY - insetDrag.y;
+    if (!dragPosition && Math.hypot(dx, dy) < 5) return;
+    dragPosition = {
+      x: Math.max(0, Math.min(insetDrag.width - insetDrag.insetWidth, insetDrag.left + dx)),
+      y: Math.max(0, Math.min(insetDrag.height - insetDrag.insetHeight, insetDrag.top + dy)),
+    };
   }
 
-  function onPipDragEnd() {
-    if (!isDragging) return;
-    isDragging = false;
-    if (rafId) cancelAnimationFrame(rafId);
-
-    window.removeEventListener('mousemove', onPipDragMove);
-    window.removeEventListener('mouseup', onPipDragEnd);
-    window.removeEventListener('touchmove', onPipDragMove);
-    window.removeEventListener('touchend', onPipDragEnd);
-
-    // If dragged, calculate nearest of the 4 corners and snap to it
-    if (wasDragged && cachedContainerW > 0) {
-      const centerX = pipPosX + cachedPipW / 2;
-      const centerY = pipPosY + cachedPipH / 2;
-
-      const isLeft = centerX < cachedContainerW / 2;
-      const isTop = centerY < cachedContainerH / 2;
-
-      if (isTop && isLeft) {
-        pipCorner = 'top-left';
-      } else if (isTop && !isLeft) {
-        pipCorner = 'top-right';
-      } else if (!isTop && isLeft) {
-        pipCorner = 'bottom-left';
-      } else {
-        pipCorner = 'bottom-right';
-      }
-
-      // Smoothly transition from custom drag position to snapped corner
-      hasMovedCustom = false;
-
-      // Reset wasDragged after event loop cycle to prevent firing click handler
-      setTimeout(() => {
-        wasDragged = false;
-      }, 50);
+  function finishPipDrag(event: PointerEvent) {
+    if (insetDrag?.id !== event.pointerId) return;
+    if (event.type === 'pointerup') movePipDrag(event);
+    if (dragPosition) {
+      suppressInsetClick = true;
+      if (event.type === 'pointerup') moveInset(nearestCorner(dragPosition, insetDrag));
     }
+    insetDrag = undefined;
+    dragPosition = undefined;
   }
 
-  function cycleCorner(e: MouseEvent) {
+  function clickPip(event: MouseEvent) {
+    event.stopPropagation();
+    if (!suppressInsetClick || event.detail === 0) toggleSwap(event);
+  }
+
+  function cycleCorner(event: MouseEvent) {
     if (!interactive) return;
-    e.stopPropagation();
-    const corners: PipCorner[] = ['top-left', 'top-right', 'bottom-right', 'bottom-left'];
-    const nextIdx = (corners.indexOf(pipCorner) + 1) % corners.length;
-    pipCorner = corners[nextIdx];
-    hasMovedCustom = false;
+    event.stopPropagation();
+    moveInset(corners[(corners.indexOf(pipCorner) + 1) % corners.length]);
   }
 
   function isMediaVideo(src?: string): boolean {
@@ -285,6 +228,7 @@
   let baseVideoEl: HTMLVideoElement | null = null;
   let pipVideoEl: HTMLVideoElement | null = null;
   let isHovered = false;
+  let isHoverPlayback = false;
   let isPlaying = false;
   let currentTime = 0;
   let duration = 0;
@@ -292,24 +236,27 @@
   let playbackTrackEl: HTMLElement | null = null;
 
   $: hasVideoContent = isBaseVideo || isPipVideo || isPlayingBts;
+  $: if (!$globalAudioSettings.autoplayOnHover && isHoverPlayback) pauseVideo();
 
   function handleMouseEnter() {
     isHovered = true;
-    if (size !== 'lg' && !isPlaying) {
+    if (size !== 'lg' && $globalAudioSettings.autoplayOnHover && (isBaseVideo || isPipVideo) && !isPlaying && !isPlayingBts) {
+      isHoverPlayback = true;
       playVideo();
     }
   }
 
   function handleMouseLeave() {
     isHovered = false;
-    if (size !== 'lg') {
+    if (isHoverPlayback && !isSeeking) {
       pauseVideo();
     }
   }
 
   function handleCanvasClick(e: MouseEvent) {
+    onPreviewClick?.();
     if (size === 'lg' && e.detail === 1) firstCanvasClick = e.timeStamp;
-    if (hasVideoContent && size === 'lg' && zoomLevel <= 1.01 && !wasDragged) {
+    if (hasVideoContent && size === 'lg' && zoomLevel <= 1.01) {
       togglePlayPause(e);
     }
   }
@@ -335,6 +282,7 @@
   }
 
   function pauseVideo() {
+    isHoverPlayback = false;
     isPlaying = false;
     if (baseVideoEl) baseVideoEl.pause();
     if (pipVideoEl) pipVideoEl.pause();
@@ -379,7 +327,7 @@
 
   function handleLoadedMetadata(e: Event) {
     const el = e.currentTarget as HTMLVideoElement;
-    if (el && el.duration) {
+    if (el.duration && (el !== pipVideoEl || !baseVideoEl)) {
       duration = el.duration;
     }
   }
@@ -407,9 +355,7 @@
     try {
       (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
     } catch {}
-    if (isPlaying) {
-      playVideo();
-    }
+    if (isHoverPlayback && !isHovered) pauseVideo();
   }
 
   function seekToPoint(e: PointerEvent | MouseEvent) {
@@ -438,8 +384,10 @@
   $: smallPipImage = swapped ? resolvedPrimary : resolvedSecondary;
   $: safeBtsSrc = getSafeImageSrc(btsSrc);
 
-  $: isBaseVideo = (isVideo || isMediaVideo(largeImage));
-  $: isPipVideo = isMediaVideo(smallPipImage);
+  $: primaryIsVideo = isVideo || isMediaVideo(primarySrc) || isMediaVideo(resolvedPrimary);
+  $: secondaryIsVideo = isMediaVideo(secondarySrc) || isMediaVideo(resolvedSecondary);
+  $: isBaseVideo = swapped ? secondaryIsVideo : primaryIsVideo;
+  $: isPipVideo = swapped ? primaryIsVideo : secondaryIsVideo;
 
   // Native Platform Zoom & Pan Engine
   let zoomLevel = 1.0;
@@ -453,7 +401,8 @@
   let firstCanvasClick = -Infinity;
   let animateZoom = false;
   $: mediaTransform = zoomLevel > 1.01 ? `translate3d(${panX}px, ${panY}px, 0) scale(${zoomLevel})` : undefined;
-  $: showFrameActions = interactive && size === 'lg' && !!(btsSrc || (photoMode && secondarySrc));
+  $: showInsetAction = !!secondarySrc && !isPlayingBts;
+  $: showFrameActions = interactive && size === 'lg' && !!(btsSrc || showInsetAction);
 
   // Reset zoom on media or perspective switch
   $: {
@@ -607,8 +556,9 @@
   bind:this={containerEl}
   class="bereal-frame-container size-{size}"
   class:interactive
+  class:fill-tile={fillTile}
   class:is-hovered={isHovered}
-  style:aspect-ratio={isPhotoPair ? photoAspect : undefined}
+  style:aspect-ratio={isPhotoPair && !fillTile ? photoAspect : undefined}
   on:mouseenter={handleMouseEnter}
   on:mouseleave={handleMouseLeave}
   role="region"
@@ -669,7 +619,7 @@
         <track kind="captions" />
       </video>
     {:else if photoMode && primarySrc}
-      <PhotoPreview primaryPath={(photoSwapped ? secondarySrc : primarySrc) || primarySrc} secondaryPath={secondarySrc ? (photoSwapped ? primarySrc : secondarySrc) : undefined} edits={displayEdits} native={false} maxSize={size === 'lg' ? 900 : size === 'md' ? 400 : 200} {alt} expectedAspect={expectedPhotoAspect} separateInset={size === 'lg'} {mediaTransform} {animateZoom} onInsetClick={interactive || allowPreviewSwap ? toggleSwap : undefined} onInsetMove={interactive ? (corner) => pipCorner = corner : undefined} on:dimensions={(event) => measuredAspect = event.detail.width / event.detail.height} />
+      <PhotoPreview primaryPath={(photoSwapped ? secondarySrc : primarySrc) || primarySrc} secondaryPath={secondarySrc ? (photoSwapped ? primarySrc : secondarySrc) : undefined} edits={displayEdits} corner={pipCorner} native={false} maxSize={previewMaxSize ?? (size === 'lg' ? 900 : size === 'md' ? 400 : 200)} fill={fillTile} crop={fillTile} {alt} expectedAspect={expectedPhotoAspect} separateInset={separatePhotoInset || fillTile || size === 'lg' || interactive} {showSwapTooltip} {mediaTransform} {animateZoom} onInsetClick={interactive || allowPreviewSwap ? toggleSwap : undefined} onInsetMove={interactive ? moveInset : undefined} on:dimensions={(event) => measuredAspect = event.detail.width / event.detail.height} />
     {:else if largeImage}
       <img
         src={largeImage}
@@ -690,32 +640,16 @@
   <!-- Inset & Floating UI Overlays (Direct children of frame container, invariant to canvas zoom/pan) -->
 
     <!-- Video indicator badge when paused -->
-    {#if (isBaseVideo || isPipVideo) && !isPlaying && !isPlayingBts}
+    {#if size !== 'lg' && (isBaseVideo || isPipVideo) && !isPlaying && !isPlayingBts}
       <button
         type="button"
         class="video-indicator-badge"
         on:click={togglePlayPause}
-        title={size === 'lg' ? 'Click to play video' : 'Hover to play preview'}
+        title="Play video preview"
         aria-label="Play video"
       >
-        <Play size={size === 'lg' ? 12 : 10} class="fill-current text-white" />
+        <Play size={10} class="fill-current text-white" />
       </button>
-    {/if}
-
-    <!-- Video Audio Mute/Unmute Icon Button when hovered -->
-    {#if (isBaseVideo || isPipVideo) && isHovered && !isPlayingBts}
-      <div class="video-audio-cluster">
-        <button
-          type="button"
-          class="video-audio-pill"
-          class:is-muted={isVideoMuted}
-          on:click={toggleVideoMute}
-          title={isVideoMuted ? 'Unmute Video Audio' : 'Mute Video Audio'}
-          aria-label="Toggle video audio"
-        >
-          <VolumeIcon muted={isVideoMuted} size={12} />
-        </button>
-      </div>
     {/if}
 
     <!-- Day Number Overlay (Memories Grid & Calendar cards) -->
@@ -769,9 +703,9 @@
     <!-- Formal Memory Timing & Metadata Inspector Badge (Hidden behind $showMemoryDebugBadges flag) -->
     {#if (showDebugBadge ?? $showMemoryDebugBadges) && (isLate !== undefined || debugInfo || rawJson)}
       <div class="post-dev-debug-badge">
-        <div class="debug-badge-inner {isLate ? 'is-late' : 'is-ontime'}">
+        <div class="debug-badge-inner" class:is-late={isLate ?? false}>
           <span class="status-dot"></span>
-          <span class="debug-text">{isLate ? `LATE ${lateDuration ? '• ' + lateDuration : ''}` : 'ON TIME'}</span>
+          <span class="debug-text">{isLate ? lateDuration || 'Late' : 'Timing'}</span>
           {#if takenAt}
             <span class="debug-time">{takenAt.slice(11, 16)}</span>
           {/if}
@@ -780,9 +714,7 @@
         <!-- Rich Diagnostics Tooltip Popover on Hover -->
         <div class="debug-popover-card">
           <div class="popover-header">
-            <span class="popover-badge {isLate ? 'badge-late' : 'badge-ontime'}">
-              {isLate ? '⚠️ Late Submission' : '✓ On-Time Delivery'}
-            </span>
+            {#if isLate}<span class="popover-badge badge-late">Late submission</span>{/if}
             {#if takenAt}
               <span class="popover-time tabular-nums">{takenAt.slice(11, 19)} UTC</span>
             {/if}
@@ -806,23 +738,32 @@
 
     <!-- Small Inset PIP (Selfie / Secondary camera) - Hidden during BTS playback -->
     {#if smallPipImage && !isPlayingBts && !photoMode}
+      {#if snapCorner}
+        {#each corners as target}
+          <span class="pip-frame-wrapper snap-target corner-{target}" class:active={target === snapCorner} aria-hidden="true"></span>
+        {/each}
+      {/if}
       <div
+        bind:this={pipWrapper}
         class="pip-frame-wrapper corner-{pipCorner}"
-        class:is-custom-pos={hasMovedCustom}
-        class:is-dragging={isDragging}
-        style={hasMovedCustom ? `transform: translate3d(${pipPosX}px, ${pipPosY}px, 0); top: 0; left: 0; right: auto; bottom: auto; will-change: transform;` : ''}
+        class:dragging={!!dragPosition}
+        style:left={dragPosition ? `${dragPosition.x}px` : undefined}
+        style:top={dragPosition ? `${dragPosition.y}px` : undefined}
       >
-        <div
+        <button
+          type="button"
           class="pip-frame"
-          class:pip-dragging={isDragging}
-          role="button"
-          tabindex="0"
-          on:click={toggleSwap}
-          on:keydown={(e) => (e.key === 'Enter' || e.key === ' ') && toggleSwap(e)}
-          on:mousedown={startPipDrag}
-          on:touchstart={startPipDrag}
-          title={size === 'lg' ? "Click to swap cameras • Drag to move" : "Click to swap cameras"}
-          aria-label={size === 'lg' ? "Selfie camera inset — Click to swap, drag to move" : "Selfie camera inset — Click to swap"}
+          class:draggable={interactive && size === 'lg'}
+          class:dragging={!!dragPosition}
+          disabled={forceSwapped !== undefined || (!interactive && !allowPreviewSwap)}
+          on:click={clickPip}
+          on:pointerdown={startPipDrag}
+          on:pointermove={movePipDrag}
+          on:pointerup={finishPipDrag}
+          on:pointercancel={finishPipDrag}
+          on:lostpointercapture={finishPipDrag}
+          title={showSwapTooltip ? (interactive && size === 'lg' ? 'Click to swap cameras • Drag to move' : 'Click to swap cameras') : undefined}
+          aria-label={interactive && size === 'lg' ? 'Swap cameras or drag inset to move' : 'Swap cameras'}
         >
           {#if (swapped ? primaryError : secondaryError)}
             <div class="pip-glass-placeholder" title="Camera view unavailable">
@@ -837,6 +778,8 @@
               muted
               playsinline
               preload="metadata"
+              on:loadedmetadata={handleLoadedMetadata}
+              on:timeupdate={handleTimeUpdate}
             >
               <track kind="captions" />
             </video>
@@ -851,30 +794,14 @@
             />
           {/if}
 
-          {#if interactive}
-            <div class="pip-overlay-tools">
-              <div class="pip-tool-icon swap-icon" title="Swap camera perspectives">
-                <Repeat size={10} />
-              </div>
-              <button
-                type="button"
-                class="pip-tool-icon move-icon"
-                on:click|stopPropagation={cycleCorner}
-                title="Move to next corner"
-                aria-label="Move to next corner"
-              >
-                <Move size={10} />
-              </button>
-            </div>
-          {/if}
-        </div>
+        </button>
       </div>
     {/if}
 
     {#if btsSrc && interactive && size !== 'lg'}
       <div
         class="bts-controls-cluster"
-        class:pos-left={pipCorner === 'bottom-right' && !hasMovedCustom}
+        class:pos-left={pipCorner === 'bottom-right'}
       >
         {@render btsControls()}
       </div>
@@ -885,15 +812,15 @@
         class="frame-actions"
         class:above-playback={hasVideoContent || !!btsSrc}
       >
-        {#if photoMode && secondarySrc}
+        {#if showInsetAction}
           <button
             type="button"
-            class="photo-corner-control"
+            class="inset-corner-control"
             on:click={cycleCorner}
             title="Move inset to next corner"
             aria-label="Move inset to next corner"
           >
-            <PictureInPicture size={16} />
+            <InsetCycleIcon />
           </button>
         {/if}
         {#if btsSrc}
@@ -903,10 +830,10 @@
     {/if}
 
     <!-- Video Playback Control Bar with Interactive Scrubber, Play/Pause, Scrubber, Timestamp, and Audio -->
-    {#if hasVideoContent && (size === 'lg' || isHovered || isPlaying)}
+    {#if hasVideoContent && (size === 'lg' || isPlayingBts || isPlaying || isSeeking)}
       <div
         class="video-playback-controls-bar"
-        class:is-active={isHovered || isPlaying || isSeeking || size === 'lg'}
+        class:is-active={isHovered || !isPlaying || isSeeking}
       >
         <!-- Play / Pause Button -->
         <button
@@ -938,6 +865,7 @@
           on:pointermove={handleScrubberPointerMove}
           on:pointerup={handleScrubberPointerUp}
           on:pointercancel={handleScrubberPointerUp}
+          on:lostpointercapture={handleScrubberPointerUp}
         >
           <div class="progress-rail-bg"></div>
           <div
@@ -1067,7 +995,7 @@
     bottom: 48px;
   }
 
-  .photo-corner-control {
+  .inset-corner-control {
     display: grid;
     place-items: center;
     width: 32px;
@@ -1080,7 +1008,7 @@
     cursor: pointer;
   }
 
-  .photo-corner-control:hover {
+  .inset-corner-control:hover {
     border-color: var(--border-focus);
   }
 
@@ -1111,6 +1039,8 @@
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
   }
 
+  .bereal-frame-container.fill-tile { height: 100%; }
+
   .bereal-frame-container.size-md {
     border-radius: 16px;
   }
@@ -1140,6 +1070,8 @@
     object-fit: cover;
     display: block;
   }
+
+  .base-video { pointer-events: none; }
 
   .media-placeholder {
     width: 100%;
@@ -1328,16 +1260,7 @@
     box-shadow: 0 0 6px #ef4444;
   }
 
-  .debug-badge-inner.is-ontime {
-    background: rgba(6, 22, 16, 0.85);
-    border: 1px solid rgba(52, 211, 153, 0.5);
-    color: #6ee7b7;
-  }
 
-  .debug-badge-inner.is-ontime .status-dot {
-    background: #10b981;
-    box-shadow: 0 0 6px #10b981;
-  }
 
   .debug-time {
     font-variant-numeric: tabular-nums;
@@ -1395,11 +1318,6 @@
     border: 1px solid rgba(239, 68, 68, 0.3);
   }
 
-  .badge-ontime {
-    background: rgba(16, 185, 129, 0.15);
-    color: #34d399;
-    border: 1px solid rgba(16, 185, 129, 0.3);
-  }
 
   .popover-time {
     font-size: 10px;
@@ -1475,53 +1393,57 @@
     transform: scale(1.12);
   }
 
-  .size-lg .video-indicator-badge {
-    width: 36px;
-    height: 36px;
-    bottom: 14px;
-    right: 14px;
-  }
-
   /* Native 1080x1440 export: inset (30, 30), 328x436. */
   .pip-frame-wrapper {
     position: absolute;
     width: 30.37037%;
     aspect-ratio: 82 / 109;
     z-index: 25;
-    transition: top 0.22s cubic-bezier(0.16, 1, 0.3, 1), left 0.22s cubic-bezier(0.16, 1, 0.3, 1), right 0.22s cubic-bezier(0.16, 1, 0.3, 1), bottom 0.22s cubic-bezier(0.16, 1, 0.3, 1), transform 0.22s cubic-bezier(0.16, 1, 0.3, 1);
   }
 
-  .pip-frame-wrapper.is-dragging,
-  .pip-frame-wrapper.is-custom-pos {
-    transition: none !important;
+  .pip-frame-wrapper.snap-target {
+    z-index: 24;
+    box-sizing: border-box;
+    border: 1px dashed rgb(255 255 255 / 75%);
+    border-radius: 8px;
+    background: rgb(0 0 0 / 22%);
+    pointer-events: none;
   }
 
-  .pip-frame-wrapper.corner-top-left {
-    top: 2.08333%;
-    left: 2.77778%;
+  .snap-target.active {
+    border: 2px solid white;
+    background: rgb(255 255 255 / 22%);
   }
 
+  .pip-frame-wrapper.corner-top-left,
   .pip-frame-wrapper.corner-top-right {
     top: 2.08333%;
-    right: 2.77778%;
-    left: auto;
   }
 
-  .pip-frame-wrapper.corner-bottom-left {
-    bottom: 2.08333%;
-    left: 2.77778%;
-    top: auto;
-  }
-
+  .pip-frame-wrapper.corner-bottom-left,
   .pip-frame-wrapper.corner-bottom-right {
-    bottom: 2.08333%;
-    right: 2.77778%;
-    top: auto;
-    left: auto;
+    top: calc(97.91667% - 40.37037cqw);
+  }
+
+  .pip-frame-wrapper.corner-top-left,
+  .pip-frame-wrapper.corner-bottom-left {
+    left: 2.77778%;
+  }
+
+  .pip-frame-wrapper.corner-top-right,
+  .pip-frame-wrapper.corner-bottom-right {
+    left: 66.85185%;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .pip-frame-wrapper:not(.dragging, .snap-target) {
+      transition: left 180ms cubic-bezier(0.16, 1, 0.3, 1), top 180ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
   }
 
   .pip-frame {
     position: relative;
+    display: block;
     width: 100%;
     height: 100%;
     overflow: hidden;
@@ -1531,7 +1453,6 @@
     border: max(0.5px, 0.37037cqw) solid #000000;
     border-radius: 10.06% / 7.57%;
     box-shadow: none;
-    transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.2s ease;
   }
 
   .pip-glass-placeholder {
@@ -1543,16 +1464,10 @@
     background: radial-gradient(circle at center, #1e1e2c 0%, #0d0d14 100%);
   }
 
-  .pip-frame:hover {
-    transform: scale(1.05);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.95);
-  }
-
-  .pip-frame.pip-dragging {
-    cursor: grabbing;
-    transform: scale(1.08);
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.95);
-  }
+  .pip-frame:not(:disabled) { cursor: pointer; }
+  .pip-frame.draggable { cursor: grab; touch-action: none; }
+  .pip-frame.dragging { cursor: grabbing; }
+  .pip-frame:focus-visible { outline: 2px solid var(--status-info); outline-offset: 2px; }
 
   .pip-image {
     width: 100%;
@@ -1560,82 +1475,6 @@
     object-fit: cover;
     display: block;
     pointer-events: none;
-  }
-
-  .pip-overlay-tools {
-    position: absolute;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.25);
-    display: flex;
-    justify-content: space-between;
-    padding: 4px;
-    opacity: 0;
-    transition: opacity 0.15s ease;
-    pointer-events: auto;
-  }
-
-  .pip-frame:hover .pip-overlay-tools {
-    opacity: 1;
-  }
-
-  .pip-tool-icon {
-    width: 20px;
-    height: 20px;
-    border-radius: 50%;
-    background: rgba(0, 0, 0, 0.75);
-    backdrop-filter: blur(4px);
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: #ffffff;
-    cursor: pointer;
-    padding: 0;
-    transition: transform 0.15s ease, background 0.15s ease;
-  }
-
-  .pip-tool-icon:hover {
-    background: #ffe600;
-    color: #000000;
-    transform: scale(1.15);
-  }
-
-  /* Video Audio Controls Cluster */
-  .video-audio-cluster {
-    position: absolute;
-    bottom: 10px;
-    left: 10px;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    z-index: 30;
-    animation: fadeIn 0.15s ease-out;
-  }
-
-  .video-audio-pill {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 24px;
-    height: 24px;
-    border-radius: 50%;
-    background: rgba(0, 0, 0, 0.75);
-    backdrop-filter: blur(10px);
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    color: #ffffff;
-    cursor: pointer;
-    padding: 0;
-    transition: all 0.2s ease;
-  }
-
-  .video-audio-pill:hover {
-    background: rgba(255, 255, 255, 0.2);
-    transform: scale(1.1);
-  }
-
-  .video-audio-pill.is-muted {
-    color: #f87171;
-    border-color: rgba(248, 113, 113, 0.4);
   }
 
   /* BTS Play Trigger & Audio Controls Cluster */
@@ -1728,11 +1567,14 @@
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.8);
     opacity: 0;
     pointer-events: none;
-    transition: opacity 0.2s ease, transform 0.2s ease;
     z-index: 32;
   }
 
-  .bereal-frame-container:hover .video-playback-controls-bar,
+  @media (prefers-reduced-motion: no-preference) {
+    .video-playback-controls-bar { transition: opacity 0.2s ease; }
+  }
+
+  .bereal-frame-container:has(:global(:focus-visible)) .video-playback-controls-bar,
   .video-playback-controls-bar.is-active {
     opacity: 1;
     pointer-events: auto;

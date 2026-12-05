@@ -14,6 +14,7 @@ import { explorerData, calendarCurrentMonth, memoriesLoadError, isLoadingMemorie
 import type { ArchiveInfo, MonthCount, ActiveJob, ActivityRecord, ExplorerMemory } from './types';
 
 export const isDev = import.meta.env.DEV;
+export const demoRecapInputFolder = 'C:\\Users\\Developer\\Downloads\\BeReal_Photos\\combined';
 
 export function isDemoExplicitlyRequested(): boolean {
   if (typeof window === 'undefined') return false;
@@ -130,7 +131,7 @@ export function loadDemoRecapper() {
 
   recapperConfig.update((cfg) => ({
     ...cfg,
-    inputFolder: 'C:\\Users\\Developer\\Downloads\\BeReal_Photos\\combined',
+    inputFolder: demoRecapInputFolder,
     outputPath: 'C:\\Users\\Developer\\Videos\\BeReal_2024_Recap.mp4',
     musicPath: 'C:\\Users\\Developer\\Music\\Summer_Memories_2024.mp3',
     fps: 30,

@@ -52,12 +52,15 @@
       chunkObserver = undefined;
     }
     chunkObserver ??= new IntersectionObserver((entries) => {
+      let changed = false;
       for (const entry of entries) {
         const element = entry.target as HTMLElement;
+        if (entry.isIntersecting === visibleChunks.has(element)) continue;
         if (entry.isIntersecting) visibleChunks.add(element);
         else visibleChunks.delete(element);
+        changed = true;
       }
-      visibleChunks = new Set(visibleChunks);
+      if (changed) visibleChunks = new Set(visibleChunks);
     }, { root, rootMargin: '600px 0px' });
     chunkObserver.observe(node);
     return {
@@ -75,8 +78,11 @@
   let activeScrubMonth = '';
   let activeScrubKey = '';
   let isDraggingScrubber = false;
+  let dragFraction = 0;
+  let dragMonthIndex: number | null = null;
   let scrollThumbTopPercent = 4;
   $: activeScrubIndex = Math.max(0, monthGroups.findIndex((group) => group.key === activeScrubKey));
+  $: scrubberIndex = dragMonthIndex ?? activeScrubIndex;
 
   interface MonthGroup {
     key: string;
@@ -235,15 +241,19 @@
     let nextFrac = 0;
     const vRect = scrollContainer.getBoundingClientRect();
 
-    for (let i = 0; i < monthGroups.length; i++) {
-      const el = document.getElementById(`month-group-${monthGroups[i].key}`);
-      if (!el) continue;
-      const elRect = el.getBoundingClientRect();
-      const realTop = elRect.top - vRect.top;
-      if (realTop <= 50) {
-        activeIdx = i;
+    // The month sections are laid out in order. Find the current header
+    // without measuring every month we have already scrolled past.
+    let low = 0;
+    let high = monthGroups.length - 1;
+    while (low <= high) {
+      const middle = Math.floor((low + high) / 2);
+      const section = document.getElementById(`month-group-${monthGroups[middle].key}`);
+      if (!section) return;
+      if (section.getBoundingClientRect().top - vRect.top <= 50) {
+        activeIdx = middle;
+        low = middle + 1;
       } else {
-        break;
+        high = middle - 1;
       }
     }
 
@@ -282,14 +292,17 @@
     }
   }
 
-  function scrubToMonth(index: number, behavior: 'auto' | 'smooth' = 'auto') {
+  function scrubToMonth(index: number, behavior: 'instant' | 'smooth' = 'instant') {
     const targetIndex = Math.max(0, Math.min(monthGroups.length - 1, index));
     const targetGroup = monthGroups[targetIndex];
     if (!targetGroup) return;
 
-    if (behavior === 'auto') {
+    if (behavior === 'instant') {
       activeScrubMonth = targetGroup.title;
       activeScrubKey = targetGroup.key;
+      scrollThumbTopPercent = monthGroups.length > 1
+        ? 4 + 92 * targetIndex / (monthGroups.length - 1)
+        : 50;
     }
 
     document.getElementById(`month-group-${targetGroup.key}`)
@@ -298,7 +311,7 @@
 
   function jumpToMonth(index: number) {
     const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    scrubToMonth(index, reduceMotion ? 'auto' : 'smooth');
+    scrubToMonth(index, reduceMotion ? 'instant' : 'smooth');
   }
 
   function handleTrackKeyDown(e: KeyboardEvent) {
@@ -318,28 +331,39 @@
   }
 
   let dragStartY = 0;
+  let dragStartFraction = 0;
+  let dragTravel = 0;
 
   function handleThumbPointerDown(e: PointerEvent) {
     if (e.button !== 0 || !e.isPrimary || !scrubberTrackEl || !scrollContainer) return;
     if (!(e.target instanceof HTMLElement) || !e.target.closest('.timeline-scrubber-thumb')) return;
+    dragTravel = scrubberTrackEl.getBoundingClientRect().height * 0.92;
+    if (!dragTravel) return;
     e.preventDefault();
     scrubberTrackEl.focus({ preventScroll: true });
     scrubberTrackEl.setPointerCapture(e.pointerId);
     dragStartY = e.clientY;
+    dragStartFraction = (scrollThumbTopPercent - 4) / 92;
+    dragFraction = dragStartFraction;
     isDraggingScrubber = true;
   }
 
   function handleTrackPointerMove(e: PointerEvent) {
-    if (!isDraggingScrubber || !e.isPrimary || !scrubberTrackEl || !scrollContainer) return;
-    if (Math.abs(e.clientY - dragStartY) <= 3) return;
-    const rect = scrubberTrackEl.getBoundingClientRect();
-    if (!rect.height) return;
-    const fraction = ((e.clientY - rect.top) / rect.height - 0.04) / 0.92;
-    scrubToMonth(Math.round(fraction * (monthGroups.length - 1)));
+    if (!isDraggingScrubber || !e.isPrimary) return;
+    const distance = e.clientY - dragStartY;
+    if (dragMonthIndex === null && Math.abs(distance) <= 3) return;
+    dragFraction = Math.max(0, Math.min(1, dragStartFraction + distance / dragTravel));
+    dragMonthIndex = Math.round(dragFraction * (monthGroups.length - 1));
   }
 
   function handleTrackPointerUp(e: PointerEvent) {
-    if (e.isPrimary) isDraggingScrubber = false;
+    if (!isDraggingScrubber || !e.isPrimary) return;
+    if (e.type === 'pointerup') {
+      handleTrackPointerMove(e);
+      if (dragMonthIndex !== null) scrubToMonth(dragMonthIndex);
+    }
+    isDraggingScrubber = false;
+    dragMonthIndex = null;
   }
 
   function handleTrackWheel(e: WheelEvent) {
@@ -405,6 +429,7 @@
                 class:some-selected={group.memories.some(m => $selectedMemoryIds.has(m.id)) && !group.memories.every(m => $selectedMemoryIds.has(m.id))}
                 on:click|stopPropagation={() => toggleMonthSelection(group.key, group.memories)}
                 title="Select all memories in {group.title}"
+                aria-pressed={group.memories.every(m => $selectedMemoryIds.has(m.id)) ? true : group.memories.some(m => $selectedMemoryIds.has(m.id)) ? 'mixed' : false}
               >
                 <div class="month-check-box">
                   {#if group.memories.every(m => $selectedMemoryIds.has(m.id))}
@@ -466,6 +491,7 @@
                     on:click|stopPropagation={(e) => handleCheckboxClick(memory.id, e)}
                     title={$selectedMemoryIds.has(memory.id) ? "Deselect photo (Shift-click to range deselect)" : "Select photo (Shift-click to range select)"}
                     aria-label={$selectedMemoryIds.has(memory.id) ? "Deselect photo" : "Select photo"}
+                    aria-pressed={$selectedMemoryIds.has(memory.id)}
                   >
                     {#if $selectedMemoryIds.has(memory.id)}
                       <Check size={12} strokeWidth={3} />
@@ -491,9 +517,9 @@
                     size="md"
                     interactive={false}
                     allowPreviewSwap={true}
-                    isLate={memory.isLate}
-                    lateDuration={memory.lateDuration}
-                    lateExact={memory.lateExact}
+                    isLate={isLateFirst}
+                    lateDuration={isLateFirst ? memory.lateDuration : undefined}
+                    lateExact={isLateFirst ? memory.lateExact : undefined}
                     takenAt={memory.takenAt}
                     rawJson={memory.rawJson}
                     debugInfo={memory.debugInfo}
@@ -520,9 +546,11 @@
                           <Clock size={11} class="text-sky-400" />
                           <span class="tooltip-time-val">{memory.timeFormatted || 'Unknown time'}</span>
                         </div>
-                        <div class="tooltip-subtag" class:is-late={isLateFirst} class:is-ontime={!isLateFirst}>
-                          {isLateFirst ? (memory.lateExact || memory.lateDuration || 'Late') : (!isFirst ? 'Bonus BeReal' : 'On Time')}
-                        </div>
+                        {#if isLateFirst || !isFirst}
+                          <div class="tooltip-subtag" class:is-late={isLateFirst}>
+                            {isLateFirst ? (memory.lateExact || memory.lateDuration || 'Late') : 'Bonus BeReal'}
+                          </div>
+                        {/if}
                         <div class="tooltip-tip-arrow"></div>
                       </div>
                     </div>
@@ -572,6 +600,11 @@
                   </div>
                 </div>
               {/each}
+              {:else}
+                <!-- Paint the reserved slots before the observer mounts the photo cards. -->
+                {#each chunk as memory (memory.id)}
+                  <div class="grid-card-placeholder" aria-hidden="true"></div>
+                {/each}
               {/if}
               </div>
             {/each}
@@ -592,8 +625,8 @@
         aria-orientation="vertical"
         aria-valuemin={1}
         aria-valuemax={monthGroups.length}
-        aria-valuenow={activeScrubIndex + 1}
-        aria-valuetext={activeScrubMonth || monthGroups[0].title}
+        aria-valuenow={Math.min(scrubberIndex + 1, monthGroups.length)}
+        aria-valuetext={monthGroups[scrubberIndex]?.title ?? activeScrubMonth}
         on:keydown={handleTrackKeyDown}
         on:pointerdown={handleThumbPointerDown}
         on:pointermove={handleTrackPointerMove}
@@ -607,8 +640,15 @@
         <!-- Dynamic Drag Thumb Indicator -->
         <div
           class="timeline-scrubber-thumb"
-          style:top="{scrollThumbTopPercent}%"
-        ></div>
+          style:top="{isDraggingScrubber ? 4 + dragFraction * 92 : scrollThumbTopPercent}%"
+        >
+          {#if isDraggingScrubber && monthGroups[scrubberIndex]}
+            <span class="month-hover-tooltip" aria-hidden="true">
+              <span class="month-tooltip-title">{monthGroups[scrubberIndex].title}</span>
+              <span class="tooltip-arrow"></span>
+            </span>
+          {/if}
+        </div>
 
         {#each monthGroups as group, index (group.key)}
           {#if group.key !== (activeScrubKey || monthGroups[0].key)}
@@ -725,6 +765,12 @@
     width: 100%;
   }
 
+  .grid-card-placeholder {
+    margin-bottom: var(--metadata-height);
+    border-radius: 16px;
+    background: var(--bg-card-hover);
+  }
+
   .grid-card-wrap {
     --selection-accent: color-mix(in srgb, var(--accent-yellow) 45%, white);
     position: relative;
@@ -815,6 +861,7 @@
   }
 
   .grid-card-wrap:hover .card-select-checkbox,
+  .card-select-checkbox:focus-visible,
   .card-select-checkbox.force-visible,
   .card-select-checkbox.is-checked {
     opacity: 1;
@@ -893,6 +940,7 @@
   }
 
   .month-section-header:hover .month-select-btn,
+  .month-select-btn:focus-visible,
   .month-select-btn:hover {
     opacity: 1;
     background: rgba(255, 255, 255, 0.08);
@@ -1103,12 +1151,6 @@
     font-weight: 700;
     padding: 1px 6px;
     border-radius: 999px;
-  }
-
-  .tooltip-subtag.is-ontime {
-    background: rgba(16, 185, 129, 0.15);
-    color: #34d399;
-    border: 1px solid rgba(16, 185, 129, 0.3);
   }
 
   .tooltip-subtag.is-late {
@@ -1359,7 +1401,8 @@
     z-index: 100;
   }
 
-  .timeline-scrubber-track:not(.is-dragging) .timeline-month-dot:hover .month-hover-tooltip {
+  .timeline-scrubber-track:not(.is-dragging) .timeline-month-dot:hover .month-hover-tooltip,
+  .timeline-scrubber-thumb .month-hover-tooltip {
     opacity: 1;
     transform: translateY(-50%) translateX(0) scale(1);
   }

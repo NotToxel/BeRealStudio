@@ -4,6 +4,7 @@
   import Loader2 from 'lucide-svelte/icons/loader-circle';
   import Circle from 'lucide-svelte/icons/circle';
 
+  export let feature: "toolkit" | "recapper" | undefined = undefined;
   export let stage: ProcessingStage = 'Scanning';
   export let current: number = 0;
   export let total: number = 0;
@@ -12,6 +13,8 @@
 
   function stageLabel(s: ProcessingStage): string {
     switch (s) {
+      case 'Starting': return 'Starting';
+      case 'Publishing': return 'Saving output';
       case 'Extracting': return 'Extracting Archive';
       case 'Scanning': return 'Scanning Archive';
       case 'Parsing': return 'Parsing Posts JSON';
@@ -29,7 +32,7 @@
   }
 
   // Detect pipeline mode based on stage
-  $: isRecapper = ['LoadingAudio', 'Geocoding', 'RenderingFrames', 'EncodingVideo'].includes(stage);
+  $: isRecapper = feature ? feature === 'recapper' : ['LoadingAudio', 'Geocoding', 'RenderingFrames', 'EncodingVideo'].includes(stage);
 
   interface StageDef {
     id: string;
@@ -40,10 +43,10 @@
 
   $: stages = isRecapper
     ? [
-        { id: 'audio', name: 'Audio Analysis', startPct: 0, endPct: 10 },
-        { id: 'geo', name: 'Reverse Geocoding', startPct: 10, endPct: 25 },
-        { id: 'render', name: 'Multi-Core Rendering', startPct: 25, endPct: 75 },
-        { id: 'encode', name: 'GPU Video Encoding', startPct: 75, endPct: 100 },
+        { id: 'audio', name: 'Audio Analysis', startPct: 0, endPct: 8 },
+        { id: 'geo', name: 'Location Labels', startPct: 8, endPct: 20 },
+        { id: 'encode', name: 'Rendering & Encoding', startPct: 20, endPct: 99 },
+        { id: 'publish', name: 'Saving Output', startPct: 99, endPct: 100 },
       ]
     : [
         { id: 'scan', name: 'Archive Scan', startPct: 0, endPct: 10 },
@@ -64,7 +67,7 @@
   <div class="header">
     <div class="stage-info">
       <div class="title-row">
-        <span class="stage-name">{stageLabel(stage)}</span>
+        <span class="stage-name" role="status">{stageLabel(stage)}</span>
         <span class="badge badge-yellow stage-pill tabular-nums">{stage}</span>
       </div>
       {#if currentFile}
@@ -73,13 +76,14 @@
     </div>
     <div class="stats">
       {#if total > 0}
-        <span class="fraction">{current} / {total} items</span>
+        <span class="fraction">{current} / {total} {stage === "EncodingVideo" ? "frames" : "items"}</span>
       {/if}
-      <span class="percent tabular-nums">{percentage.toFixed(2)}%</span>
+      {#if total > 0}<span class="percent tabular-nums">{Math.min(100, percentage).toFixed(0)}%</span>{/if}
     </div>
   </div>
 
-  <div class="track">
+  <div class="track" role="progressbar" aria-label={stageLabel(stage)}
+    aria-valuenow={total > 0 ? Math.min(Math.max(percentage, 0), 100) : undefined}>
     <div class="fill" style="width: {Math.min(Math.max(percentage, 0), 100)}%;"></div>
   </div>
 

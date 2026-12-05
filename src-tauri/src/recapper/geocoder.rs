@@ -436,23 +436,33 @@ pub fn resolve_location(
     mode: &GeocodingMode,
     app: Option<&AppHandle>,
 ) -> String {
+    try_resolve_location(lat, lon, rules, mode, app).unwrap_or_default()
+}
+
+pub fn try_resolve_location(
+    lat: f64,
+    lon: f64,
+    rules: &[LocationRule],
+    mode: &GeocodingMode,
+    app: Option<&AppHandle>,
+) -> Result<String> {
     let key = cache_key(lat, lon);
     if let Ok(cache) = cache().lock() {
         if let Some(cached) = cache.get(&key) {
-            return cached.clone();
+            return Ok(cached.clone());
         }
     }
 
     let result = match mode {
-        GeocodingMode::Online => geocode_online(lat, lon, rules).unwrap_or_default(),
-        GeocodingMode::Offline => geocode_offline(lat, lon, rules, app).unwrap_or_default(),
-    };
+        GeocodingMode::Online => geocode_online(lat, lon, rules),
+        GeocodingMode::Offline => geocode_offline(lat, lon, rules, app),
+    }?;
 
     if let Ok(mut cache) = cache().lock() {
         cache.insert(key, result.clone());
     }
 
-    result
+    Ok(result)
 }
 
 /// Clear the geocode cache (e.g. when settings change).

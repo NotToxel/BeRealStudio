@@ -14,22 +14,30 @@ use crate::{
 
 #[tauri::command]
 pub async fn check_ffmpeg() -> Result<String, String> {
-    match detect_ffmpeg() {
-        Ok(path) => Ok(path.to_string_lossy().to_string()),
-        Err(e) => Err(e.to_string()),
-    }
+    tauri::async_runtime::spawn_blocking(|| {
+        detect_ffmpeg()
+            .map(|path| path.to_string_lossy().into_owned())
+            .map_err(|error| error.to_string())
+    }).await.map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
 pub async fn check_exiftool() -> Result<String, String> {
-    match crate::pipeline::exif_writer::detect_exiftool() {
-        Some(path) => Ok(path.to_string_lossy().to_string()),
-        None => Err("ExifTool not found in PATH or standard directories".into()),
-    }
+    tauri::async_runtime::spawn_blocking(|| {
+        crate::pipeline::exif_writer::detect_exiftool()
+            .map(|path| path.to_string_lossy().into_owned())
+            .ok_or_else(|| "ExifTool not found in PATH or standard directories".to_string())
+    }).await.map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
 pub async fn check_hardware_acceleration() -> Result<crate::pipeline::types::HardwareAccelerationInfo, String> {
+    tauri::async_runtime::spawn_blocking(probe_video_encoder)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+fn probe_video_encoder() -> crate::pipeline::types::HardwareAccelerationInfo {
     let parallel_threads = rayon::current_num_threads();
 
     let ffmpeg_res = detect_ffmpeg();
@@ -42,13 +50,13 @@ pub async fn check_hardware_acceleration() -> Result<crate::pipeline::types::Har
         Err(_) => ("FFmpeg not detected".to_string(), false),
     };
 
-    Ok(crate::pipeline::types::HardwareAccelerationInfo {
+    crate::pipeline::types::HardwareAccelerationInfo {
         gpu_name: if is_gpu { "NVIDIA GeForce / Hardware Accelerated GPU".to_string() } else { "Multi-Core CPU".to_string() },
         encoder_name,
         is_gpu_accelerated: is_gpu,
         cpu_cores: parallel_threads,
         parallel_threads,
-    })
+    }
 }
 
 #[tauri::command]
@@ -101,8 +109,10 @@ pub async fn delete_offline_geodb(app: AppHandle) -> Result<OfflineGeoDbStatus, 
 
 #[tauri::command]
 pub async fn analyze_audio(path: String, buckets: Option<usize>) -> Result<crate::recapper::audio::AudioAnalysis, String> {
-    let p = std::path::Path::new(&path);
-    crate::recapper::audio::analyze_audio(p, buckets.unwrap_or(120)).map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::recapper::audio::analyze_audio(std::path::Path::new(&path), buckets.unwrap_or(120))
+            .map_err(|error| error.to_string())
+    }).await.map_err(|error| error.to_string())?
 }
 
 #[tauri::command]

@@ -1,6 +1,6 @@
 import { navigation } from './navigation';
 import { get, writable } from 'svelte/store';
-import type { ExplorerMemory, PhotoEdits, PhotoInspection } from './types';
+import type { ExplorerMemory, PhotoEdits, PhotoInspection, PipCorner } from './types';
 
 export const defaultPhotoEdits: PhotoEdits = { primaryRotation: 0, secondaryRotation: 0, frame: 'auto' };
 export const activePhotoArchive = writable('');
@@ -17,6 +17,19 @@ export interface SavedPhotoEdit {
 export const mediaFilename = (path = '') => path.replace(/\\/g, '/').split('/').pop() || '';
 export const photoEditKey = (path: string, archive: string) => JSON.stringify([archive, mediaFilename(path)]);
 const key = photoEditKey;
+export const viewerInsetCorners = writable<Record<string, PipCorner>>({});
+export const viewerCameraSwaps = writable<Record<string, boolean>>({});
+
+export function rememberViewerCameraSwap(path: string, archive: string, swapped: boolean) {
+  const memoryKey = photoEditKey(path, archive);
+  viewerCameraSwaps.update(swaps => ({ ...swaps, [memoryKey]: swapped }));
+}
+
+export function rememberViewerInsetCorner(path: string, archive: string, corner: PipCorner) {
+  const memoryKey = photoEditKey(path, archive);
+  viewerInsetCorners.update(corners => corners[memoryKey] === corner ? corners : { ...corners, [memoryKey]: corner });
+}
+
 function load(): Record<string, SavedPhotoEdit> {
   if (typeof localStorage === 'undefined') return {};
   try {

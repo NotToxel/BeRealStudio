@@ -1,5 +1,6 @@
 <script lang="ts">
   import NavigationState from '$components/NavigationState.svelte';
+  import Toggle from '$components/Toggle.svelte';
   import { onDestroy, onMount, tick } from 'svelte';
   import { explorerData, isMemoryVideo, getSafeImageSrc } from '$lib/memoriesStore';
   import { scanPhotoOrientations, cancelOrientationScan, inspectPhotoPaths, isTauri, getOrientationModelStatus, downloadOrientationModel, onOrientationModelProgress } from '$lib/tauri';
@@ -415,8 +416,8 @@
         {/if}
         {#if cachedResults || scanSeconds}<small class="scan-timing">{cachedResults ? `${cachedResults.toLocaleString()} previous results reused` : 'Analysis complete'}{scanSeconds ? ` · ${scanSeconds.toFixed(1)}s` : ''}</small>{/if}
         {#if modelState === 'ready'}
-          <label class="check-label"><input type="checkbox" bind:checked={useContent} on:change={(event) => saveContentDetectionPreference(event.currentTarget.checked)} disabled={scanning} /> Analyze photo content</label>
-          <small>Private, on-device detection. Previous results are reused.</small>
+          <Toggle label="Analyze photo content" description="Private, on-device detection. Previous results are reused."
+            accentColor="cyan" bind:checked={useContent} onChange={saveContentDetectionPreference} disabled={scanning} />
         {:else if modelState === 'downloading'}
           <p role="status">Downloading detector… {downloadPercentage}%</p><progress aria-label="Detector download" max="100" value={downloadPercentage}></progress>
         {:else if modelState === 'missing'}
@@ -438,7 +439,7 @@
         <details class="filters-panel">
           <summary><SlidersHorizontal size={14} /> More filters <ChevronDown size={14} /></summary>
           <div class="filter-options">
-            <label class="check-label"><input type="checkbox" bind:checked={onlyCandidates} /> Possible matches only</label>
+            <Toggle label="Possible matches only" accentColor="cyan" bind:checked={onlyCandidates} />
             <div class="filter-field"><span>Camera</span><FilterSelect label="Camera filter" bind:value={cameraFilter} disabled={!onlyCandidates} options={[{ value: 'any', label: 'Either camera' }, { value: 'primary', label: 'Primary' }, { value: 'secondary', label: 'Secondary' }, { value: 'both', label: 'Both cameras' }]} /></div>
             <div class="filter-field"><span>Suggestion type</span><FilterSelect label="Suggestion type" bind:value={confidenceFilter} disabled={!onlyCandidates} options={[{ value: 'all', label: 'All suggestions' }, { value: 'strong', label: 'Strong rotations' }, { value: 'uncertain', label: 'Uncertain rotations' }]} /></div>
           </div>
@@ -547,7 +548,6 @@
   .download-button { font-size: 11px; }
   progress { width: 100%; height: 5px; accent-color: var(--status-info); border: 0; border-radius: 3px; }
   .scan-progress { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 11px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
-  .check-label { display: flex; gap: 7px; align-items: center; font-size: 12px; color: var(--text-main); } input[type='checkbox'] { accent-color: var(--status-info); }
   .review-filters { padding: 16px 18px 10px; flex-shrink: 0; }
   .result-count { font-size: 11px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
   .search-field { position: relative; display: flex; align-items: center; margin-top: 12px; } .search-field > :global(svg) { position: absolute; left: 9px; color: var(--text-secondary); pointer-events: none; }

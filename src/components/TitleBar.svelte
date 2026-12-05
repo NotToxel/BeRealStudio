@@ -7,7 +7,12 @@
   let unlistenResize: (() => void) | undefined;
 
   function getWindow() {
-    return isTauri() ? getCurrentWindow() : null;
+    if (!isTauri()) return null;
+    try {
+      return getCurrentWindow();
+    } catch {
+      return null;
+    }
   }
 
   async function checkMaximized() {

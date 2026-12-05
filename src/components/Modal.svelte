@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { dialogFocus } from "$lib/dialogFocus";
   import NavigationState from '$components/NavigationState.svelte';
   import { fade, scale } from 'svelte/transition';
 
@@ -28,6 +29,8 @@
   <div
     class="modal-backdrop"
     role="dialog"
+    use:dialogFocus
+    aria-label={title || "Dialog"}
     aria-modal="true"
     tabindex="-1"
     transition:fade={{ duration: 160 }}

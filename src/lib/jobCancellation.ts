@@ -19,7 +19,7 @@ export async function requestJobCancellation(jobId: string, deleteFiles: boolean
   cancellingJobs.update(jobs => new Set([...jobs, jobId]));
 
   try {
-    if (!await cancelJob(jobId, deleteFiles)) {
+    if (!await withDeadline(cancelJob(jobId, deleteFiles), 5000, "Cancellation was not confirmed.")) {
       throw new Error('The job may have already finished.');
     }
     return '';
@@ -28,4 +28,29 @@ export async function requestJobCancellation(jobId: string, deleteFiles: boolean
     console.warn('Cancellation request failed:', error);
     return 'Cancellation was not confirmed. The job may still be running.';
   }
+}
+
+export function listenWithDeadline(registration: Promise<() => void>): Promise<() => void> {
+  return new Promise((resolve, reject) => {
+    let expired = false;
+    const timer = setTimeout(() => {
+      expired = true;
+      reject(new Error('Could not connect to native progress updates. Try again.'));
+    }, 5000);
+    registration.then(unlisten => {
+      clearTimeout(timer);
+      if (expired) unlisten();
+      else resolve(unlisten);
+    }, error => {
+      clearTimeout(timer);
+      reject(error);
+    });
+  });
+}
+
+export function withDeadline<T>(operation: Promise<T>, milliseconds: number, message: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), milliseconds);
+    operation.then(resolve, reject).finally(() => clearTimeout(timer));
+  });
 }

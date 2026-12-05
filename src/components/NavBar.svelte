@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { preloadView } from "$lib/viewLoaders";
   import { goBack, goForward, navigationStatus } from '$lib/navigation';
   import ArrowLeft from 'lucide-svelte/icons/arrow-left';
   import ArrowRight from 'lucide-svelte/icons/arrow-right';
@@ -75,6 +76,8 @@
           class="core-nav-btn photos-btn"
           class:active={$currentView === 'toolkit-config'}
           aria-current={$currentView === 'toolkit-config' ? 'page' : undefined}
+          on:pointerenter={() => preloadView('toolkit-config')}
+          on:focus={() => preloadView('toolkit-config')}
           on:click={() => navigate('toolkit-config')}
           title="Photos"
         >
@@ -87,6 +90,8 @@
           class="core-nav-btn memories-btn"
           class:active={$currentView === 'memories'}
           aria-current={$currentView === 'memories' ? 'page' : undefined}
+          on:pointerenter={() => preloadView('memories')}
+          on:focus={() => preloadView('memories')}
           on:click={() => navigate('memories')}
           title="Memories Explorer"
         >
@@ -99,6 +104,8 @@
           class="core-nav-btn recap-btn"
           class:active={$currentView === 'recapper-config'}
           aria-current={$currentView === 'recapper-config' ? 'page' : undefined}
+          on:pointerenter={() => preloadView('recapper-config')}
+          on:focus={() => preloadView('recapper-config')}
           on:click={() => navigate('recapper-config')}
           title="Recap"
         >
@@ -172,6 +179,8 @@
           class="aux-nav-item"
           class:active={$currentView === 'activity'}
           aria-current={$currentView === 'activity' ? 'page' : undefined}
+          on:pointerenter={() => preloadView('activity')}
+          on:focus={() => preloadView('activity')}
           on:click={() => navigate('activity')}
           title="Activity & History"
         >
@@ -187,6 +196,8 @@
           class="aux-nav-item"
           class:active={$currentView === 'settings'}
           aria-current={$currentView === 'settings' ? 'page' : undefined}
+          on:pointerenter={() => preloadView('settings')}
+          on:focus={() => preloadView('settings')}
           on:click={() => navigate('settings')}
           title="Settings"
         >
@@ -199,6 +210,8 @@
           class="aux-nav-item"
           class:active={$currentView === 'about'}
           aria-current={$currentView === 'about' ? 'page' : undefined}
+          on:pointerenter={() => preloadView('about')}
+          on:focus={() => preloadView('about')}
           on:click={() => navigate('about')}
           title="About & Privacy"
         >
@@ -224,8 +237,6 @@
     align-items: center;
     gap: 12px;
     width: 100%;
-    max-width: 1480px;
-    margin-inline: auto;
     padding: 6px var(--workspace-gutter);
   }
 
@@ -317,7 +328,7 @@
 
   .photos-btn { --nav-accent: var(--accent-yellow); }
   .memories-btn { --nav-accent: #7dd3fc; }
-  .recap-btn { --nav-accent: #c4b5fd; }
+  .recap-btn { --nav-accent: var(--accent-recap); }
 
   .core-nav-btn.active {
     color: var(--nav-accent);

@@ -4,12 +4,48 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager, State};
+use serde::{Deserialize, Serialize};
 
 use crate::{
-    pipeline::types::ProcessingResult,
+    pipeline::types::{ProcessingResult, ProcessingStage, ProgressEvent},
     state::{AppState, Cancellation, ProgressEmitter},
 };
+
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InterruptedJob {
+    id: String,
+    feature: String,
+    destination: String,
+    #[serde(default)]
+    input: String,
+    staging: PathBuf,
+}
+
+fn journal_dir(app: &AppHandle) -> Result<PathBuf> {
+    Ok(app.path().app_local_data_dir()?.join("interrupted-jobs"))
+}
+
+#[tauri::command]
+pub fn list_interrupted_jobs(app: AppHandle, state: State<'_, AppState>) -> Result<Vec<InterruptedJob>, String> {
+    let dir = journal_dir(&app).map_err(|error| error.to_string())?;
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.to_string()),
+    };
+    let active = state.list_active_jobs();
+    Ok(entries.filter_map(|entry| {
+        let path = entry.ok()?.path();
+        let job: InterruptedJob = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+        if active.contains(&job.id) {
+            return None;
+        }
+        Some(job)
+    }).collect())
+}
 
 pub const CANCELLED: &str = "Job cancelled.";
 
@@ -19,6 +55,7 @@ pub async fn run(
     job_id: Option<String>,
     feature: &'static str,
     destination: String,
+    input: String,
     is_directory: bool,
     process: impl FnOnce(String, ProgressEmitter) -> Result<ProcessingResult> + Send + 'static,
 ) -> Result<ProcessingResult, String> {
@@ -34,7 +71,7 @@ pub async fn run(
         .map_err(|error| error.to_string());
     };
     let emitter = ProgressEmitter::with_job(
-        app,
+        app.clone(),
         logs,
         abort,
         state.register_job(&job_id),
@@ -46,30 +83,51 @@ pub async fn run(
 
     let joined = tauri::async_runtime::spawn_blocking(move || {
         let output = JobOutput::new(Path::new(&destination), is_directory)?;
-        let result = process(output.path.to_string_lossy().into_owned(), emitter);
-        // The worker has finished writing. Remove the job before publishing so
-        // a concurrent cancellation cannot change the publication decision.
-        let cancellation = worker_state.finish_job(&worker_id);
-        match cancellation {
-            Some(Cancellation::DiscardOutput) => output.discard()?,
-            Some(Cancellation::KeepOutput) if is_directory => {
-                let kept_files = count_output_files(&output.path)?;
-                output.publish()?;
-                if kept_files > 0 {
-                    anyhow::bail!("{CANCELLED} {kept_files}");
-                }
+        let journals = journal_dir(&app)?;
+        fs::create_dir_all(&journals).context("Could not prepare job recovery")?;
+        let journal_file = journals.join(output.directory.file_name().unwrap()).with_extension("json");
+        let recovery = InterruptedJob {
+            id: worker_id.clone(), feature: feature.into(), destination: destination.clone(),
+            input, staging: output.directory.clone(),
+        };
+        fs::write(&journal_file, serde_json::to_vec(&recovery)?)
+            .context("Could not record job recovery")?;
+        let staging = output.directory.clone();
+        let result = (|| {
+            let result = process(output.path.to_string_lossy().into_owned(), emitter.clone());
+            let cancellation = worker_state.seal_job(&worker_id);
+            if (cancellation.is_none() && result.is_ok()) || cancellation == Some(Cancellation::KeepOutput) {
+                emitter.emit_progress(&ProgressEvent {
+                    job_id: None, stage: ProcessingStage::Publishing, current: 0, total: 0,
+                    percentage: 99.0, current_file: None,
+                });
             }
-            Some(Cancellation::KeepOutput) => output.discard()?,
-            None if result.is_ok() => output.publish()?,
-            None => {}
+            match cancellation {
+                Some(Cancellation::DiscardOutput) => output.discard()?,
+                Some(Cancellation::KeepOutput) if is_directory => {
+                    let kept_files = count_output_files(&output.path)?;
+                    output.publish()?;
+                    if kept_files > 0 {
+                        anyhow::bail!("{CANCELLED} {kept_files}");
+                    }
+                }
+                Some(Cancellation::KeepOutput) => output.discard()?,
+                None if result.is_ok() => output.publish()?,
+                None => {}
+            }
+            if cancellation.is_some() {
+                anyhow::bail!(CANCELLED);
+            }
+            result.map(|mut result| {
+                result.output_path = destination;
+                result
+            })
+        })();
+        // Keep the journal when publication leaves recoverable files behind.
+        if staging.try_exists().is_ok_and(|exists| !exists) {
+            let _ = fs::remove_file(journal_file);
         }
-        if cancellation.is_some() {
-            anyhow::bail!(CANCELLED);
-        }
-        result.map(|mut result| {
-            result.output_path = destination;
-            result
-        })
+        result
     })
     .await;
 
@@ -99,15 +157,15 @@ fn count_output_files(path: &Path) -> std::io::Result<usize> {
     Ok(count)
 }
 
-struct JobOutput {
-    directory: PathBuf,
-    path: PathBuf,
+pub(crate) struct JobOutput {
+    pub(crate) directory: PathBuf,
+    pub(crate) path: PathBuf,
     destination: PathBuf,
     preserve: bool,
 }
 
 impl JobOutput {
-    fn new(destination: &Path, is_directory: bool) -> Result<Self> {
+    pub(crate) fn new(destination: &Path, is_directory: bool) -> Result<Self> {
         let name = destination
             .file_name()
             .context("Choose an output path with a final name")?;
@@ -136,7 +194,7 @@ impl JobOutput {
             .context("Could not remove the cancelled job's staged files")
     }
 
-    fn publish(mut self) -> Result<()> {
+    pub(crate) fn publish(mut self) -> Result<()> {
         if self
             .path
             .symlink_metadata()
@@ -145,10 +203,11 @@ impl JobOutput {
             return Ok(());
         }
         self.preserve = true;
-        publish_path(&self.path, &self.destination).with_context(|| {
+        let mut published = 0;
+        publish_path(&self.path, &self.destination, &mut published).with_context(|| {
             format!(
-                "Could not finish writing output. Remaining files are in {}",
-                self.directory.display()
+                "Could not finish writing output. Published {published} output entries to {} before the error. Remaining files are in {}",
+                self.destination.display(), self.directory.display()
             )
         })?;
         self.preserve = false;
@@ -164,20 +223,54 @@ impl Drop for JobOutput {
     }
 }
 
-fn publish_path(staged: &Path, destination: &Path) -> std::io::Result<()> {
+fn publish_path(staged: &Path, destination: &Path, published: &mut usize) -> std::io::Result<()> {
     if staged.is_dir() && destination.is_dir() {
         for entry in fs::read_dir(staged)? {
             let entry = entry?;
-            publish_path(&entry.path(), &destination.join(entry.file_name()))?;
+            publish_path(&entry.path(), &destination.join(entry.file_name()), published)?;
         }
         return Ok(());
     }
-    fs::rename(staged, destination)
+    fs::rename(staged, destination)?;
+    *published += 1;
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_or_cancelled_staged_zip_keeps_existing_destination() {
+        let root = std::env::temp_dir().join(format!("bereal-stage-test-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&root).unwrap();
+        let destination = root.join("memories.zip");
+        fs::write(&destination, b"existing archive").unwrap();
+
+        let staged = JobOutput::new(&destination, false).unwrap();
+        fs::write(&staged.path, b"partial archive").unwrap();
+        let staging = staged.directory.clone();
+        drop(staged);
+        assert_eq!(fs::read(&destination).unwrap(), b"existing archive");
+        assert!(!staging.exists());
+
+        let staged = JobOutput::new(&destination, false).unwrap();
+        fs::write(&staged.path, b"finished archive").unwrap();
+        staged.publish().unwrap();
+        assert_eq!(fs::read(&destination).unwrap(), b"finished archive");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn publishing_job_is_visible_but_cannot_be_cancelled() {
+        let state = AppState::new();
+        state.register_job("publishing");
+        assert!(state.seal_job("publishing").is_none());
+        assert_eq!(state.list_active_jobs(), vec!["publishing".to_string()]);
+        assert!(!state.cancel_job("publishing", Cancellation::DiscardOutput));
+        state.finish_job("publishing");
+        assert!(state.list_active_jobs().is_empty());
+    }
 
     #[test]
     fn cancelled_output_cannot_delete_existing_exports() {

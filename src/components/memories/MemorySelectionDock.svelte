@@ -10,6 +10,7 @@
     isBatchZipExport,
     isBatchTimezoneModalOpen,
     openBatchExport,
+    openExportModal,
     closeBatchExport,
     openBatchTimezone,
     closeBatchTimezone,
@@ -30,6 +31,10 @@
   $: isAllSelected = count > 0 && count === totalFiltered;
 
   function handleExportSelected() {
+    if ($selectedMemories.length === 1) {
+      openExportModal($selectedMemories[0]);
+      return;
+    }
     openBatchExport(false);
   }
 
@@ -95,7 +100,7 @@
       <!-- Set Timezone Override -->
       <button
         type="button"
-        class="dock-btn btn-secondary"
+        class="btn btn-secondary btn-sm dock-btn"
         on:click={handleSetTimezone}
         title="Set a fallback time zone for photos without a GPS-derived zone"
       >
@@ -106,7 +111,7 @@
       <!-- Export to ZIP -->
       <button
         type="button"
-        class="dock-btn btn-secondary"
+        class="btn btn-secondary btn-sm dock-btn"
         on:click={handleExportZip}
         title="Bundle selected memories into a single ZIP archive"
       >
@@ -117,20 +122,20 @@
       <!-- Create Recap Video -->
       <button
         type="button"
-        class="dock-btn btn-accent"
+        class="btn btn-secondary btn-sm dock-btn"
         on:click={handleCreateRecap}
         title="Export selected memories and launch Recap Video Studio"
       >
-        <Sparkles size={13} class="text-amber-300" />
+        <Sparkles size={13} class="text-violet-300" />
         <span>Recap Video</span>
       </button>
 
       <!-- Export Selected Photos -->
       <button
         type="button"
-        class="dock-btn btn-primary"
+        class="btn btn-accent-sky btn-sm dock-btn"
         on:click={handleExportSelected}
-        title="Export selected memories to folder with custom format and layout"
+        title={count === 1 ? 'Export this BeReal memory' : 'Export selected memories with custom formats and layouts'}
       >
         <Download size={13} />
         <span>Export…</span>
@@ -163,12 +168,13 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    padding: 6px 8px 6px 12px;
+    width: max-content;
+    padding: 8px 12px;
     background: rgba(14, 14, 20, 0.94);
     backdrop-filter: blur(24px);
     -webkit-backdrop-filter: blur(24px);
     border: 1px solid rgba(255, 255, 255, 0.16);
-    border-radius: 9999px;
+    border-radius: var(--radius-lg);
     box-shadow:
       0 16px 42px rgba(0, 0, 0, 0.8),
       0 0 0 1px rgba(255, 255, 255, 0.08),
@@ -274,69 +280,11 @@
     flex-shrink: 0;
   }
 
-  .dock-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 6px 12px;
-    border-radius: 9999px;
-    font-size: 11.5px;
-    font-weight: 600;
-    cursor: pointer;
-    transition: all 0.16s cubic-bezier(0.16, 1, 0.3, 1);
-    white-space: nowrap;
-    border: 1px solid transparent;
-    box-sizing: border-box;
-  }
-
-  .btn-secondary {
-    background: rgba(255, 255, 255, 0.08);
-    color: #f1f5f9;
-    border-color: rgba(255, 255, 255, 0.12);
-  }
-
-  .btn-secondary:hover {
-    background: rgba(255, 255, 255, 0.14);
-    border-color: rgba(255, 255, 255, 0.22);
-    transform: translateY(-1px);
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
-  }
-
-  .btn-accent {
-    background: linear-gradient(135deg, rgba(245, 158, 11, 0.2), rgba(217, 119, 6, 0.3));
-    color: #fde68a;
-    border-color: rgba(245, 158, 11, 0.4);
-  }
-
-  .btn-accent:hover {
-    background: linear-gradient(135deg, rgba(245, 158, 11, 0.3), rgba(217, 119, 6, 0.45));
-    border-color: rgba(245, 158, 11, 0.6);
-    color: #ffffff;
-    transform: translateY(-1px);
-    box-shadow: 0 4px 14px rgba(245, 158, 11, 0.25);
-  }
-
-  .btn-primary {
-    background: linear-gradient(135deg, #0284c7, #0ea5e9);
-    color: #ffffff;
-    border-color: rgba(56, 189, 248, 0.45);
-    box-shadow: 0 2px 8px rgba(14, 165, 233, 0.35);
-  }
-
-  .btn-primary:hover {
-    background: linear-gradient(135deg, #0369a1, #0284c7);
-    border-color: rgba(56, 189, 248, 0.7);
-    transform: translateY(-1px);
-    box-shadow: 0 4px 16px rgba(14, 165, 233, 0.5);
-  }
-
   /* Responsive 2-tier card layout on smaller windows */
   @media (max-width: 900px) {
     .selection-dock {
       flex-direction: column;
       align-items: stretch;
-      border-radius: 16px;
-      padding: 8px 12px;
       gap: 8px;
       bottom: 16px;
       width: min(520px, calc(100vw - 28px));
@@ -359,10 +307,8 @@
     }
 
     .dock-btn {
-      justify-content: center;
-      padding: 6px 8px;
+      padding-inline: 8px;
       font-size: 11px;
-      border-radius: 8px;
     }
   }
 

@@ -805,18 +805,16 @@
     width: 100%;
     height: 36px;
     padding: 0 34px 0 34px;
-    background: #09090d;
+    background: var(--bg-input);
     border: 1px solid var(--border-medium);
     border-radius: var(--radius-md);
-    color: #ffffff;
+    color: var(--text-main);
     font-size: 12.5px;
-    outline: none;
-    transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+    transition: border-color var(--transition-fast);
   }
 
   .search-input:focus {
-    border-color: #ffe600;
-    box-shadow: 0 0 0 2px rgba(255, 230, 0, 0.15);
+    border-color: var(--accent-yellow);
   }
 
   .clear-search-btn {

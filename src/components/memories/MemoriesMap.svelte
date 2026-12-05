@@ -5,7 +5,7 @@
   import type { GeoJSONSource, Marker } from 'maplibre-gl';
   import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
   import 'maplibre-gl/dist/maplibre-gl.css';
-  import { explorerFilter, filteredMemories, mapFocusMemory, getMediaDataUrl, getSafeImageSrc, openFeedAt } from '$lib/memoriesStore';
+  import { activeExplorerView, explorerFilter, filteredMemories, mapFocusMemory, getMediaDataUrl, getSafeImageSrc, openFeedAt } from '$lib/memoriesStore';
   import { getLocatedMemories, getMemoryCover, getMemoryPlaces, isInsideMapBounds, type LocatedMemory, type PlaceLevel } from '$lib/memoriesMap';
   import MapPin from 'lucide-svelte/icons/map-pin';
   import Layers from 'lucide-svelte/icons/layers';
@@ -13,6 +13,7 @@
   import X from 'lucide-svelte/icons/circle-x';
   import ChevronRight from 'lucide-svelte/icons/chevron-right';
   import MemoryMapThumbnail from './MemoryMapThumbnail.svelte';
+  import MapLoadStatus from './MapLoadStatus.svelte';
 
   type PointGroup = { key: string; items: LocatedMemory[]; latitude: number; longitude: number };
   const OFFLINE_STYLE: maplibregl.StyleSpecification = {
@@ -37,6 +38,7 @@
   let clusterMarkers = new Map<number, Marker>();
   let focusedMarker: Marker | null = null;
   let groupedPoints = new Map<string, PointGroup>();
+  let sourceItems: LocatedMemory[] | undefined;
   let visibleItems: LocatedMemory[] = [];
   let selectedGroup: PointGroup | null = null;
   let panelMode: 'nearby' | 'places' | 'group' = 'nearby';
@@ -44,10 +46,15 @@
   let panelOpen = true;
   let showTileSettings = false;
   let keyInput = '';
-  let tileKey = '';
   let tileError = '';
   let detailedMap = false;
   let mapReady = false;
+  let loadStage: 'renderer' | 'world' | 'locations' = 'renderer';
+  let mapError = '';
+  let startFrame = 0;
+  let startTimer: ReturnType<typeof setTimeout> | undefined;
+  let loadTimer: ReturnType<typeof setTimeout> | undefined;
+  let detailRequest: AbortController | undefined;
   let clusterEventsInstalled = false;
   let lastViewportUpdate = 0;
   let viewportFrame = 0;
@@ -67,7 +74,7 @@
 
   $: located = getLocatedMemories($filteredMemories);
   $: placeLevel = ($explorerFilter.selectedCountry === 'all' ? 'country' : $explorerFilter.selectedCity === 'all' ? 'city' : 'suburb') as PlaceLevel;
-  $: places = getMemoryPlaces(located, placeLevel);
+  $: places = panelOpen && panelMode === 'places' ? getMemoryPlaces(located, placeLevel) : [];
   $: unmappedCount = $filteredMemories.length - located.length;
   $: if (map && mapReady && located) updateSource();
   $: if (map && mapReady && $mapFocusMemory && $mapFocusMemory.id !== lastFocusedMemoryId) {
@@ -162,11 +169,11 @@
       map.on('mouseenter', 'memory-clusters', () => { if (map) map.getCanvas().style.cursor = 'pointer'; });
       map.on('mouseleave', 'memory-clusters', () => { if (map) map.getCanvas().style.cursor = ''; });
     }
-    updateViewport();
   }
 
   function updateSource() {
-    if (!map) return;
+    if (!map || sourceItems === located) return;
+    sourceItems = located;
     groupedPoints = makeGroups(located);
     if (lastFocusedMemoryId && !located.some((item) => item.memory.id === lastFocusedMemoryId)) {
       focusedMarker?.remove();
@@ -201,7 +208,7 @@
   }
 
   function queueViewportUpdate() {
-    if (viewportFrame) return;
+    if (!mapReady || viewportFrame) return;
     viewportFrame = requestAnimationFrame(() => {
       viewportFrame = 0;
       const now = performance.now();
@@ -212,7 +219,7 @@
   }
 
   function queueMarkerUpdate() {
-    if (markerFrame) return;
+    if (!mapReady || markerFrame) return;
     markerFrame = requestAnimationFrame(() => {
       markerFrame = 0;
       const now = performance.now();
@@ -277,14 +284,17 @@
   }
 
   async function openCluster(source: GeoJSONSource, id: number, coordinates: [number, number]) {
+    const instance = map;
+    if (!instance) return;
     try {
       const zoom = await source.getClusterExpansionZoom(id);
-      if (!map) return;
-      if (zoom <= 15 && map.getZoom() < 15) {
-        map.easeTo({ center: coordinates, zoom: Math.min(zoom, 16), offset: [mapPanelOffset(), 0], duration: 240 });
+      if (map !== instance) return;
+      if (zoom <= 15 && instance.getZoom() < 15) {
+        instance.easeTo({ center: coordinates, zoom: Math.min(zoom, 16), offset: [mapPanelOffset(), 0], duration: 240 });
         return;
       }
       const leaves = await source.getClusterLeaves(id, 10000, 0);
+      if (map !== instance) return;
       const items = leaves.flatMap((feature) => groupedPoints.get(String(feature.properties?.key ?? ''))?.items ?? []);
       if (items.length) selectGroup({ key: `cluster-${id}`, items, longitude: coordinates[0], latitude: coordinates[1] });
     } catch { /* Source can be replaced while the map is moving. */ }
@@ -410,28 +420,37 @@
 
   async function enableDetail() {
     if (!map) return;
+    const instance = map;
     const key = keyInput.trim();
     if (!key) { tileError = 'Enter a MapTiler API key to load detailed tiles.'; return; }
     tileError = '';
     const styleUrl = `https://api.maptiler.com/maps/streets-v4-dark/style.json?key=${encodeURIComponent(key)}`;
+    detailRequest?.abort();
+    const request = new AbortController();
+    detailRequest = request;
     try {
-      const response = await fetch(styleUrl);
+      const response = await fetch(styleUrl, { signal: request.signal });
       if (!response.ok) throw new Error(`MapTiler returned ${response.status}. Check the key and its usage limits.`);
+      if (request.signal.aborted || map !== instance) return;
       localStorage.setItem(KEY_STORAGE, key);
       localStorage.setItem(DETAIL_STORAGE, 'true');
-      tileKey = key;
-      map.setMaxZoom(MAP_MAX_ZOOM);
-      map.setStyle(styleUrl);
+      instance.setMaxZoom(MAP_MAX_ZOOM);
+      instance.setStyle(styleUrl);
       detailedMap = true;
       showTileSettings = false;
     } catch (error) {
-      tileError = error instanceof Error ? error.message : 'Could not load detailed map tiles.';
+      if (request.signal.aborted || map !== instance) return;
+      tileError = error instanceof Error && error.message.startsWith('MapTiler returned')
+        ? error.message : 'Could not load detailed map tiles.';
       showTileSettings = true;
+    } finally {
+      if (detailRequest === request) detailRequest = undefined;
     }
   }
 
   function useOfflineMap() {
     if (!map) return;
+    detailRequest?.abort();
     map.setStyle(OFFLINE_STYLE);
     map.setMaxZoom(MAP_MAX_ZOOM);
     localStorage.setItem(DETAIL_STORAGE, 'false');
@@ -439,54 +458,136 @@
     showTileSettings = false;
   }
 
-  onMount(() => {
-    maplibregl.setWorkerUrl(mapWorkerUrl);
-    try { keyInput = localStorage.getItem(KEY_STORAGE) || import.meta.env.VITE_MAPTILER_KEY || ''; } catch {}
-    map = new maplibregl.Map({ container, style: OFFLINE_STYLE, center: [0, 24], zoom: 1.7, minZoom: 1, maxZoom: MAP_MAX_ZOOM, attributionControl: false });
-    map.scrollZoom.setZoomRate(1 / 80);
-    map.scrollZoom.setWheelZoomRate(1 / 300);
-    map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-left');
-    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-left');
-    map.on('style.load', () => {
-      for (const marker of markers.values()) marker.remove();
-      markers.clear();
-      for (const marker of clusterMarkers.values()) marker.remove();
-      clusterMarkers.clear();
-      groupedPoints = makeGroups(located);
-      installLayers();
-      if (!mapReady) {
-        mapReady = true;
-        if (!$mapFocusMemory && !camera) setTimeout(() => { if (!camera) fitItems(located); }, 50);
-      }
-    });
-    map.on('move', queueViewportUpdate);
-    map.on('moveend', updateViewport);
-    map.on('moveend', () => {
-      if (!map) return;
-      const center = map.getCenter();
-      camera = { longitude: center.lng, latitude: center.lat, zoom: map.getZoom() };
-      appliedCamera = camera;
-    });
-    map.on('render', queueMarkerUpdate);
-    map.on('idle', renderMarkers);
-    resizeObserver = new ResizeObserver(() => map?.resize());
-    resizeObserver.observe(container);
-    if (keyInput && localStorage.getItem(DETAIL_STORAGE) === 'true') { enableDetail(); }
-  });
-
-  onDestroy(() => {
-    if (viewportFrame) cancelAnimationFrame(viewportFrame);
-    if (markerFrame) cancelAnimationFrame(markerFrame);
+  function disposeMap() {
+    cancelAnimationFrame(startFrame);
+    cancelAnimationFrame(viewportFrame);
+    cancelAnimationFrame(markerFrame);
+    startFrame = viewportFrame = markerFrame = 0;
+    clearTimeout(startTimer);
+    clearTimeout(loadTimer);
+    detailRequest?.abort();
     resizeObserver?.disconnect();
+    resizeObserver = undefined;
     for (const marker of markers.values()) marker.remove();
     markers.clear();
     for (const marker of clusterMarkers.values()) marker.remove();
     clusterMarkers.clear();
     focusedMarker?.remove();
     focusedMarker = null;
-    map?.remove();
+    lastFocusedMemoryId = null;
+    const instance = map;
     map = null;
+    mapReady = false;
+    clusterEventsInstalled = false;
+    sourceItems = undefined;
+    instance?.remove();
+    container?.replaceChildren();
+  }
+
+  function failMap(message: string) {
+    mapError = message;
+    disposeMap();
+  }
+
+  function initializeMap() {
+    loadStage = 'world';
+    let instance: maplibregl.Map;
+    try {
+      maplibregl.setWorkerUrl(mapWorkerUrl);
+      instance = new maplibregl.Map({
+        container, style: OFFLINE_STYLE,
+        center: camera ? [camera.longitude, camera.latitude] : [0, 24],
+        zoom: camera?.zoom ?? 1.7, minZoom: 1, maxZoom: MAP_MAX_ZOOM,
+        attributionControl: false,
+      });
+    } catch {
+      failMap('The graphics renderer could not start. You can retry the map or browse your memories.');
+      return;
+    }
+    map = instance;
+    appliedCamera = camera;
+    loadTimer = setTimeout(() => {
+      if (map === instance && !mapReady) failMap('The offline map did not finish loading. Retry to start it again.');
+    }, 15_000);
+
+    instance.on('error', (event) => {
+      const sourceId = 'sourceId' in event ? event.sourceId : undefined;
+      if (!mapReady || sourceId === 'countries' || sourceId === 'memories' || sourceId === 'memory-heat-data') {
+        queueMicrotask(() => {
+          if (map === instance) failMap('The map could not load its local geography or memory locations.');
+        });
+      }
+    });
+    instance.on('webglcontextlost', () => queueMicrotask(() => {
+      if (map === instance) failMap('The graphics renderer was interrupted. Retry to reopen the map.');
+    }));
+    instance.scrollZoom.setZoomRate(1 / 80);
+    instance.scrollZoom.setWheelZoomRate(1 / 300);
+    instance.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-left');
+    instance.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-left');
+    instance.on('sourcedata', (event) => {
+      if (!mapReady && event.sourceId === 'countries' && event.isSourceLoaded) loadStage = 'locations';
+    });
+    instance.on('style.load', () => {
+      for (const marker of markers.values()) marker.remove();
+      markers.clear();
+      for (const marker of clusterMarkers.values()) marker.remove();
+      clusterMarkers.clear();
+      groupedPoints = makeGroups(located);
+      sourceItems = located;
+      try { installLayers(); }
+      catch {
+        queueMicrotask(() => {
+          if (map === instance) failMap('The map could not prepare the memory locations.');
+        });
+      }
+    });
+    instance.on('move', queueViewportUpdate);
+    instance.on('moveend', () => {
+      if (!mapReady) return;
+      updateViewport();
+      const center = instance.getCenter();
+      camera = { longitude: center.lng, latitude: center.lat, zoom: instance.getZoom() };
+      appliedCamera = camera;
+    });
+    instance.on('render', queueMarkerUpdate);
+    instance.on('idle', () => {
+      if (!instance.getLayer('memory-single-hit')) return;
+      if (!mapReady) {
+        clearTimeout(loadTimer);
+        mapReady = true;
+        updateViewport();
+        if (!$mapFocusMemory && !camera) fitItems(located);
+        // Make the offline map usable before requesting any optional detailed tiles.
+        try {
+          if (keyInput && localStorage.getItem(DETAIL_STORAGE) === 'true') void enableDetail();
+        } catch {}
+      }
+      renderMarkers();
+    });
+    resizeObserver = new ResizeObserver(() => {
+      if (container.clientWidth && container.clientHeight) instance.resize();
+    });
+    resizeObserver.observe(container);
+  }
+
+  function startMap() {
+    mapError = '';
+    detailedMap = false;
+    loadStage = 'renderer';
+    // Paint the loading state before allocating the WebGL context.
+    startFrame = requestAnimationFrame(() => {
+      startFrame = 0;
+      startTimer = setTimeout(initializeMap, 0);
+    });
+  }
+
+  onMount(() => {
+    try { keyInput = localStorage.getItem(KEY_STORAGE) || import.meta.env.VITE_MAPTILER_KEY || ''; } catch {}
+    startMap();
   });
+
+  onDestroy(disposeMap);
 </script>
 
 <NavigationState name="map-settings" bind:value={showTileSettings} initial={false} layer={true} />
@@ -496,8 +597,21 @@
 <NavigationState name="map-camera" bind:value={camera} initial={null} layer={false} record={false} />
 
 <div class="memories-map-shell" class:panel-collapsed={!panelOpen}>
-  <div class="map-canvas" bind:this={container} aria-label="Interactive map of geotagged memories"></div>
+  <div class="map-canvas" bind:this={container} inert={!mapReady} aria-label="Interactive map of geotagged memories"></div>
 
+  {#if !mapReady}
+    <div class="map-status-overlay">
+      {#if mapError}
+        <MapLoadStatus title="Map unavailable" detail={mapError} onRetry={startMap}
+          onBrowse={() => activeExplorerView.set('grid')} />
+      {:else}
+        <MapLoadStatus
+          title={loadStage === 'renderer' ? 'Starting the map' : loadStage === 'world' ? 'Loading the offline world map' : 'Placing your memories'}
+          detail={loadStage === 'renderer' ? 'Preparing the graphics renderer.' : loadStage === 'world' ? 'Loading country outlines from your device.' : `Preparing ${located.length.toLocaleString()} geotagged ${located.length === 1 ? 'memory' : 'memories'} for the map.`}
+          onBrowse={() => activeExplorerView.set('grid')} />
+      {/if}
+    </div>
+  {:else}
   <div class="map-topline">
     <span><MapPin size={14} /> {located.length} mapped</span>
     {#if unmappedCount > 0}<span class="muted">{unmappedCount} without location</span>{/if}
@@ -582,11 +696,13 @@
       </div>
     {/if}
   </aside>
+  {/if}
 </div>
 
 <style>
   .memories-map-shell { flex: 1; min-height: 0; position: relative; overflow: hidden; border-radius: 14px; background: #121b2b; color: #f7f9fc; }
   .map-canvas { position: absolute; inset: 0; }
+  .map-status-overlay { position: absolute; inset: 0; z-index: 5; display: flex; }
   .map-topline, .map-actions, .offline-label { position: absolute; z-index: 3; }
   .map-topline { left: 16px; top: 16px; display: flex; gap: 10px; align-items: center; padding: 9px 12px; border-radius: 10px; background: #111923e8; font-size: 12px; font-weight: 650; }
   .map-topline span { display: inline-flex; align-items: center; gap: 5px; }

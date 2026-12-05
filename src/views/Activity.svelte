@@ -159,10 +159,13 @@
 <NavigationState name="clear-history" bind:value={showClearConfirm} />
 <NavigationState name="cancel-job-target" bind:value={jobToCancel} initial={null} layer={false} />
 
-<div class="activity-view">
+<div
+  class="activity-view"
+  class:has-task-column={$activityHistory.length > 0 && (runningJobs.length > 0 || recentJobs.length > 0 || $isProcessing)}
+>
   <!-- Top Bar -->
   <div class="top-nav">
-    <button type="button" class="btn btn-ghost btn-sm" on:click={() => currentView.set('home')}>
+    <button type="button" class="back-home btn btn-ghost btn-sm" on:click={() => currentView.set('home')}>
       <ArrowLeft size={14} />
       <span>Back to Home</span>
     </button>
@@ -175,7 +178,7 @@
     {#if $activityHistory.length > 0}
       <button
         type="button"
-        class="btn btn-ghost btn-sm text-muted hover:text-red-400"
+        class="clear-history btn btn-ghost btn-sm text-muted hover:text-red-400"
         on:click={() => (showClearConfirm = true)}
         title="Clear All Activity History"
       >
@@ -214,6 +217,9 @@
     </dialog>
   {/if}
 
+  <div class="activity-content">
+  {#if runningJobs.length > 0 || recentJobs.length > 0 || $isProcessing}
+  <div class="task-column">
   <!-- Active Concurrent Jobs Queue -->
   {#if runningJobs.length > 0}
     <div class="active-jobs-section">
@@ -452,8 +458,11 @@
     </div>
   {/if}
 
+  </div>
+  {/if}
+
   <!-- History Items List -->
-  {#if $activityHistory.length === 0 && runningJobs.length === 0 && recentJobs.length === 0}
+  {#if $activityHistory.length === 0 && runningJobs.length === 0 && recentJobs.length === 0 && !$isProcessing}
     <div class="empty-state card">
       <div class="empty-icon-circle">
         <History size={28} class="text-secondary" />
@@ -586,8 +595,14 @@
             </div>
           {/if}
 
-          {#if item.outputPath && item.itemCount > 0}
+          {#if item.recoveryPath || item.outputPath && (item.itemCount > 0 || item.status === 'error')}
             <div class="card-actions">
+              {#if item.recoveryPath}
+                <button type="button" class="btn btn-secondary btn-sm" on:click={() => handleOpen(item.recoveryPath!)}>
+                  <FolderOpen size={13} />
+                  Open recovery folder
+                </button>
+              {/if}
               <button
                 type="button"
                 class="btn btn-secondary btn-sm"
@@ -597,7 +612,7 @@
                 <span>Show in Folder</span>
               </button>
 
-              {#if item.type === 'recapper' || item.outputPath.toLowerCase().endsWith('.mp4')}
+              {#if item.status !== 'error' && (item.type === 'recapper' || item.outputPath.toLowerCase().endsWith('.mp4'))}
                 <button
                   type="button"
                   class="btn btn-accent-violet btn-sm"
@@ -613,6 +628,8 @@
       {/each}
     </div>
   {/if}
+
+  </div>
 
   <Modal bind:open={showJobCancelModal} title="Cancel Photo Processing?" maxWidth="460px">
     <svelte:fragment slot="title">
@@ -655,22 +672,54 @@
   .activity-view {
     display: flex;
     flex-direction: column;
-    gap: 20px;
+    max-width: 960px;
+    margin-inline: auto;
+    gap: 24px;
     padding-bottom: 40px;
   }
 
   .top-nav {
-    display: flex;
-    justify-content: space-between;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    flex-wrap: wrap;
     gap: 12px;
+  }
+
+  .back-home {
+    grid-column: 1 / -1;
+    justify-self: start;
+    margin-inline-start: -8px;
+  }
+
+  .clear-history {
+    grid-column: 2;
+    grid-row: 2;
   }
 
   .header-titles {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 10px;
+  }
+
+  .activity-content,
+  .task-column {
+    display: grid;
+    align-content: start;
+    min-width: 0;
+    gap: 24px;
+  }
+
+  @media (min-width: 1200px) {
+    .activity-view.has-task-column {
+      max-width: 1440px;
+    }
+
+    .has-task-column .activity-content {
+      grid-template-columns: minmax(360px, 2fr) minmax(0, 3fr);
+      align-items: start;
+    }
   }
 
   .empty-state {
@@ -808,6 +857,8 @@
     border-radius: var(--radius-sm);
     border: 1px solid rgba(255, 255, 255, 0.03);
     width: fit-content;
+    max-width: 100%;
+    overflow-wrap: anywhere;
   }
 
   .activity-warnings {
@@ -842,7 +893,7 @@
 
   .path-val {
     color: var(--text-main);
-    word-break: break-all;
+    overflow-wrap: anywhere;
   }
 
   .card-actions {
@@ -947,6 +998,7 @@
   .section-header-left {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 8px;
   }
 
@@ -1039,6 +1091,7 @@
   .job-actions-right {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 8px;
   }
 
@@ -1114,6 +1167,10 @@
     gap: 6px;
   }
 
+  .log-msg {
+    overflow-wrap: anywhere;
+  }
+
   .log-ts { color: #64748b; flex-shrink: 0; }
   .log-lvl { font-weight: 600; flex-shrink: 0; }
   .log-info { color: #94a3b8; }
@@ -1140,6 +1197,7 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
+    flex-wrap: wrap;
     padding: 12px 16px;
     background: #111116;
     border: 1px solid var(--border-subtle);
@@ -1167,6 +1225,7 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
+    overflow-wrap: anywhere;
   }
 
   .recent-job-actions {

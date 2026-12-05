@@ -8,9 +8,10 @@ use std::{
     fs::{self, File},
     io::{BufReader, BufWriter, Read, Write},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, atomic::{AtomicBool, AtomicUsize, Ordering}},
 };
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, State, ipc::Channel};
+use crate::state::AppState;
 use zip::ZipArchive;
 
 use crate::{
@@ -804,6 +805,7 @@ fn export_single_memory_inner(opts: ExportSinglePostOptions) -> Result<String> {
                     &dt,
                     location.as_ref(),
                     opts.caption.as_deref(),
+                    opts.fallback_timezone.as_deref(),
                 ).map(|package| package.display().to_string())
             } else {
                 crate::pipeline::live_photo::create_apple_live_photo_pair(
@@ -814,6 +816,7 @@ fn export_single_memory_inner(opts: ExportSinglePostOptions) -> Result<String> {
                         &dt,
                         location.as_ref(),
                         opts.caption.as_deref(),
+                        opts.fallback_timezone.as_deref(),
                 ).map(|(jpg, mov)| format!("{} + {}", jpg.display(), mov.display()))
             };
             let _ = std::fs::remove_file(&temp_composite);
@@ -869,6 +872,8 @@ pub struct BatchExportOptions {
     pub items: Vec<BatchExportItem>,
     pub output_dir: String,
     pub export_type: String, // "combined_pip", "combined_sidebyside", "primary_only", "secondary_only", "bts_only", "motion_photo", "apple_live_photo"
+    #[serde(default)]
+    pub export_types: Vec<String>,
     pub format: String,      // "Jpeg", "WebP", "Png"
     pub quality: u8,
     pub embed_exif: bool,
@@ -882,6 +887,8 @@ pub struct BatchZipExportOptions {
     pub items: Vec<BatchExportItem>,
     pub output_zip_path: String,
     pub export_type: String,
+    #[serde(default)]
+    pub export_types: Vec<String>,
     pub format: String,
     pub quality: u8,
     pub embed_exif: bool,
@@ -892,6 +899,7 @@ pub struct BatchZipExportOptions {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BatchExportResult {
+    pub cancelled: bool,
     pub total_requested: usize,
     pub success_count: usize,
     pub error_count: usize,
@@ -968,6 +976,7 @@ fn export_batch_item(
             "primary_only" => format!("{}_primary", date_prefix),
             "secondary_only" => format!("{}_secondary", date_prefix),
             "bts_only" => format!("{}_bts", date_prefix),
+            "combined_sidebyside" => format!("{}_sidebyside", date_prefix),
             _ => format!("{}_combined", date_prefix),
         };
         let out_dest = get_unique_filepath(target_dir, &base_stem, "mp4");
@@ -1140,7 +1149,7 @@ fn export_batch_item(
             }
             out_paths.push(out_dest);
         }
-        "apple_live_photo" | "live_photo" => {
+        "apple_live_photo" | "live_photo" | "apple_live_photo_pvt" => {
             let bts_path = item.bts_path.as_deref().map(Path::new)
                 .filter(|path| path.is_file())
                 .ok_or_else(|| anyhow::anyhow!("Apple Live Photo requires a BTS video clip."))?;
@@ -1159,19 +1168,22 @@ fn export_batch_item(
             }
 
             let base_name = format!("{}_live", date_prefix);
-            let pair = crate::pipeline::live_photo::create_apple_live_photo_pair(
-                &temp_composite,
-                bts_path,
-                target_dir,
-                &base_name,
-                &raw_dt,
-                location.as_ref(),
-                item.caption.as_deref(),
-            );
+            let result = if export_type == "apple_live_photo_pvt" {
+                let destination = get_unique_filepath(target_dir, &base_name, "pvt");
+                crate::pipeline::live_photo::create_apple_live_photo_package(
+                    &temp_composite, bts_path, &destination, &raw_dt,
+                    location.as_ref(), item.caption.as_deref(), fb_tz,
+                ).map(|package| vec![package])
+            } else {
+                let destination = get_unique_filepath(target_dir, &base_name, "jpg");
+                let stem = destination.file_stem().and_then(|s| s.to_str()).unwrap_or(&base_name);
+                crate::pipeline::live_photo::create_apple_live_photo_pair(
+                    &temp_composite, bts_path, target_dir, stem, &raw_dt,
+                    location.as_ref(), item.caption.as_deref(), fb_tz,
+                ).map(|(jpg, mov)| vec![jpg, mov])
+            };
             let _ = fs::remove_file(&temp_composite);
-            let (jpg, mov) = pair?;
-            out_paths.push(jpg);
-            out_paths.push(mov);
+            out_paths.extend(result?);
         }
         _ => {
             // Default: PIP combined
@@ -1204,134 +1216,222 @@ fn export_batch_item(
     Ok(out_paths)
 }
 
-/// Command: Export selected memories in parallel to target directory.
+fn supports_batch_composition(item: &BatchExportItem, composition: &str) -> bool {
+    if item.primary_path.is_empty() {
+        return false;
+    }
+    match composition {
+        "combined_pip" | "combined_sidebyside" | "secondary_only" => item.secondary_path.is_some(),
+        "bts_only" => item.bts_path.is_some(),
+        "motion_photo" | "apple_live_photo" | "apple_live_photo_pvt" => {
+            item.bts_path.is_some() && !matches!(
+                Path::new(&item.primary_path).extension().and_then(|ext| ext.to_str()).map(str::to_ascii_lowercase).as_deref(),
+                Some("mp4" | "mov" | "webm")
+            )
+        }
+        "primary_only" => true,
+        _ => false,
+    }
+}
+
+struct BatchExportObserver {
+    abort: Arc<AtomicBool>,
+    progress: Option<Channel<Option<usize>>>,
+    completed: AtomicUsize,
+}
+
+impl BatchExportObserver {
+    fn cancelled(&self) -> bool {
+        self.abort.load(Ordering::Acquire)
+    }
+
+    fn report(&self, completed: Option<usize>) {
+        if let Some(progress) = &self.progress {
+            let _ = progress.send(completed);
+        }
+    }
+}
+
+fn export_batch_compositions(
+    items: &[BatchExportItem],
+    output: &Path,
+    primary_type: &str,
+    export_types: &[String],
+    format: &str,
+    quality: u8,
+    embed_exif: bool,
+    fallback_timezone: Option<&str>,
+    corner: PipCorner,
+    observer: Option<&BatchExportObserver>,
+) -> BatchExportResult {
+    let mut selected = Vec::new();
+    for composition in export_types {
+        if !selected.contains(&composition.as_str()) {
+            selected.push(composition.as_str());
+        }
+    }
+    // Finish each composition before starting the next one. Live Photo pairs and
+    // packages can share a name stem, and every export goes to the same destination.
+    let mut result = BatchExportResult {
+        cancelled: false,
+        total_requested: 0,
+        success_count: 0,
+        error_count: 0,
+        exported_paths: Vec::new(),
+        errors: Vec::new(),
+    };
+    let legacy = selected.is_empty();
+    if legacy {
+        selected.push(primary_type);
+    }
+    for composition in selected {
+        let eligible: Vec<_> = items.iter()
+            .filter(|item| legacy || supports_batch_composition(item, composition))
+            .collect();
+        result.total_requested += eligible.len();
+        let outcomes: Vec<_> = eligible.par_iter().filter_map(|item| {
+            if observer.is_some_and(BatchExportObserver::cancelled) {
+                return None;
+            }
+            let outcome = export_batch_item(
+                item, output, composition, format, quality, embed_exif, fallback_timezone, corner,
+            ).map_err(|error| format!("Export error for item {} ({}): {}", item.id, composition, error));
+            if let Some(observer) = observer {
+                observer.report(Some(observer.completed.fetch_add(1, Ordering::Relaxed) + 1));
+            }
+            Some(outcome)
+        }).collect();
+
+        for outcome in outcomes {
+            match outcome {
+                Ok(paths) => {
+                    result.success_count += 1;
+                    result.exported_paths.extend(paths.into_iter().map(|path| path.to_string_lossy().into_owned()));
+                }
+                Err(error) => {
+                    result.error_count += 1;
+                    result.errors.push(error);
+                }
+            }
+        }
+    }
+    result.cancelled = observer.is_some_and(BatchExportObserver::cancelled);
+    result
+}
+
+async fn run_batch_export(
+    state: AppState,
+    export_id: Option<String>,
+    progress: Option<Channel<Option<usize>>>,
+    export: impl FnOnce(&BatchExportObserver, &AppState, Option<&str>) -> Result<BatchExportResult, String> + Send + 'static,
+) -> Result<BatchExportResult, String> {
+    let observer = BatchExportObserver {
+        abort: export_id.as_ref().map(|id| state.register_job(id)).unwrap_or_default(),
+        progress,
+        completed: AtomicUsize::new(0),
+    };
+    let worker_state = state.clone();
+    let worker_id = export_id.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || export(&observer, &worker_state, worker_id.as_deref()))
+        .await;
+    if let Some(id) = export_id {
+        state.finish_job(&id);
+    }
+    result.map_err(|error| error.to_string())?
+}
+
 #[tauri::command]
 pub async fn export_selected_memories(
-    _app: AppHandle,
     opts: BatchExportOptions,
+    state: State<'_, AppState>,
+    export_id: Option<String>,
+    progress: Channel<Option<usize>>,
 ) -> Result<BatchExportResult, String> {
-    let out_dir = Path::new(&opts.output_dir);
-    fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
-
-    let total = opts.items.len();
-    let success_paths = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let errors = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let corner = opts.pip_corner.unwrap_or_default();
-
-    opts.items.par_iter().for_each(|item| {
-        match export_batch_item(
-            item,
-            out_dir,
-            &opts.export_type,
-            &opts.format,
-            opts.quality,
-            opts.embed_exif,
-            opts.fallback_timezone.as_deref(),
-            corner,
-        ) {
-            Ok(paths) => {
-                let mut guard = success_paths.lock().unwrap();
-                for p in paths {
-                    guard.push(p.to_string_lossy().to_string());
-                }
-            }
-            Err(e) => {
-                let mut guard = errors.lock().unwrap();
-                guard.push(format!("Export error for item {}: {}", item.id, e));
-            }
-        }
-    });
-
-    let exported_paths = Arc::try_unwrap(success_paths).unwrap().into_inner().unwrap();
-    let err_list = Arc::try_unwrap(errors).unwrap().into_inner().unwrap();
-    let success_count = total.saturating_sub(err_list.len());
-
-    Ok(BatchExportResult {
-        total_requested: total,
-        success_count,
-        error_count: err_list.len(),
-        exported_paths,
-        errors: err_list,
-    })
+    run_batch_export(state.inner().clone(), export_id, Some(progress), move |observer, state, id| {
+        let out_dir = Path::new(&opts.output_dir);
+        fs::create_dir_all(out_dir).map_err(|error| error.to_string())?;
+        let mut result = export_batch_compositions(
+            &opts.items, out_dir, &opts.export_type, &opts.export_types, &opts.format,
+            opts.quality, opts.embed_exif, opts.fallback_timezone.as_deref(), opts.pip_corner.unwrap_or_default(),
+            Some(observer),
+        );
+        result.cancelled |= id.and_then(|id| state.seal_job(id)).is_some();
+        Ok(result)
+    }).await
 }
 
-/// Command: Export selected memories to a single compressed ZIP archive.
 #[tauri::command]
 pub async fn export_selected_memories_zip(
-    _app: AppHandle,
     opts: BatchZipExportOptions,
+    state: State<'_, AppState>,
+    export_id: Option<String>,
+    progress: Channel<Option<usize>>,
 ) -> Result<BatchExportResult, String> {
-    let out_zip = Path::new(&opts.output_zip_path);
-    if let Some(parent) = out_zip.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-
-    // Temporary staging directory
-    let temp_dir = std::env::temp_dir().join(format!("bereal_zip_{}", uuid::Uuid::new_v4()));
-    fs::create_dir_all(&temp_dir).map_err(|e| e.to_string())?;
-
-    let total = opts.items.len();
-    let success_paths = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let errors = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let corner = opts.pip_corner.unwrap_or_default();
-
-    opts.items.par_iter().for_each(|item| {
-        match export_batch_item(
-            item,
-            &temp_dir,
-            &opts.export_type,
-            &opts.format,
-            opts.quality,
-            opts.embed_exif,
-            opts.fallback_timezone.as_deref(),
-            corner,
-        ) {
-            Ok(paths) => {
-                let mut guard = success_paths.lock().unwrap();
-                for p in paths {
-                    guard.push(p);
-                }
-            }
-            Err(e) => {
-                let mut guard = errors.lock().unwrap();
-                guard.push(format!("Export error for item {}: {}", item.id, e));
-            }
-        }
-    });
-
-    let staged_files = Arc::try_unwrap(success_paths).unwrap().into_inner().unwrap();
-    let err_list = Arc::try_unwrap(errors).unwrap().into_inner().unwrap();
-
-    // Now write staged files into zip
-    let zip_file = File::create(out_zip).map_err(|e| e.to_string())?;
-    let mut zip_writer = zip::ZipWriter::new(zip_file);
-    let options = zip::write::SimpleFileOptions::default()
-        .compression_method(zip::CompressionMethod::Deflated);
-
-    for path in &staged_files {
-        if let Some(file_name) = path.file_name().and_then(|n| n.to_str()) {
-            let _ = zip_writer.start_file(file_name, options);
-            if let Ok(mut f) = File::open(path) {
-                let _ = std::io::copy(&mut f, &mut zip_writer);
-            }
-        }
-    }
-    let _ = zip_writer.finish().map_err(|e| e.to_string())?;
-
-    // Cleanup temp dir
-    let _ = fs::remove_dir_all(&temp_dir);
-
-    let success_count = total.saturating_sub(err_list.len());
-
-    Ok(BatchExportResult {
-        total_requested: total,
-        success_count,
-        error_count: err_list.len(),
-        exported_paths: vec![opts.output_zip_path],
-        errors: err_list,
-    })
+    run_batch_export(state.inner().clone(), export_id, Some(progress), move |observer, state, id| {
+        export_selected_memories_zip_inner(opts, observer, state, id)
+    }).await
 }
 
+fn export_selected_memories_zip_inner(
+    opts: BatchZipExportOptions,
+    observer: &BatchExportObserver,
+    state: &AppState,
+    id: Option<&str>,
+) -> Result<BatchExportResult, String> {
+    let output = crate::job_output::JobOutput::new(Path::new(&opts.output_zip_path), false)
+        .map_err(|error| format!("{error:#}"))?;
+    let temp_dir = output.directory.join(format!("media-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&temp_dir).map_err(|e| e.to_string())?;
+    let mut result = export_batch_compositions(
+        &opts.items, &temp_dir, &opts.export_type, &opts.export_types, &opts.format,
+        opts.quality, opts.embed_exif, opts.fallback_timezone.as_deref(), opts.pip_corner.unwrap_or_default(),
+        Some(observer),
+    );
+    observer.report(None);
+    let archive = (|| -> Result<()> {
+        if observer.cancelled() || result.success_count == 0 {
+            return Ok(());
+        }
+        let mut writer = zip::ZipWriter::new(File::create(&output.path)?);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for path in &result.exported_paths {
+            for entry in walkdir::WalkDir::new(path) {
+                let entry = entry?;
+                if !entry.file_type().is_file() {
+                    continue;
+                }
+                let name = entry.path().strip_prefix(&temp_dir)?.to_string_lossy().replace('\\', "/");
+                writer.start_file(name, options)?;
+                let mut source = File::open(entry.path())?;
+                let mut buffer = [0; 64 * 1024];
+                loop {
+                    if observer.cancelled() {
+                        return Ok(());
+                    }
+                    let count = source.read(&mut buffer)?;
+                    if count == 0 {
+                        break;
+                    }
+                    writer.write_all(&buffer[..count])?;
+                }
+            }
+        }
+        writer.finish()?;
+        Ok(())
+    })();
+    let _ = fs::remove_dir_all(&temp_dir);
+    result.cancelled |= id.and_then(|id| state.seal_job(id)).is_some() || observer.cancelled();
+    if result.cancelled || result.success_count == 0 {
+        result.success_count = 0;
+        result.exported_paths.clear();
+        return Ok(result);
+    }
+    archive.map_err(|error| error.to_string())?;
+    output.publish().map_err(|error| format!("{error:#}"))?;
+    result.exported_paths = vec![opts.output_zip_path];
+    Ok(result)
+}
 
 /// Helper: Find memories.json or posts.json in directory
 fn find_json_in_dir(dir: &Path) -> Result<PathBuf> {
@@ -1538,6 +1638,35 @@ mod explorer_cache_tests {
 mod photo_export_tests {
     use super::*;
     use crate::pipeline::photo_edits::PhotoFrame;
+
+    #[test]
+    fn batch_exports_each_selected_composition_for_eligible_memories() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("bereal_multi_export_{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&dir)?;
+        let result = (|| -> Result<()> {
+            let primary = dir.join("primary.png");
+            let secondary = dir.join("secondary.png");
+            image::RgbImage::new(108, 144).save(&primary)?;
+            image::RgbImage::new(32, 44).save(&secondary)?;
+            let items: Vec<BatchExportItem> = serde_json::from_value(serde_json::json!([
+                { "id": "pair", "primaryPath": primary, "secondaryPath": secondary, "takenAt": "2024-08-25T12:00:00Z" },
+                { "id": "single", "primaryPath": primary, "takenAt": "2024-08-26T12:00:00Z" }
+            ]))?;
+            let selected = ["primary_only", "combined_pip"].map(str::to_string);
+            let result = export_batch_compositions(
+                &items, &dir, "primary_only", &selected, "Png", 95, false, Some("UTC"), PipCorner::TopLeft,
+                None,);
+            assert_eq!(result.total_requested, 3);
+            assert_eq!(result.success_count, 3);
+            assert_eq!(result.error_count, 0);
+            assert_eq!(result.exported_paths.iter().filter(|path| path.ends_with("_combined.png")).count(), 1);
+            assert_eq!(result.exported_paths.iter().filter(|path| path.ends_with("_primary.png")).count(), 2);
+            assert!(result.exported_paths.iter().all(|path| Path::new(path).is_file()));
+            Ok(())
+        })();
+        let _ = fs::remove_dir_all(dir);
+        result
+    }
 
     #[test]
     fn individual_and_batch_exports_use_the_same_camera_edits_and_layout() {

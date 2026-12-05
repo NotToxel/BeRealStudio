@@ -14,13 +14,14 @@
   export let timezones: TimezoneOption[] = [];
   export let label: string = 'Default Capture Timezone (Missing GPS)';
   export let description: string = 'Applied automatically to memories lacking location coordinates to calculate authentic local capture time and Daylight Saving Time (e.g. BST vs GMT, EDT vs EST).';
-  export let variant: 'card' | 'inline' | 'compact' = 'card';
+  export let variant: 'card' | 'inline' | 'compact' | 'embedded' = 'card';
   export let onChange: ((tz: string) => void) | undefined = undefined;
 
   let isOpen = false;
   let searchQuery = '';
   let containerRef: HTMLElement | null = null;
   let searchInputEl: HTMLInputElement | null = null;
+  let inlinePopover: HTMLDivElement;
 
   $: selectedTz = timezones.find((t) => t.value === value) || (timezones.length > 0 ? timezones[0] : null);
 
@@ -87,7 +88,12 @@
     if (isOpen) {
       searchQuery = '';
       await tick();
-      searchInputEl?.focus();
+      if (variant === 'embedded') {
+        inlinePopover?.scrollIntoView({ block: 'nearest' });
+        searchInputEl?.focus({ preventScroll: true });
+      } else {
+        searchInputEl?.focus();
+      }
     }
   }
 
@@ -265,7 +271,7 @@
   </div>
 {:else}
   <!-- Inline / Compact Variant -->
-  <div class="tz-inline-wrapper" class:is-compact={variant === 'compact'} class:is-open={isOpen} bind:this={containerRef}>
+  <div class="tz-inline-wrapper" class:is-compact={variant === 'compact'} class:is-embedded={variant === 'embedded'} class:is-open={isOpen} bind:this={containerRef}>
     <button
       type="button"
       class="tz-trigger-btn inline-btn"
@@ -273,6 +279,7 @@
       on:click={toggleDropdown}
       aria-haspopup="listbox"
       aria-expanded={isOpen}
+      aria-label={variant === 'embedded' ? `${label}: ${value}` : undefined}
       title="Click to select timezone"
     >
       <div class="tz-trigger-content">
@@ -283,7 +290,7 @@
     </button>
 
     {#if isOpen}
-      <div class="tz-popover inline-popover" role="listbox">
+      <div class="tz-popover inline-popover" role="listbox" bind:this={inlinePopover}>
         <!-- Search header -->
         <div class="tz-popover-search">
           <Search size={14} class="search-icon" />
@@ -534,6 +541,25 @@
     left: 0;
     right: auto;
   }
+
+  .is-embedded { min-width: 0; }
+  .is-embedded .inline-btn { width: 100%; min-width: 0; }
+  .is-embedded .inline-popover {
+    position: static;
+    box-sizing: border-box;
+    width: 100%;
+    max-width: none;
+    margin-top: 6px;
+    padding: 8px;
+    gap: 6px;
+    box-shadow: none;
+    animation: none;
+  }
+  .is-embedded .tz-region-tabs { flex-wrap: wrap; }
+  .is-embedded .tz-quick-hubs { display: none; }
+  .is-embedded .tz-options-list { max-height: min(160px, 28vh); }
+  .is-embedded .tz-option-item { min-width: 0; padding: 4px 6px; }
+  .is-embedded .option-meta { min-width: 0; overflow-wrap: anywhere; }
 
   @keyframes popoverFadeIn {
     from {

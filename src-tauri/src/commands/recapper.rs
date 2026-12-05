@@ -30,7 +30,7 @@ pub async fn start_recapper(
     config.font_size = config.font_size.clamp(30, 200);
     let destination = config.output_path.clone();
     crate::job_output::run(
-        app, state.inner().clone(), job_id, "recapper", destination, false,
+        app, state.inner().clone(), job_id, "recapper", destination, config.input_folder.clone(), false,
         move |output_path, emitter| {
             config.output_path = output_path;
             run_recapper(config, emitter)
@@ -119,6 +119,7 @@ fn run_recapper(
 
     // ── Step 4: Geocode if needed (sequential due to rate limit) ─────────────
     let total = image_paths.len();
+    let mut location_warning = None;
     let mut location_strings: Vec<String> = vec![String::new(); total];
 
     if config.location_enabled {
@@ -156,12 +157,26 @@ fn run_recapper(
         }
 
         // 2. Resolve locations instantly (sub-millisecond RAM lookups)
+        let mut lookup_failures = 0;
+        let mut consecutive_failures = 0;
         for (i, img_path) in image_paths.iter().enumerate() {
             if emitter.is_aborted() { break; }
 
             if let Some(&(lat, lon)) = gps_map.get(img_path) {
-                let resolved = geocoder::resolve_location(lat, lon, &config.location_rules, &config.geocoding_mode, Some(&emitter.app));
-                location_strings[i] = resolved;
+                match geocoder::try_resolve_location(lat, lon, &config.location_rules, &config.geocoding_mode, Some(&emitter.app)) {
+                    Ok(location) => {
+                        consecutive_failures = 0;
+                        location_strings[i] = location;
+                    }
+                    Err(error) => {
+                        lookup_failures += 1;
+                        consecutive_failures += 1;
+                        if consecutive_failures >= 3 {
+                            emitter.warn(format!("Location lookup unavailable: {error}. Continuing without remaining labels."));
+                            break;
+                        }
+                    }
+                }
             }
 
             let pct = 8.0 + (i as f32 / total as f32) * 12.0;
@@ -174,12 +189,20 @@ fn run_recapper(
                 current_file: img_path.file_name().map(|n| n.to_string_lossy().to_string()),
             });
         }
+        if lookup_failures > 0 {
+            location_warning = Some(if consecutive_failures >= 3 {
+                "Location lookup stopped after repeated errors. The remaining photos have no location labels.".to_string()
+            } else {
+                format!("Could not resolve {lookup_failures} location labels.")
+            });
+        } else if gps_map.is_empty() {
+            location_warning = Some("No readable GPS metadata was available for location labels.".into());
+        }
     }
 
     // ── Step 5 & 6: On-Demand Streaming Frame Rendering & Hardware Video Encoding ──
-    let font = font_resolver::load_font(&config.font_path).unwrap_or_else(|_| {
-        font_resolver::load_font("inter").expect("Default font must be available")
-    });
+    let font = font_resolver::load_font(&config.font_path)
+        .or_else(|_| font_resolver::load_font("inter"))?;
 
     let out_path = Path::new(&config.output_path);
     if let Some(parent) = out_path.parent() {
@@ -193,15 +216,13 @@ fn run_recapper(
         .map(|dur| (dur * fps as f64).round() as u64)
         .sum();
 
-    let ffmpeg_bin = crate::pipeline::video_ops::detect_ffmpeg()?;
-    let (_enc_args, encoder_name) = video_encoder::detect_best_encoder(&ffmpeg_bin);
-    emitter.info(format!("Encoding video with hardware encoder: {} (zero-copy memory streaming)...", encoder_name));
+    emitter.info("Preparing the video encoder…");
 
     emitter.emit_progress(&ProgressEvent {
         job_id: None,
-        stage: ProcessingStage::RenderingFrames,
+        stage: ProcessingStage::EncodingVideo,
         current: 0,
-        total,
+        total: total_video_frames as usize,
         percentage: 20.0,
         current_file: None,
     });
@@ -241,23 +262,13 @@ fn run_recapper(
                 }
             };
 
-            let render_pct = 20.0 + (i as f32 / total as f32) * 55.0; // 20% -> 75%
-            emitter_clone.emit_progress(&ProgressEvent {
-                job_id: None,
-                stage: ProcessingStage::RenderingFrames,
-                current: i + 1,
-                total,
-                percentage: render_pct,
-                current_file: img_path.file_name().map(|n| n.to_string_lossy().to_string()),
-            });
-
             Ok(Some((frame, duration)))
         },
         Path::new(&config.music_path),
         out_path,
         &config,
         |stream_pct| {
-            let encode_pct = 75.0 + stream_pct * 24.0; // 75% -> 99%
+            let encode_pct = 20.0 + stream_pct * 79.0;
             let current_frames = (stream_pct * total_video_frames as f32) as usize;
             emitter_clone.emit_progress(&ProgressEvent {
                 job_id: None,
@@ -268,6 +279,7 @@ fn run_recapper(
                 current_file: None,
             });
         },
+        || emitter.is_aborted(),
     );
 
     if emitter.is_aborted() || res.is_err() {
@@ -295,13 +307,15 @@ fn run_recapper(
         current_file: None,
     });
 
-    Ok(make_result(total, &config.output_path, start.elapsed().as_secs_f64(), render_errors))
+    let mut result = make_result(total, &config.output_path, start.elapsed().as_secs_f64(), render_errors);
+    result.errors.extend(location_warning);
+    Ok(result)
 }
 
 fn make_result(entries: usize, output_path: &str, duration: f64, errors: Vec<String>) -> ProcessingResult {
     ProcessingResult {
         entries_processed: entries,
-        files_converted: entries - errors.len(),
+        files_converted: entries.saturating_sub(errors.len()),
         combined_created: 0,
         reversed_created: 0,
         motion_photos_created: 0,

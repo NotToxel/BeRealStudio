@@ -19,9 +19,15 @@
 
   $: canResume = Boolean($explorerData || ($lastScannedArchivePath && !$memoriesLoadError));
   $: runningJobs = $activeJobs.filter((job) => job.status === 'running').length;
-  $: latestExport = $activityHistory.find((item) =>
-    item.type !== 'archive' && item.outputPath && (item.status === 'success' || item.status === 'warning')
-  );
+  $: recentActivity = $activityHistory.slice(0, 3);
+
+  const activityStatus = {
+    success: 'Completed',
+    warning: 'Finished with issues',
+    error: 'Failed',
+    cancelled: 'Cancelled',
+  };
+  const activityDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
   function openToolkit() {
     activeFeature.set('toolkit');
@@ -45,13 +51,6 @@
 
   const workflows = [
     {
-      title: 'Explore memories',
-      description: 'Browse your feed, calendar, and map, or search captions.',
-      icon: Calendar,
-      tone: 'memories',
-      open: openMemories,
-    },
-    {
       title: 'Process photos',
       description: 'Restore metadata, convert formats, and combine both camera angles.',
       icon: Images,
@@ -69,23 +68,29 @@
 </script>
 
 <div class="home-container">
-  <header>
-    <h1>Your BeReal archive</h1>
-    <p>
-      {canResume
-        ? 'Return to your feed, calendar, or map.'
-        : 'Choose your BeReal export ZIP or extracted folder to start browsing.'}
-    </p>
-    <button type="button" class="btn btn-primary archive-action" onclick={openMemories}>
-      {canResume ? 'Resume browsing' : 'Open an archive'}
-      <ArrowRight size={16} aria-hidden="true" />
-    </button>
+  <header class="archive-panel">
+    <Calendar class="archive-mark" size={260} strokeWidth={0.65} aria-hidden="true" />
+    <div class="archive-copy">
+      <h1>Your BeReal archive</h1>
+      <p>
+        {canResume
+          ? 'Return to your feed, calendar, or map.'
+          : 'Choose your BeReal export ZIP or extracted folder to start browsing.'}
+      </p>
+      {#if $explorerData}
+        <p class="archive-count">{$explorerData.memories.length.toLocaleString()} memories in this archive</p>
+      {/if}
+      <button type="button" class="archive-action" onclick={openMemories}>
+        {canResume ? 'Resume browsing' : 'Open an archive'}
+        <ArrowRight size={16} aria-hidden="true" />
+      </button>
+    </div>
   </header>
 
   <div class="workflow-list">
     {#each workflows as { title, description, icon: Icon, tone, open } (tone)}
       <button type="button" class="workflow {tone}" onclick={open}>
-        <span class="workflow-icon"><Icon size={21} strokeWidth={1.75} /></span>
+        <span class="workflow-icon"><Icon size={36} strokeWidth={1.75} /></span>
         <span class="workflow-copy">
           <span class="workflow-title">{title}</span>
           <span class="workflow-description">{description}</span>
@@ -95,20 +100,31 @@
     {/each}
   </div>
 
-  {#if runningJobs || latestExport}
+  {#if runningJobs || recentActivity.length}
     <section class="home-activity" aria-labelledby="home-activity-title">
       <div class="activity-heading">
-        <h2 id="home-activity-title" class="title-md">Activity</h2>
+        <h2 id="home-activity-title" class="title-md">Recent activity</h2>
         <button type="button" class="btn btn-ghost btn-sm" onclick={() => currentView.set('activity')}>
-          View Activity
+          View all activity
           <ArrowRight size={14} aria-hidden="true" />
         </button>
       </div>
       {#if runningJobs}
-        <p>{runningJobs} {runningJobs === 1 ? 'job running' : 'jobs running'}</p>
+        <p class="running-jobs">{runningJobs} {runningJobs === 1 ? 'job running' : 'jobs running'}</p>
       {/if}
-      {#if latestExport}
-        <p class="latest-export">Latest export · <strong>{latestExport.title}</strong></p>
+      {#if recentActivity.length}
+        <ul class="activity-list">
+          {#each recentActivity as item (item.id)}
+            {@const date = new Date(item.timestamp)}
+            <li class="activity-row">
+              <strong>{item.type === 'archive' ? `Archive scan · ${item.title}` : item.title}</strong>
+              <span>{activityStatus[item.status]}</span>
+              {#if Number.isFinite(date.getTime())}
+                <time datetime={item.timestamp}>{activityDate.format(date)}</time>
+              {/if}
+            </li>
+          {/each}
+        </ul>
       {/if}
     </section>
   {/if}
@@ -116,33 +132,121 @@
 
 <style>
   .home-container {
-    max-width: 840px;
+    --board-gap: clamp(12px, 1.4vw, 24px);
+    display: grid;
+    grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+    gap: var(--board-gap);
+    max-width: 1900px;
     margin-inline: auto;
-    padding-block: clamp(24px, 9vh, 96px) 32px;
+    padding-block: clamp(8px, 2vh, 28px) 24px;
   }
 
+  .archive-panel {
+    display: flex;
+    align-items: end;
+    min-height: clamp(350px, 56vh, 660px);
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    padding: clamp(28px, 4vw, 84px);
+    border-radius: 16px;
+    background: #343522;
+    color: #f5efcb;
+  }
+
+  .archive-panel :global(.archive-mark) {
+    position: absolute;
+    z-index: -1;
+    inset: -5% -2% auto auto;
+    width: clamp(190px, 33vw, 560px);
+    height: auto;
+    color: #b1a46b;
+    opacity: 0.2;
+    transform: rotate(14deg);
+    pointer-events: none;
+  }
+
+  .archive-copy { max-width: 32rem; }
+
   h1 {
-    font-size: clamp(32px, 5vw, 56px);
-    font-weight: 700;
-    letter-spacing: -0.035em;
-    line-height: 1.1;
+    font-size: clamp(3rem, 6.3vw, 6rem);
+    font-weight: 780;
+    letter-spacing: -0.04em;
+    line-height: 0.94;
     text-wrap: balance;
   }
 
-  p {
-    margin-top: 12px;
-    font-size: 15px;
-    color: var(--text-secondary);
+  .archive-copy p {
+    max-width: 38ch;
+    margin-top: 16px;
+    color: #e0d8ad;
+    font-size: clamp(15px, 1.25vw, 19px);
+  }
+
+  .archive-copy .archive-count {
+    font-size: 14px;
+    font-weight: 650;
   }
 
   .archive-action {
-    margin-top: 22px;
+    display: inline-flex;
+    align-items: center;
+    gap: 18px;
+    min-height: 46px;
+    margin-top: 24px;
+    padding: 0 20px;
+    border-radius: 24px;
+    background: #ded3a1;
+    color: #292718;
+    font-weight: 700;
+    cursor: pointer;
   }
 
+  .archive-action::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+  }
+
+  .archive-panel:hover .archive-action { background: #efe6bc; }
+  .archive-action:focus-visible { outline: none; }
+  .archive-panel:has(.archive-action:focus-visible) { outline: 2px solid #f5efcb; outline-offset: -5px; }
+
+  .workflow-list {
+    display: grid;
+    grid-auto-rows: 1fr;
+    gap: var(--board-gap);
+    min-width: 0;
+  }
+
+  .workflow {
+    display: grid;
+    grid-template-columns: 52px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: clamp(12px, 1.8vw, 32px);
+    padding: clamp(20px, 3vw, 60px);
+    border-radius: 16px;
+    background: var(--workflow-bg);
+    color: var(--workflow-ink);
+    text-align: start;
+    cursor: pointer;
+    transition: background var(--transition-fast);
+  }
+
+  .photos { --workflow-bg: #222b37; --workflow-ink: #d8edff; }
+  .recap { --workflow-bg: #30253e; --workflow-ink: #f0dfff; }
+  .workflow:hover { background: color-mix(in srgb, var(--workflow-bg), var(--workflow-ink) 12%); }
+  .workflow:focus-visible { outline: 2px solid var(--workflow-ink); outline-offset: -5px; }
+  .workflow-copy { display: grid; gap: 6px; }
+  .workflow-title { font-weight: 720; font-size: clamp(20px, 2.5vw, 38px); line-height: 1.08; }
+  .workflow-description { max-width: 34ch; font-size: 14px; }
+  .workflow-arrow { display: grid; place-items: center; }
+
   .home-activity {
-    margin-top: clamp(32px, 7vh, 64px);
-    padding-top: 16px;
-    border-top: 1px solid var(--border-subtle);
+    grid-column: 1 / -1;
+    padding: 8px 4px;
+    color: var(--text-secondary);
   }
 
   .activity-heading {
@@ -150,94 +254,44 @@
     align-items: center;
     justify-content: space-between;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: 8px 16px;
   }
 
-  .latest-export {
-    overflow-wrap: anywhere;
-  }
-
-  strong {
-    color: var(--text-main);
-  }
-
-  .workflow-list {
+  .running-jobs { margin-top: 6px; font-size: 14px; }
+  .activity-list { margin-top: 8px; }
+  .activity-row {
     display: grid;
-    margin-top: clamp(20px, 4vh, 40px);
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-lg);
-    background: var(--bg-card);
-  }
-
-  .workflow {
-    display: grid;
-    grid-template-columns: 42px minmax(0, 1fr) auto;
-    align-items: center;
-    gap: clamp(10px, 2vw, 22px);
-    padding: 16px clamp(12px, 2.4vw, 24px);
-    text-align: start;
-    cursor: pointer;
-    transition: background var(--transition-fast);
-  }
-
-  .workflow + .workflow {
+    grid-template-columns: minmax(0, 1fr) minmax(10rem, auto) minmax(13rem, auto);
+    align-items: baseline;
+    gap: 4px 16px;
+    padding-block: 12px;
     border-top: 1px solid var(--border-subtle);
+    font-size: 14px;
+  }
+  .activity-row time { text-align: end; }
+  .home-activity h2, .activity-row strong { color: var(--text-main); }
+  .activity-row strong { overflow-wrap: anywhere; }
+
+  @media (max-width: 980px) {
+    .home-container { grid-template-columns: minmax(0, 1fr); }
+    .archive-panel { min-height: 310px; }
+    .workflow-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .workflow { grid-template-columns: minmax(0, 1fr) auto; }
+    .workflow-icon { grid-column: 1 / -1; }
   }
 
-  .workflow:first-child {
-    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  @media (max-width: 860px) and (max-height: 680px) {
+    .archive-panel { min-height: 218px; padding: 20px; }
+    h1 { font-size: clamp(30px, 6vw, 44px); }
+    .archive-copy p { margin-top: 8px; }
+    .archive-action { min-height: 38px; margin-top: 14px; }
+    .workflow { gap: 8px; padding: 14px; }
+    .workflow-icon :global(svg) { width: 23px; height: 23px; }
   }
 
-  .workflow:last-child {
-    border-radius: 0 0 var(--radius-lg) var(--radius-lg);
-  }
-
-  .workflow:hover,
-  .workflow:focus-visible {
-    background: var(--bg-card-hover);
-  }
-
-  .workflow:focus-visible {
-    outline-offset: -3px;
-  }
-
-  .memories { --workflow-color: #7dd3fc; }
-  .photos { --workflow-color: var(--accent-yellow); }
-  .recap { --workflow-color: #c4b5fd; }
-
-  .workflow-icon {
-    display: grid;
-    place-items: center;
-    width: 42px;
-    height: 42px;
-    border-radius: var(--radius-md);
-    background: var(--bg-card-subtle);
-    color: var(--workflow-color);
-  }
-
-  .workflow-copy {
-    display: grid;
-    gap: 2px;
-  }
-
-  .workflow-title {
-    font-weight: 650;
-    font-size: 16px;
-  }
-
-  .workflow-description {
-    color: var(--text-secondary);
-  }
-
-  .workflow-arrow {
-    display: grid;
-    place-items: center;
-    width: 30px;
-    color: var(--text-muted);
-  }
-
-  .workflow:hover .workflow-arrow,
-  .workflow:focus-visible .workflow-arrow {
-    color: var(--workflow-color);
+  @media (max-width: 560px) {
+    .workflow-list { grid-template-columns: minmax(0, 1fr); }
+    .activity-row { grid-template-columns: minmax(0, 1fr) auto; }
+    .activity-row strong { grid-column: 1 / -1; }
   }
 </style>
