@@ -31,7 +31,7 @@
   import Columns2 from 'lucide-svelte/icons/columns-2';
   import Film from 'lucide-svelte/icons/film';
   import Layers from 'lucide-svelte/icons/layers';
-  import { currentView, recapperConfig } from '$lib/stores';
+  import { currentView, recapperConfig, recapPhotos } from '$lib/stores';
   import ExportImageFormat from './ExportImageFormat.svelte';
   import ExportMetadata from './ExportMetadata.svelte';
   import ExportCaptureTimezone from './ExportCaptureTimezone.svelte';
@@ -227,6 +227,7 @@
 
   function handleCreateRecapFromExport() {
     if (outputFolder) {
+      recapPhotos.set([]);
       recapperConfig.update((cfg) => ({
         ...cfg,
         inputFolder: outputFolder,

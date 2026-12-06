@@ -1,6 +1,6 @@
 <script lang="ts">
   import {
-    selectedMemoryIds,
+    isMemoryVideo,
     selectedCount,
     selectedMemories,
     filteredMemories,
@@ -15,6 +15,7 @@
     openBatchTimezone,
     closeBatchTimezone,
   } from '$lib/memoriesStore';
+  import { currentView, recapPhotos } from '$lib/stores';
   import BatchExportModal from '$components/memories/BatchExportModal.svelte';
   import BatchTimezoneModal from '$components/memories/BatchTimezoneModal.svelte';
 
@@ -46,8 +47,16 @@
     openBatchTimezone();
   }
 
+  $: selectedPhotos = $selectedMemories.flatMap((memory) =>
+    memory.primaryPath && !isMemoryVideo(memory)
+      ? [{ path: memory.primaryPath, takenAt: memory.takenAt }]
+      : [],
+  );
+
   function handleCreateRecap() {
-    openBatchExport(false);
+    if (!selectedPhotos.length) return;
+    recapPhotos.set(selectedPhotos);
+    currentView.set('recapper-config');
   }
 
   function handleKeydown(e: KeyboardEvent) {
@@ -124,7 +133,8 @@
         type="button"
         class="btn btn-secondary btn-sm dock-btn"
         on:click={handleCreateRecap}
-        title="Export selected memories and launch Recap Video Studio"
+        disabled={!selectedPhotos.length}
+        title={selectedPhotos.length ? 'Create a recap from selected photos' : 'Select at least one photo to create a recap'}
       >
         <Sparkles size={13} class="text-violet-300" />
         <span>Recap Video</span>

@@ -4,6 +4,7 @@ import type {
   ViewMode,
   ToolkitConfig,
   RecapperConfig,
+  RecapPhoto,
   ArchiveInfo,
   ProcessingResult,
   ProgressEvent,
@@ -84,6 +85,7 @@ currentView.subscribe((view) => {
 
 // Config Stores
 export const toolkitConfig = writable<ToolkitConfig>({ ...defaultToolkitConfig });
+export const recapPhotos = writable<RecapPhoto[]>([]);
 export const recapperConfig = writable<RecapperConfig>({ ...defaultRecapperConfig });
 
 export function getPreferredRecapInputFolder(toolkitOutputPath: string, createCombined: boolean = true): string {

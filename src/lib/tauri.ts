@@ -10,6 +10,7 @@ import type {
   ArchiveInfo,
   ToolkitConfig,
   RecapperConfig,
+  RecapPhoto,
   ProcessingResult,
   AppSettings,
   FontInfo,
@@ -213,8 +214,8 @@ export async function cancelToolkit(): Promise<void> {
   return await safeInvoke<void>('cancel_toolkit');
 }
 
-export async function startRecapper(config: RecapperConfig, jobId?: string): Promise<ProcessingResult> {
-  return await safeInvoke<ProcessingResult>('start_recapper', { config, jobId });
+export async function startRecapper(config: RecapperConfig, jobId?: string, photos?: RecapPhoto[]): Promise<ProcessingResult> {
+  return await safeInvoke<ProcessingResult>('start_recapper', { config, jobId, photos });
 }
 
 export async function cancelRecapper(): Promise<void> {

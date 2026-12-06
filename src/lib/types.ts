@@ -72,6 +72,11 @@ export interface ToolkitConfig {
   cleanupIntermediates: boolean;
 }
 
+export interface RecapPhoto {
+  path: string;
+  takenAt: string;
+}
+
 export interface RecapperConfig {
   inputFolder: string;
   outputPath: string;

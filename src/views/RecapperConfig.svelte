@@ -47,6 +47,7 @@
     getPreferredRecapInputFolder,
     getSensibleRecapOutputPath,
     currentArchive,
+    recapPhotos,
     archiveMetadata,
   } from '$lib/stores';
   import {
@@ -129,7 +130,7 @@
     }
   }
 
-  $: scheduleFolderScan($recapperConfig.inputFolder);
+  $: scheduleFolderScan($recapPhotos.length ? "" : $recapperConfig.inputFolder);
 
   function scheduleFolderScan(path: string) {
     clearTimeout(folderDebounce);
@@ -315,7 +316,7 @@
   let missingMusicPath = false;
   let missingOutputPath = false;
 
-  $: isConfigValid = Boolean($recapperConfig.inputFolder && $recapperConfig.musicPath && $recapperConfig.outputPath);
+  $: isConfigValid = Boolean(($recapPhotos.length || $recapperConfig.inputFolder.trim()) && $recapperConfig.musicPath && $recapperConfig.outputPath);
 
   function formatDisplayDate(dStr?: string): string {
     if (!dStr) return '';
@@ -345,7 +346,7 @@
 
   async function handleStartRecapper() {
     if (checkingDestination) return;
-    missingInputFolder = !$recapperConfig.inputFolder || $recapperConfig.inputFolder.trim() === '';
+    missingInputFolder = !$recapPhotos.length && !$recapperConfig.inputFolder.trim();
     missingMusicPath = !$recapperConfig.musicPath || $recapperConfig.musicPath.trim() === '';
     missingOutputPath = !$recapperConfig.outputPath || $recapperConfig.outputPath.trim() === '';
 
@@ -365,11 +366,11 @@
       return;
     }
 
-    const checkedConfig = JSON.stringify($recapperConfig);
+    const checkedConfig = JSON.stringify([$recapperConfig, $recapPhotos]);
     checkingDestination = true;
     try {
       const destStatus = await withDeadline(checkDestinationStatus($recapperConfig.outputPath), 15000, "The destination check did not respond.");
-      if (checkedConfig !== JSON.stringify($recapperConfig)) {
+      if (checkedConfig !== JSON.stringify([$recapperConfig, $recapPhotos])) {
         activeError.set({ title: 'Settings Changed', message: 'Check the current settings, then start again.' });
         return;
       }
@@ -395,14 +396,16 @@
     showOverwriteModal = false;
     const config = { ...$recapperConfig, fontSize: normalizeRecapFontSize($recapperConfig.fontSize) };
     const finalOutputPath = config.outputPath;
-    const jobDateRange = dateRangeLabel;
+    const photos = $recapPhotos.length ? $recapPhotos : undefined;
+    if (photos) config.inputFolder = "";
+    const jobDateRange = photos ? undefined : dateRangeLabel;
     activeFeature.set('recapper');
 
     // Create Active Job
     const job = createActiveJob({
       type: 'recapper',
       title: 'Recap Video Generation',
-      inputPath: $recapperConfig.inputFolder,
+      inputPath: photos ? `${photos.length} selected photos` : config.inputFolder,
       outputPath: finalOutputPath,
       dateRange: jobDateRange,
     });
@@ -436,7 +439,7 @@
       }));
 
       // Start background processing
-      return startRecapper(config, job.id);
+      return startRecapper(config, job.id, photos);
     })()
       .then((res) => {
         completeActiveJob(job.id, res);
@@ -531,7 +534,14 @@
           <h2 id="media-sources-section-title" class="title-sm">Media sources</h2>
         </div>
 
-        {#if $toolkitConfig.outputPath}
+        {#if $recapPhotos.length}
+          <div class="folder-status">
+            <span>{$recapPhotos.length} selected {$recapPhotos.length === 1 ? 'photo' : 'photos'} from Memories</span>
+            <button type="button" class="btn btn-secondary btn-sm" on:click={() => recapPhotos.set([])}>
+              Use a folder
+            </button>
+          </div>
+        {:else if $toolkitConfig.outputPath}
           <div class="toolkit-source-suggestion">
             <div class="suggestion-header">
               <div class="suggestion-left">
@@ -584,6 +594,7 @@
           </div>
         {/if}
 
+        {#if !$recapPhotos.length}
         <FilePicker
           id="recapper-input-folder"
           label="Input Images Folder"
@@ -631,6 +642,8 @@
           </div>
         {/if}
 
+        {/if}
+
         <FilePicker
           id="recapper-music-path"
           label="Soundtrack Audio File"
@@ -659,6 +672,7 @@
       </section>
 
       <!-- 2. Date Range & Timeline Filter -->
+      {#if !$recapPhotos.length}
       <DateRangePicker
         title="Date range & timeline filter"
         accentColor="purple"
@@ -670,6 +684,7 @@
         bind:endDate={$recapperConfig.dateRangeEnd}
         bind:selectedCount={selectedMemoriesCount}
       />
+      {/if}
 
       <!-- 3. Typography & Overlays -->
       <section class="card section-card" id="recap-overlays" aria-labelledby="recap-overlays-title">

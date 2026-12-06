@@ -1,4 +1,4 @@
-use std::{path::Path, time::Instant};
+use std::{path::{Path, PathBuf}, time::Instant};
 use tauri::{AppHandle, State};
 
 use crate::{
@@ -19,11 +19,19 @@ use crate::{
     state::{AppState, ProgressEmitter},
 };
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecapPhoto {
+    path: PathBuf,
+    taken_at: String,
+}
+
 /// Main Tauri command: run the Recapper video generation pipeline.
 #[tauri::command]
 pub async fn start_recapper(
     mut config: RecapperConfig,
     job_id: Option<String>,
+    photos: Option<Vec<RecapPhoto>>,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<ProcessingResult, String> {
@@ -33,7 +41,7 @@ pub async fn start_recapper(
         app, state.inner().clone(), job_id, "recapper", destination, config.input_folder.clone(), false,
         move |output_path, emitter| {
             config.output_path = output_path;
-            run_recapper(config, emitter)
+            run_recapper(config, photos, emitter)
         },
     ).await
 }
@@ -46,6 +54,7 @@ pub async fn cancel_recapper(state: State<'_, AppState>) -> Result<(), String> {
 
 fn run_recapper(
     config: RecapperConfig,
+    photos: Option<Vec<RecapPhoto>>,
     emitter: ProgressEmitter,
 ) -> anyhow::Result<ProcessingResult> {
     let start = Instant::now();
@@ -61,11 +70,26 @@ fn run_recapper(
         current_file: None,
     });
 
-    let image_paths = date_filter::filter_images_by_date(
-        Path::new(&config.input_folder),
-        config.date_range_start.as_deref(),
-        config.date_range_end.as_deref(),
-    )?;
+    let (image_paths, capture_dates) = if let Some(photos) = photos {
+        let mut selected: Vec<_> = photos.into_iter()
+            .map(|photo| (photo.path, parse_taken_at(&photo.taken_at)))
+            .collect();
+        for (path, _) in &selected {
+            if !path.is_file() {
+                anyhow::bail!("Selected photo is unavailable: {}", path.display());
+            }
+        }
+        selected.sort_by_key(|(_, date)| *date);
+        let (paths, dates): (Vec<_>, Vec<_>) = selected.into_iter().unzip();
+        (paths, Some(dates))
+    } else {
+        let paths = date_filter::filter_images_by_date(
+            Path::new(&config.input_folder),
+            config.date_range_start.as_deref(),
+            config.date_range_end.as_deref(),
+        )?;
+        (paths, None)
+    };
 
     if image_paths.is_empty() {
         anyhow::bail!("No images found in '{}' for the selected date range.", config.input_folder);
@@ -243,7 +267,8 @@ fn run_recapper(
             let duration = durations[i];
 
             let date_str = if config.date_enabled {
-                extract_date_from_filename(img_path)
+                capture_dates.as_ref().and_then(|dates| dates[i])
+                    .or_else(|| extract_date_from_filename(img_path))
                     .map(|dt| dt.format(&config.date_format).to_string())
                     .unwrap_or_default()
             } else {

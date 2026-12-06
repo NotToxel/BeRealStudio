@@ -4,6 +4,7 @@
     currentView,
     activeFeature,
     recapperConfig,
+    recapPhotos,
     completion,
     getPreferredRecapInputFolder,
     getSensibleRecapOutputPath,
@@ -70,6 +71,7 @@
   }
 
   function handleOpenRecapper() {
+    recapPhotos.set([]);
     if (outputPath) {
       $recapperConfig.inputFolder = getPreferredRecapInputFolder(outputPath, $completion?.createCombined);
       if (!$recapperConfig.outputPath) {
