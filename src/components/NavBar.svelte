@@ -1,5 +1,6 @@
 <script lang="ts">
   import { preloadView } from "$lib/viewLoaders";
+  import { processingStageLabel } from '$lib/processingStages';
   import { goBack, goForward, navigationStatus } from '$lib/navigation';
   import ArrowLeft from 'lucide-svelte/icons/arrow-left';
   import ArrowRight from 'lucide-svelte/icons/arrow-right';
@@ -43,10 +44,10 @@
 
 <svelte:window on:keydown={handleKeydown} />
 
-<header class="app-header">
-  <div class="header-inner">
+<header class="app-header" data-tauri-drag-region>
+  <div class="header-inner" data-tauri-drag-region>
     <!-- Zone 1 (Left): Brand identity & Quick Home -->
-    <div class="nav-zone-left">
+    <div class="nav-zone-left" data-tauri-drag-region>
       <div class="history-nav" role="group" aria-label="Navigation history">
         <button type="button" class="aux-nav-item" on:click={goBack} disabled={!$navigationStatus.canBack} aria-label="Go back" title="Back (Alt+Left; Cmd+[ on Mac)"><ArrowLeft size={16} /></button>
         <button type="button" class="aux-nav-item" on:click={goForward} disabled={!$navigationStatus.canForward} aria-label="Go forward" title="Forward (Alt+Right; Cmd+] on Mac)"><ArrowRight size={16} /></button>
@@ -69,7 +70,7 @@
     </div>
 
     <!-- Zone 2 (Center): Prominent Core Workflows -->
-    <div class="nav-zone-center">
+    <div class="nav-zone-center" data-tauri-drag-region>
       <div class="primary-nav-group" role="navigation" aria-label="Workflows">
         <button
           type="button"
@@ -116,7 +117,7 @@
     </div>
 
     <!-- Zone 3 (Right): Auxiliary Navigation & Background Queue Pill -->
-    <div class="nav-zone-right">
+    <div class="nav-zone-right" data-tauri-drag-region>
       {#if runningJobs.length > 1}
         <button
           type="button"
@@ -141,7 +142,7 @@
         >
           <Loader2 size={13} class="animate-spin text-amber-400" />
           <div class="queue-text">
-            <span class="queue-stage">{runningJobs[0].stage || 'Processing'}</span>
+            <span class="queue-stage">{processingStageLabel(runningJobs[0].stage)}</span>
             <span class="queue-pct tabular-nums">{runningJobs[0].percentage.toFixed(2)}%</span>
           </div>
         </button>
@@ -155,7 +156,7 @@
         >
           <Loader2 size={13} class="animate-spin text-amber-400" />
           <div class="queue-text">
-            <span class="queue-stage">{$progressState.stage || 'Processing'}</span>
+            <span class="queue-stage">{processingStageLabel($progressState.stage)}</span>
             <span class="queue-pct tabular-nums">{$progressState.percentage.toFixed(2)}%</span>
           </div>
         </button>
@@ -233,7 +234,7 @@
 
   .header-inner {
     display: grid;
-    grid-template-columns: 1fr auto 1fr;
+    grid-template-columns: minmax(max-content, 1fr) auto minmax(max-content, 1fr);
     align-items: center;
     gap: 12px;
     width: 100%;
@@ -373,12 +374,6 @@
     font-size: 11px;
   }
 
-  .queue-stage {
-    max-width: 92px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
   .queue-pct {
     font-weight: 650;
     font-variant-numeric: tabular-nums;
@@ -402,16 +397,12 @@
     .brand-ver { display: none; }
   }
 
-  @media (max-width: 960px) {
-    .queue-stage { display: none; }
-  }
-
   @media (max-width: 790px) {
     .brand-text { display: none; }
     .core-nav-btn { padding-inline: 9px; }
   }
 
-  @media (max-width: 630px) {
+  @media (max-width: 790px) {
     .header-inner {
       grid-template-columns: auto minmax(0, 1fr);
       gap: 5px 8px;
@@ -432,7 +423,7 @@
   }
 
   @media (max-width: 420px) {
-    .queue-pct { display: none; }
+    .queue-stage { display: none; }
     .brand-btn { display: none; }
     .header-inner { padding-inline: 8px; }
   }

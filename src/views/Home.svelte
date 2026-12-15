@@ -1,4 +1,7 @@
 <script lang="ts">
+  import ActivityActions from '$components/ActivityActions.svelte';
+  import ActivityJobDetails from '$components/ActivityJobDetails.svelte';
+  import ActivityStatus from '$components/ActivityStatus.svelte';
   import { explorerData, memoriesLoadError } from '$lib/memoriesStore';
   import {
     activeJobs,
@@ -15,17 +18,19 @@
   import Film from 'lucide-svelte/icons/film';
   import Calendar from 'lucide-svelte/icons/calendar';
   import ArrowRight from 'lucide-svelte/icons/arrow-right';
-
+  import Download from 'lucide-svelte/icons/download';
+  import History from 'lucide-svelte/icons/history';
 
   $: canResume = Boolean($explorerData || ($lastScannedArchivePath && !$memoriesLoadError));
   $: runningJobs = $activeJobs.filter((job) => job.status === 'running').length;
   $: recentActivity = $activityHistory.slice(0, 3);
 
-  const activityStatus = {
-    success: 'Completed',
-    warning: 'Finished with issues',
-    error: 'Failed',
-    cancelled: 'Cancelled',
+  const activityIcons = {
+    archive: Calendar,
+    morphe: Calendar,
+    toolkit: Images,
+    recapper: Film,
+    'memory-export': Download,
   };
   const activityDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
@@ -103,25 +108,43 @@
   {#if runningJobs || recentActivity.length}
     <section class="home-activity" aria-labelledby="home-activity-title">
       <div class="activity-heading">
-        <h2 id="home-activity-title" class="title-md">Recent activity</h2>
+        <div class="activity-heading-main">
+          <h2 id="home-activity-title" class="title-md">Recent activity</h2>
+          {#if runningJobs}
+            <span role="status"><ActivityStatus status="running" label={`${runningJobs} ${runningJobs === 1 ? 'job running' : 'jobs running'}`} /></span>
+          {/if}
+        </div>
         <button type="button" class="btn btn-ghost btn-sm" onclick={() => currentView.set('activity')}>
           View all activity
           <ArrowRight size={14} aria-hidden="true" />
         </button>
       </div>
-      {#if runningJobs}
-        <p class="running-jobs">{runningJobs} {runningJobs === 1 ? 'job running' : 'jobs running'}</p>
-      {/if}
       {#if recentActivity.length}
         <ul class="activity-list">
           {#each recentActivity as item (item.id)}
-            {@const date = new Date(item.timestamp)}
+            {@const date = item.timestamp ? new Date(item.timestamp) : null}
+            {@const Icon = activityIcons[item.type] ?? History}
+            {@const archiveName = /^[0-9a-f]{64}$/i.test(item.title) ? 'Morphe library' : item.title}
             <li class="activity-row">
-              <strong>{item.type === 'archive' ? `Archive scan · ${item.title}` : item.title}</strong>
-              <span>{activityStatus[item.status]}</span>
-              {#if Number.isFinite(date.getTime())}
-                <time datetime={item.timestamp}>{activityDate.format(date)}</time>
-              {/if}
+              <span class="activity-icon" data-type={item.type}>
+                <Icon size={18} strokeWidth={1.75} aria-hidden="true" />
+              </span>
+              <div class="activity-copy">
+                <strong>{item.type === 'archive' ? `Archive scan · ${archiveName}` : item.title}</strong>
+                {#if (item.type === 'archive' || item.type === 'morphe') && item.memoriesCount !== undefined}
+                  <span class="scan-count">· {item.memoriesCount.toLocaleString()} {item.memoriesCount === 1 ? 'memory' : 'memories'}</span>
+                {/if}
+                <ActivityJobDetails activity={item} compact />
+                <div class="activity-meta">
+                  <ActivityStatus status={item.status} />
+                  {#if date && Number.isFinite(date.getTime())}
+                    <time datetime={item.timestamp}>{activityDate.format(date)}</time>
+                  {:else}
+                    <span class="activity-date-unavailable">Time unavailable</span>
+                  {/if}
+                </div>
+              </div>
+              <div class="activity-row-actions"><ActivityActions activity={item} compact /></div>
             </li>
           {/each}
         </ul>
@@ -234,8 +257,8 @@
     transition: background var(--transition-fast);
   }
 
-  .photos { --workflow-bg: #222b37; --workflow-ink: #d8edff; }
-  .recap { --workflow-bg: #30253e; --workflow-ink: #f0dfff; }
+  .photos, .activity-icon[data-type='toolkit'] { --workflow-bg: #222b37; --workflow-ink: #d8edff; }
+  .recap, .activity-icon[data-type='recapper'] { --workflow-bg: #30253e; --workflow-ink: #f0dfff; }
   .workflow:hover { background: color-mix(in srgb, var(--workflow-bg), var(--workflow-ink) 12%); }
   .workflow:focus-visible { outline: 2px solid var(--workflow-ink); outline-offset: -5px; }
   .workflow-copy { display: grid; gap: 6px; }
@@ -245,7 +268,11 @@
 
   .home-activity {
     grid-column: 1 / -1;
-    padding: 8px 4px;
+    min-width: 0;
+    padding: 14px clamp(12px, 2vw, 28px) 6px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 16px;
+    background: var(--bg-card);
     color: var(--text-secondary);
   }
 
@@ -257,20 +284,57 @@
     gap: 8px 16px;
   }
 
-  .running-jobs { margin-top: 6px; font-size: 14px; }
-  .activity-list { margin-top: 8px; }
+  .activity-heading-main {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 16px;
+  }
+
+  .activity-list { margin-top: 6px; }
   .activity-row {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(10rem, auto) minmax(13rem, auto);
-    align-items: baseline;
-    gap: 4px 16px;
-    padding-block: 12px;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 4px 12px;
+    padding-block: 10px;
     border-top: 1px solid var(--border-subtle);
     font-size: 14px;
   }
-  .activity-row time { text-align: end; }
+  .activity-icon {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    background: var(--workflow-bg, var(--bg-card-hover));
+    color: var(--workflow-ink, var(--text-secondary));
+  }
+  .activity-icon[data-type='archive'], .activity-icon[data-type='memory-export'] {
+    --workflow-bg: #343522;
+    --workflow-ink: #f5efcb;
+  }
   .home-activity h2, .activity-row strong { color: var(--text-main); }
-  .activity-row strong { overflow-wrap: anywhere; }
+  .activity-row strong { font-weight: 600; overflow-wrap: anywhere; }
+  .activity-copy { min-width: 0; }
+  .scan-count { font-size: 13px; color: var(--text-secondary); margin-left: 4px; }
+
+  .activity-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    margin-top: 3px;
+    gap: 3px 10px;
+    color: var(--text-secondary);
+    font-size: 12px;
+  }
+  .activity-meta :global(.activity-status) { font-size: inherit; gap: 4px; }
+  .activity-meta time, .activity-date-unavailable {
+    border-left: 1px solid var(--border-medium);
+    padding-left: 10px;
+    font-variant-numeric: tabular-nums;
+  }
+  .activity-row-actions { justify-self: end; }
 
   @media (max-width: 980px) {
     .home-container { grid-template-columns: minmax(0, 1fr); }
@@ -291,7 +355,6 @@
 
   @media (max-width: 560px) {
     .workflow-list { grid-template-columns: minmax(0, 1fr); }
-    .activity-row { grid-template-columns: minmax(0, 1fr) auto; }
-    .activity-row strong { grid-column: 1 / -1; }
+    .activity-icon, .activity-row-actions { align-self: start; }
   }
 </style>

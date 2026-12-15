@@ -79,18 +79,6 @@
     }
   }
 
-  function handleMouseDown(e: MouseEvent) {
-    const win = getWindow();
-    if (!win) return;
-    if (e.button === 0 && !(e.target as HTMLElement)?.closest('button')) {
-      try {
-        win.startDragging();
-      } catch (err) {
-        console.error('Drag error:', err);
-      }
-    }
-  }
-
   function handleKeydown(e: KeyboardEvent) {
     if (e.key === 'F11') {
       e.preventDefault();
@@ -118,14 +106,12 @@
 
 <svelte:window on:keydown={handleKeydown} />
 
-<!-- The custom titlebar with direct startDragging + data-tauri-drag-region + double click to maximize -->
+<!-- Tauri handles dragging and double-click maximize on marked regions. -->
 <div
   class="custom-titlebar"
   role="toolbar"
   tabindex="-1"
   data-tauri-drag-region
-  on:mousedown={handleMouseDown}
-  on:dblclick={toggleMaximize}
 >
   <!-- Left Brand Group -->
   <div class="brand-zone" data-tauri-drag-region>
@@ -190,6 +176,7 @@
 </div>
 
 <style>
+  .brand-glyph { pointer-events:none }
   .custom-titlebar {
     display: flex;
     align-items: center;

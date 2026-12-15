@@ -2,16 +2,16 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import puppeteer from 'puppeteer-core';
+import { launchTestBrowser } from './launch-test-browser.mjs';
 
 const executablePath = process.env.BROWSER_PATH || [
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
   '/usr/bin/chromium', '/usr/bin/google-chrome',
 ].find(path => fs.existsSync(path));
-const browser = await puppeteer.launch({ executablePath, headless: true });
 const screenshotDirectory = process.env.NAVIGATION_SCREENSHOT_DIR || path.join(os.tmpdir(), 'bereal-navigation');
 fs.mkdirSync(screenshotDirectory, { recursive: true });
+const { browser, closeBrowser } = await launchTestBrowser({ executablePath, headless: true });
 try {
   const page = await browser.newPage();
   await page.setViewport({ width: 1280, height: 900 });
@@ -92,12 +92,12 @@ try {
   console.log('PASS feed and archive menu');
 
   await page.click('.card-select-checkbox'); await pause();
-  await page.click('.dock-btn.btn-primary'); await pause();
+  await clickText('.dock-btn', 'Export…'); await pause();
   assert(await exists('.modal-backdrop .modal-card'));
   await back(); assert(!await exists('.modal-backdrop .modal-card'));
   await forward(); assert(await exists('.modal-backdrop .modal-card'));
   await page.keyboard.press('Escape'); await pause();
-  await clickText('.header-action-btn', 'Orientation');
+  await clickText('.header-right button', 'Orientation');
   await page.waitForSelector('dialog[open]');
   await back(); assert(!await exists('dialog[open]'));
   await forward(); assert(await exists('dialog[open]'));
@@ -164,5 +164,5 @@ try {
   assert.deepEqual(errors, []);
   console.log('PASS bounded long-session history and native traversal after eviction');
 } finally {
-  await browser.close();
+  await closeBrowser();
 }

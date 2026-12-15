@@ -1,7 +1,9 @@
 <script lang="ts">
+  import ViewRecovery from '$components/ViewRecovery.svelte';
   import { withDeadline } from "$lib/jobCancellation";
   import { normalizeRecapFontSize } from '$lib/recapFontSize';
   import { onDestroy, onMount } from 'svelte';
+  import { setting } from '$lib/morphe';
   import { currentView, toolkitConfig, recapperConfig, activityHistory, processingSettingsSaveStatus, registerNativeActivitySync } from '$lib/stores';
   import { isTauri, loadSettings, saveSettings, detectFfmpeg, loadActivityHistory, saveActivityHistory, clearNativeActivityHistory, listInterruptedJobs } from '$lib/tauri';
   import NavigationScope from '$components/NavigationScope.svelte';
@@ -95,10 +97,16 @@
       if (cached) {
         const parsed = JSON.parse(cached);
         if (parsed.toolkit) toolkitConfig.update((c) => ({ ...c, ...parsed.toolkit }));
-        if (parsed.recapper) recapperConfig.update((c) => ({ ...c, ...parsed.recapper, fontSize: normalizeRecapFontSize(parsed.recapper.fontSize ?? c.fontSize) }));
+        if (parsed.recapper) recapperConfig.update((c) => ({
+          ...c,
+          ...parsed.recapper,
+          fontSize: normalizeRecapFontSize(parsed.recapper.fontSize ?? c.fontSize),
+          geocodingMode: parsed.recapper.geocodingMode === 'Nominatim' ? 'Nominatim' : 'Offline',
+        }));
       }
     } catch {}
 
+    void setting().catch(()=>{});
     // Register native dual-layer disk persistence for activity history
     registerNativeActivitySync(saveActivityHistory, clearNativeActivityHistory);
 
@@ -215,12 +223,7 @@
 <svelte:window on:beforeunload={flushScheduledSettings} />
 
 {#snippet viewRecovery(message: string, retry: () => void)}
-  <section class="view-status" aria-label="View recovery">
-    <p role="alert">{message}</p>
-    <button type="button" class="btn btn-primary btn-sm" on:click={retry}>Retry</button>
-    <button type="button" class="btn btn-secondary btn-sm" on:click={() => currentView.set('home')}>Go to Home</button>
-    <button type="button" class="btn btn-secondary btn-sm" on:click={() => window.location.reload()}>Reload App</button>
-  </section>
+  <ViewRecovery {message} {retry} />
 {/snippet}
 
 <!-- Retain Memories after its first visit so switching tabs keeps the grid and scroll position. -->
@@ -294,8 +297,4 @@
     opacity: 1;
   }
 
-  .view-status {
-    padding: 1rem;
-    color: var(--text-muted);
-  }
 </style>

@@ -237,6 +237,8 @@ export function createNavigation({ now = Date.now }: { now?: () => number } = {}
       }
     };
     const keydown = (event: KeyboardEvent) => {
+      // Native dialogs handle Escape locally. Keep app history shortcuts available.
+      if (event.key === 'Escape' && (event.target as HTMLElement)?.closest?.('dialog[open]')) return;
       const mac = /Mac|iPhone|iPad/.test(window.navigator.platform);
       const direction = event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
         ? event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0

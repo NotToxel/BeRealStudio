@@ -18,7 +18,7 @@
   }
 
   onMount(() => {
-    document.getElementById("startup-recovery")?.remove();
+    window.dispatchEvent(new Event('bereal-app-mounted'));
     let cleanup: (() => void) | undefined;
     let mounted = true;
     void tick().then(() => {
@@ -41,6 +41,9 @@
   });
   import { currentView } from '$lib/stores';
   import TitleBar from '$components/TitleBar.svelte';
+  import ImportProgress from '$components/memories/ImportProgress.svelte';
+  import OfflineImages from '$components/memories/OfflineImages.svelte';
+  import {experimentalMorpheImport} from '$lib/morphe';
   import NavBar from '$components/NavBar.svelte';
   import ErrorModal from '$components/ErrorModal.svelte';
   import MemoryContextMenu from '$components/memories/MemoryContextMenu.svelte';
@@ -71,6 +74,7 @@
 <MemoryContextMenu />
 <ExportMemoryModal />
 <MemoryFeedModal />
+{#if $experimentalMorpheImport}<OfflineImages/><ImportProgress/>{/if}
 {#if $orientationReviewOpen}
   {#await withDeadline(import('$components/memories/OrientationReview.svelte'), 15000, 'Orientation review did not load.')}
     <p class="orientation-status" role="status">Opening orientation review…</p>

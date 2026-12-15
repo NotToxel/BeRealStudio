@@ -1,3 +1,7 @@
+import { clearExportLayouts, exportLayout } from './viewerLayout';
+import { countryLabel } from './countryFlags';
+import { experimentalMorpheImport, matching, readCache, restoreOwner, socialFilter, profile, details, setting } from './morphe';
+import { savedPhotoEdits,photoEditKey } from './photoEdits';
 import { navigation } from './navigation';
 import { getSystemTimezone } from './timezones';
 import { writable, derived, get } from 'svelte/store';
@@ -5,6 +9,8 @@ import { join } from '@tauri-apps/api/path';
 import type { ExplorerData, ExplorerMemory, ExplorerFilterState, PipCorner } from './types';
 import { loadExplorerMemories, scanArchive, readMediaFileDataUrl, convertFileSrc, isTauri } from './tauri';
 import { lastScannedArchivePath, currentArchive } from './stores';
+import { captureTimezoneMemoryKey, captureTimezonesForArchive, localizeMemoryTimezone, rememberCaptureTimezones } from './memoryTimezones';
+import { matchesMemoryQuery, parseMemoryQuery } from './memorySearch';
 
 export const initialFilterState: ExplorerFilterState = {
   searchQuery: '',
@@ -26,10 +32,14 @@ export const initialFilterState: ExplorerFilterState = {
 // ─── Core Stores ──────────────────────────────────────────────────────────────
 
 export const explorerData = writable<ExplorerData | null>(null);
+export const photoSearchMode = writable(false);
+export const photoSearchMatches = writable<{ archive: string; phrase: string; ranks: ReadonlyMap<string, number> } | null>(null);
+let timezoneArchive: { path: string; mediaBasePath: string; userName?: string } | undefined;
 let previousArchiveData: ExplorerData | null = null;
 explorerData.subscribe(data => {
   // Replacing or disconnecting an archive must not resurrect its old dialogs.
   if (Boolean(data) !== Boolean(previousArchiveData) || data?.mediaBasePath !== previousArchiveData?.mediaBasePath || data?.userName !== previousArchiveData?.userName) {
+    clearExportLayouts();
     navigation.invalidate(key => key.startsWith('memories:') || key.startsWith('app:memory-menu:') || key.startsWith('app:orientation-') ||
       ['explorer-filter', 'calendar-month', 'feed', 'feed-index', 'context-menu', 'memory-export', 'batch-export', 'batch-timezone', 'map-focus', 'orientation-editor', 'orientation-review'].includes(key));
   }
@@ -44,7 +54,7 @@ export function leaveMemoriesLoad() {
 }
 export const memoriesLoadError = writable<string | null>(null);
 
-export const activeExplorerView = navigation.store<'grid' | 'calendar' | 'map'>('explorer-view', 'grid');
+export const activeExplorerView = navigation.store<'grid' | 'calendar' | 'map' | 'people'>('explorer-view', 'grid');
 export const mapFocusMemory = navigation.store<ExplorerMemory | null>('map-focus', null);
 export const activeFeedMemory = navigation.store<ExplorerMemory | null>('feed', null, true, undefined, 'feed');
 export const activeFeedIndex = navigation.store<number | null>('feed-index', null, false, undefined, 'feed');
@@ -61,6 +71,13 @@ export const explorerFilter = navigation.store<ExplorerFilterState>('explorer-fi
   return before !== after && JSON.stringify(previousFilters) === JSON.stringify(nextFilters) ? 300 : 0;
 }, 'filters');
 
+const noPhotoMatches: ReadonlyMap<string, number> = new Map();
+export const visualQuery = derived([explorerData, explorerFilter, photoSearchMode], ([$data, filter, enabled]) =>
+  enabled && filter.searchQuery.trim() ? parseMemoryQuery(filter.searchQuery, $data) : null);
+export const photoContentRanks = derived([explorerData, visualQuery, photoSearchMatches], ([$data, query, matches]) =>
+  query?.phrase ? matches?.archive === $data?.mediaBasePath && matches?.phrase === query.phrase
+    ? matches.ranks : noPhotoMatches : null);
+
 const memorySearchFields = new WeakMap<ExplorerMemory, string[]>();
 
 function hasSearchableLocationName(name?: string | null): name is string {
@@ -69,6 +86,11 @@ function hasSearchableLocationName(name?: string | null): name is string {
 
 function matchesMemorySearch(memory: ExplorerMemory, query: string): boolean {
   if (!query) return true;
+
+  if (memory.social) {
+    const matchesUser = ({ username }: { username: string }) => ('@' + username.toLowerCase()).includes(query);
+    if (memory.social.comments.some(matchesUser) || memory.social.realmojis.some(matchesUser)) return true;
+  }
 
   let fields = memorySearchFields.get(memory);
   if (!fields) {
@@ -389,29 +411,36 @@ export function clearSelection() {
   lastSelectedCalendarDate.set(null);
 }
 
-// Batch update timezone override on in-memory explorer data
-export function updateMemoriesTimezone(ids: Set<string>, timezone: string) {
-  const clock = new Intl.DateTimeFormat('en-GB', {
-    timeZone: timezone,
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  });
+export function updateMemoriesTimezones(zones: ReadonlyMap<string, string>, onlyUnedited = false) {
+  let count = 0;
+  let persisted = true;
   explorerData.update((data) => {
     if (!data) return data;
-    const memories = data.memories.map((m) => {
-      if (ids.has(m.id) && !m.timezone) {
-        const takenAt = new Date(m.takenAt);
-        const timeFormatted = Number.isNaN(takenAt.getTime()) ? m.timeFormatted : clock.format(takenAt);
-        return { ...m, timezoneOverride: timezone, timeFormatted };
-      }
-      return m;
+    const changed: Array<{ memory: ExplorerMemory; zone: string }> = [];
+    const memories = data.memories.map((memory) => {
+      const zone = zones.get(memory.id);
+      if (zone === undefined || (onlyUnedited && memory.timezoneOverride)) return memory;
+      const updated = localizeMemoryTimezone(memory, zone);
+      if (updated !== memory) changed.push({ memory, zone });
+      return updated;
     });
+    if (!changed.length) return data;
+
+    count = changed.length;
+    const archive = timezoneArchive;
+    persisted = !!archive && archive.mediaBasePath === data.mediaBasePath && archive.userName === data.userName &&
+      rememberCaptureTimezones(archive.path, Object.fromEntries(changed.map(({ memory, zone }) => [captureTimezoneMemoryKey(memory), zone])));
     return { ...data, memories };
   });
+  return { count, persisted };
+}
+
+export function updateMemoriesTimezone(ids: Set<string>, timezone: string) {
+  return updateMemoriesTimezones(new Map([...ids].map(id => [id, timezone])));
 }
 
 export interface ExplorerFilterCounts {
+  socialCandidates: NonNullable<ExplorerMemory["social"]>[];
   byYear: Map<number, number>;
   byMonth: Map<string, number>;
   byCountry: Map<string, number>;
@@ -449,10 +478,15 @@ function matchesQuickFilter(filter: 'all' | 'include' | 'exclude', hasValue: boo
   return filter === 'all' || (filter === 'include') === hasValue;
 }
 
-const explorerResults = derived([explorerData, explorerFilter], ([$data, filter]) => {
+function accepts(selection: string | number | string[] | number[], value?: number | string) {
+  return selection === 'all' || (Array.isArray(selection) ? selection.some(item => item === value) : selection === value);
+}
+
+const explorerResults = derived([explorerData, explorerFilter, photoContentRanks, visualQuery, socialFilter], ([$data, filter, photoRanks, visual, social]) => {
   const memories: ExplorerMemory[] = [];
   const cityCountsByCountry = new Map<string, Map<string, number>>();
   const counts: ExplorerFilterCounts = {
+    socialCandidates: [],
     byYear: new Map(),
     byMonth: new Map(),
     byCountry: new Map(),
@@ -477,15 +511,18 @@ const explorerResults = derived([explorerData, explorerFilter], ([$data, filter]
   const mediaFilter = filter.mediaFilter ?? (filter.hasVideoOnly ? 'include' : 'all');
 
   for (const memory of $data?.memories ?? []) {
-    if (!matchesMemorySearch(memory, query)) continue;
+    const matchesSocial = !$data?.enhanced || matching(memory.social, social);
+    if (photoRanks && !photoRanks.has(memory.id)) continue;
+    if (visual ? !matchesMemoryQuery(memory, visual) : !matchesMemorySearch(memory, query)) continue;
 
     // A facet includes records that fail only that facet's own filter.
     let excludedBy = 0;
-    if (filter.selectedYear !== 'all' && memory.year !== filter.selectedYear) excludedBy |= YEAR;
-    if (filter.selectedMonth !== 'all' && memory.monthKey !== filter.selectedMonth) excludedBy |= MONTH;
-    if (filter.selectedCountry !== 'all' && memory.country !== filter.selectedCountry) excludedBy |= COUNTRY;
-    if (filter.selectedCity !== 'all' && memory.city !== filter.selectedCity) excludedBy |= CITY;
-    if (filter.selectedSuburb !== 'all' && memory.suburb !== filter.selectedSuburb) excludedBy |= SUBURB;
+    if (!accepts(filter.selectedYear, memory.year)) excludedBy |= YEAR;
+    if (!accepts(filter.selectedMonth, memory.monthKey)) excludedBy |= MONTH;
+    const country = countryLabel(memory.country);
+    if (!accepts(filter.selectedCountry, country)) excludedBy |= COUNTRY;
+    if (!accepts(filter.selectedCity, memory.city)) excludedBy |= CITY;
+    if (!accepts(filter.selectedSuburb, memory.suburb)) excludedBy |= SUBURB;
     if ((excludedBy & (excludedBy - 1)) !== 0) continue;
 
     const hasLocation = hasMemoryLocation(memory);
@@ -494,7 +531,7 @@ const explorerResults = derived([explorerData, explorerFilter], ([$data, filter]
     const hasVideo = isMemoryVideo(memory);
 
     // Quick chip counts omit all four quick filters.
-    if (excludedBy === 0) {
+    if (matchesSocial && excludedBy === 0) {
       counts[hasLocation ? 'locationWithCount' : 'locationWithoutCount']++;
       counts[hasBts ? 'btsWithCount' : 'btsWithoutCount']++;
       counts[hasCaption ? 'captionWithCount' : 'captionWithoutCount']++;
@@ -504,20 +541,22 @@ const explorerResults = derived([explorerData, explorerFilter], ([$data, filter]
     if (!matchesQuickFilter(locationFilter, hasLocation) || !matchesQuickFilter(btsFilter, hasBts)
       || !matchesQuickFilter(captionFilter, hasCaption) || !matchesQuickFilter(mediaFilter, hasVideo)) continue;
 
+    if (!excludedBy && memory.social) counts.socialCandidates.push(memory.social);
+    if (!matchesSocial) continue;
     if (excludedBy === 0) memories.push(memory);
     if (excludedBy === 0 || excludedBy === YEAR) increment(counts.byYear, memory.year);
     if (excludedBy === 0 || excludedBy === MONTH) increment(counts.byMonth, memory.monthKey);
-    if ((excludedBy === 0 || excludedBy === COUNTRY) && memory.country) increment(counts.byCountry, memory.country);
+    if ((excludedBy === 0 || excludedBy === COUNTRY) && country) increment(counts.byCountry, country);
     if ((excludedBy === 0 || excludedBy === SUBURB) && memory.suburb) increment(counts.bySuburb, memory.suburb);
     if (excludedBy === 0 || excludedBy === CITY) {
       if (memory.city) increment(counts.byCity, memory.city);
       const city = memory.city || (memory.locationName?.split(',', 1)[0].trim() ?? '');
       if (city) {
-        const country = memory.country || 'Other';
-        let cityCounts = cityCountsByCountry.get(country);
+        const group = country || 'Other';
+        let cityCounts = cityCountsByCountry.get(group);
         if (!cityCounts) {
           cityCounts = new Map();
-          cityCountsByCountry.set(country, cityCounts);
+          cityCountsByCountry.set(group, cityCounts);
         }
         increment(cityCounts, city);
       }
@@ -533,10 +572,11 @@ const explorerResults = derived([explorerData, explorerFilter], ([$data, filter]
       totalPosts += count;
       return { name, count };
     });
-    groupedCities.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
     cities.push({ country, totalPosts, cities: groupedCities });
   }
-  cities.sort((a, b) => b.totalPosts - a.totalPosts || a.country.localeCompare(b.country));
+  if (photoRanks) {
+    memories.sort((a, b) => photoRanks.get(a.id)! - photoRanks.get(b.id)!);
+  }
   return { memories, counts, cities };
 });
 
@@ -619,7 +659,38 @@ export async function loadMemories(path?: string, recordImport = false): Promise
     const data = await loadExplorerMemories(targetPath);
     if (request !== memoriesLoadRequest) return false;
     lastScannedArchivePath.set(targetPath);
-    explorerData.set(data);
+    timezoneArchive = { path: targetPath, mediaBasePath: data.mediaBasePath, userName: data.userName };
+    profile.set(''); details.set(null); socialFilter.set({});
+    if (!data.enhanced && get(activeExplorerView)==='people') activeExplorerView.set('grid');
+    restoreOwner(targetPath,data.userName);
+    if (data.enhanced) {
+      if (!get(experimentalMorpheImport) && !(await setting())) throw Error('Enhanced import disabled');
+      void readCache().catch(()=>{});
+      for (const m of data.memories) m.social=data.enhanced.events[m.index] || undefined;
+    }
+    const original=data.enhanced?.original;
+    const savedTimezones = captureTimezonesForArchive(targetPath);
+    if(original){
+      const inherited=captureTimezonesForArchive(original);
+      if(Object.keys(inherited).length) {
+        Object.assign(savedTimezones,{...inherited,...savedTimezones});
+        rememberCaptureTimezones(targetPath,savedTimezones);
+      }
+      const edits=get(savedPhotoEdits);
+      const inheritedEdits=Object.values(edits).filter(e=>e.archive===original && !edits[photoEditKey(e.primaryFile,targetPath)]);
+      if(inheritedEdits.length) savedPhotoEdits.update(current=>{
+        const next={...current};
+        for(const e of inheritedEdits) next[photoEditKey(e.primaryFile,targetPath)]={...e,archive:targetPath};
+        return next;
+      });
+    }
+    explorerData.set({
+      ...data,
+      memories: data.memories.map(memory => {
+        const zone = savedTimezones[captureTimezoneMemoryKey(memory)];
+        return zone ? localizeMemoryTimezone(memory, zone) : memory;
+      }),
+    });
     if (path && recordImport) {
       void scanArchive(targetPath).catch((error) => console.warn('Could not validate imported archive:', error));
     }
@@ -727,7 +798,9 @@ export function prevFeedMemory() {
 }
 
 export function resetFilters() {
+  socialFilter.set({});
   explorerFilter.set({ ...initialFilterState });
+  photoSearchMatches.set(null);
 }
 
 // ─── Custom Context Menu State ────────────────────────────────────────────────
@@ -891,16 +964,19 @@ export const exportModalState = navigation.store<{
   isOpen: boolean;
   memory: ExplorerMemory | null;
   initialCorner?: PipCorner;
+  initialSwapped?: boolean;
 }>('memory-export', {
   isOpen: false,
   memory: null,
 }, true);
 
-export function openExportModal(memory: ExplorerMemory, initialCorner?: PipCorner) {
+export function openExportModal(memory: ExplorerMemory, initialCorner?: PipCorner, initialSwapped?: boolean) {
+  const remembered = exportLayout(memory.primaryPath);
   exportModalState.set({
     isOpen: true,
     memory,
-    initialCorner,
+    initialCorner: initialCorner ?? remembered?.corner,
+    initialSwapped: initialSwapped ?? remembered?.swapped,
   });
 }
 

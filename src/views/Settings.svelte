@@ -3,6 +3,12 @@
   import { onMount } from 'svelte';
   import { readTextFile, writeTextFile } from '@tauri-apps/plugin-fs';
   import Modal from '$components/Modal.svelte';
+  import { experimentalMorpheImport, setting, resetImages } from '$lib/morphe';
+  import { safeInvoke } from '$lib/tauri';
+  import { refreshLibraries, resolveLibrary } from '$lib/libraryManager';
+  import { loadMemories, memoriesLoadError, explorerData as socialData, activeExplorerView as socialView, closeFeed as closeSocialFeed, leaveMemoriesLoad as stopLoading } from '$lib/memoriesStore';
+  import { lastScannedArchivePath as lastSocialPath } from '$lib/stores';
+  import Flask from 'lucide-svelte/icons/flask-conical';
   import Toggle from '$components/Toggle.svelte';
   import { APP_VERSION } from '$lib/version';
   import { isDev } from '$lib/devMode';
@@ -311,7 +317,55 @@
     }
   }
 
+  let removing=false;
+  let savingExperimental=false;
+  const previousLibraryKey = 'bereal-previous-morphe-library';
+  async function changeExperimental(value:boolean) {
+    savingExperimental=true;
+    try {
+      const current = $lastSocialPath;
+      const linked = $socialData?.enhanced;
+      const indexed = (p:string) => /[\\/]enhanced[\\/][a-f0-9]{64}$/i.test(p);
+      const source = linked?.original || '';
+      await setting(value);
+      if (!value) {
+        stopLoading();
+        if (linked || indexed(current)) {
+          localStorage.setItem(previousLibraryKey, current);
+          closeSocialFeed();
+          socialView.set('grid');
+          socialData.set(null);
+          lastSocialPath.set(source);
+          if (source && !(await loadMemories(source))) throw Error($memoriesLoadError || 'Could not reopen archive.');
+        }
+        if (indexed($toolkitConfig.inputPath)) $toolkitConfig.inputPath = source;
+      } else {
+        const list = await refreshLibraries();
+        if ($lastSocialPath !== current) return;
+        const previous = list.find(l => l.path === localStorage.getItem(previousLibraryKey));
+        const match = current ? resolveLibrary(current, previous ? [previous, ...list] : list) : previous;
+        if (match) {
+          stopLoading();
+          closeSocialFeed();
+          if (!(await loadMemories(match.path))) throw Error($memoriesLoadError || 'Could not restore linked library.');
+        }
+      }
+    } catch(e){showToast(String(e),false)}
+    finally {savingExperimental=false}
+  }
+  async function removeLibraries(){
+    await changeExperimental(false);
+    if($experimentalMorpheImport)return;
+    try {await safeInvoke('morphe_cache',{action:'remove'});resetImages();
+      localStorage.removeItem(previousLibraryKey);
+      for (const key of Object.keys(localStorage)) {
+        if(key.startsWith('bereal-owner-')) localStorage.removeItem(key);
+      }
+      removing=false;showToast('Experimental libraries removed.')}
+    catch(e){showToast(String(e),false)}
+  }
   function handleConfirmReset() {
+    void changeExperimental(false);
     showResetModal = false;
     toolkitConfig.set({ ...defaultToolkitConfig });
     recapperConfig.set({ ...defaultRecapperConfig });
@@ -333,6 +387,7 @@
     { id: 'system', label: 'System & encoders', icon: Sliders },
     { id: 'location', label: 'Offline location data', icon: Globe },
     { id: 'maintenance', label: 'Backups & privacy', icon: ShieldCheck },
+    { id: 'experimental', label: 'Experimental', icon: Flask },
     ...(isDev ? [{ id: 'developer', label: 'Developer tools', icon: Bug }] : []),
   ];
   let activeSection = 'memories';
@@ -1040,6 +1095,20 @@
       </div>
     </div>
 
+    <div class="card section-card" hidden={activeSection !== 'experimental'}>
+      <h2 class="title-sm">Experimental features</h2>
+      <p class="text-secondary text-sm">These features are in development and may change.</p>
+      <Toggle label="Morphe backup support" badge="Experimental" checked={$experimentalMorpheImport} disabled={savingExperimental}
+        onChange={changeExperimental} description="Open an unofficial backup or add JSON sidecars to an existing archive in Memories. Images of other people require a separate download." />
+      <p class="text-secondary text-sm">Turning this off keeps the local index and downloaded images. Your original files stay in place.</p>
+      {#if removing}
+        <p>Remove all experimental indexes and downloaded images from this device?</p>
+        <button class="btn btn-secondary" on:click={()=>removing=false}>Cancel</button>
+        <button class="btn btn-danger" on:click={removeLibraries}>Remove libraries</button>
+      {:else}
+        <button class="btn btn-secondary btn-sm" on:click={()=>removing=true}>Remove experimental data…</button>
+      {/if}
+    </div>
     <!-- Privacy and reset -->
     <div class="card section-card" hidden={activeSection !== 'maintenance'}>
       <div class="head-title">
@@ -1059,7 +1128,7 @@
 
         <button type="button" class="btn btn-danger btn-sm" on:click={() => (showResetModal = true)}>
           <RotateCcw size={13} />
-          <span>Reset photo and recap settings…</span>
+          <span>Reset photo, recap and experimental settings…</span>
         </button>
       </div>
     </div>
@@ -1093,16 +1162,16 @@
 
   </div>
 
-  <Modal bind:open={showResetModal} title="Reset photo and recap settings?" maxWidth="440px">
+  <Modal bind:open={showResetModal} title="Reset photo, recap and experimental settings?" maxWidth="440px">
     <svelte:fragment slot="title">
       <div class="modal-head">
         <AlertTriangle size={20} class="text-rose-400" />
-        <h3 class="title-sm font-bold text-white">Reset photo and recap settings?</h3>
+        <h3 class="title-sm font-bold text-white">Reset photo, recap and experimental settings?</h3>
       </div>
     </svelte:fragment>
 
     <p class="text-secondary text-xs">
-      This restores photo processing and recap preferences to their defaults, including saved processing paths, quality options, and location rules. Your archives, exports, Memories display and playback preferences, downloaded location data, and logs stay on this device.
+      This disables experimental import and restores photo processing and recap preferences to their defaults, including saved processing paths, quality options, and location rules. Your archives, exports, Memories display and playback preferences, downloaded location data, and logs stay on this device.
     </p>
 
     <svelte:fragment slot="footer">
