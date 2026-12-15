@@ -7,6 +7,7 @@
   } from '$lib/memoriesStore';
   import { listCommonTimezones } from '$lib/tauri';
   import { getSystemTimezone, withSystemTimezone } from '$lib/timezones';
+  import { canSetMemoryTimezone } from '$lib/memoryTimezones';
   import type { TimezoneOption } from '$lib/types';
   import X from 'lucide-svelte/icons/circle-x';
   import Globe from 'lucide-svelte/icons/globe';
@@ -21,7 +22,7 @@
   let searchQuery = '';
   let isSaving = false;
 
-  $: eligible = $selectedMemories.filter((memory) => !memory.timezone);
+  $: eligible = $selectedMemories.filter(canSetMemoryTimezone);
   $: count = eligible.length;
   $: gpsCount = $selectedMemories.length - count;
   $: if (isOpen) {
@@ -69,7 +70,7 @@
           <p class="modal-subtitle">
             {count} selected {count === 1 ? 'photo needs' : 'photos need'} a fallback time zone.
             {#if gpsCount > 0}
-              {gpsCount} {gpsCount === 1 ? 'photo uses its' : 'photos use their'} GPS time zone.
+              {gpsCount} {gpsCount === 1 ? 'photo has' : 'photos have'} GPS data or an existing capture time zone.
             {/if}
           </p>
         </div>

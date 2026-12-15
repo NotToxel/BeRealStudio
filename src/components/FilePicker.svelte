@@ -196,6 +196,8 @@
 
   .input-text {
     flex: 1;
+    min-width: 0;
+    font-family: var(--font-ui);
     font-variant-numeric: tabular-nums;
     font-size: 12.5px;
     transition: border-color var(--transition-normal), box-shadow var(--transition-normal), background var(--transition-normal);

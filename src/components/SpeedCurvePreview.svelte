@@ -181,7 +181,7 @@
     <div class="timeline-track">
       <!-- Background Audio Waveform Layer -->
       {#if waveform && waveform.length > 0}
-        <div class="audio-waveform-layer" title="Live audio waveform envelope">
+        <div class="audio-waveform-layer" title="Soundtrack average level">
           {#each waveform as peak}
             <div
               class="waveform-bar"
@@ -350,7 +350,6 @@
     align-items: center;
     justify-content: space-between;
     padding: 0 4px;
-    gap: 1.5px;
     opacity: 0.28;
     pointer-events: none;
     z-index: 0;
@@ -358,7 +357,7 @@
 
   .waveform-bar {
     flex: 1;
-    min-width: 1.5px;
+    min-width: 0;
     background: linear-gradient(180deg, #a855f7 0%, #38bdf8 100%);
     border-radius: 1px;
     transition: height 0.2s ease;

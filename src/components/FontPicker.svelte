@@ -44,7 +44,7 @@
 
   async function handleBrowseCustomFont() {
     try {
-      const file = await pickFile('Select Custom Font File', ['ttf', 'otf', 'woff2']);
+      const file = await pickFile('Select Custom Font File', ['ttf', 'otf']);
       if (file) {
         selectedPath = file;
         isOpen = false;

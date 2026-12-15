@@ -11,7 +11,11 @@
   export let presets: { label: string; value: number }[] = [];
   export let accentColor: 'yellow' | 'violet' | 'emerald' | 'cyan' = 'yellow';
 
-  let isFocused = false;
+  export let help = '';
+  export let normalize: (input: number) => number = (input) =>
+    Number.isFinite(input) ? Math.min(Math.max(+input.toFixed(2), min), max) : min;
+
+  $: isCustom = presets.length > 0 && !presets.some((preset) => preset.value === value);
 
   function increment() {
     value = Math.min(+(value + step).toFixed(2), max);
@@ -21,14 +25,6 @@
     value = Math.max(+(value - step).toFixed(2), min);
   }
 
-  function handleBlur() {
-    isFocused = false;
-    if (value === null || value === undefined || isNaN(value)) {
-      value = min;
-    } else {
-      value = Math.min(Math.max(+Number(value).toFixed(2), min), max);
-    }
-  }
 </script>
 
 <div class="stepper-component accent-{accentColor}">
@@ -42,6 +38,7 @@
             type="button"
             class="preset-pill"
             class:active={value === p.value}
+            aria-pressed={value === p.value}
             on:click={() => (value = p.value)}
           >
             {p.label}
@@ -50,7 +47,7 @@
       </div>
     {/if}
 
-    <div class="stepper-box" class:focused={isFocused}>
+    <div class="stepper-box" class:custom={isCustom}>
       <button
         type="button"
         class="btn-step"
@@ -66,12 +63,14 @@
           type="number"
           aria-label={label}
           class="num-input tabular-nums"
-          bind:value
+          value={value}
+          on:change={(event) => {
+            value = normalize(event.currentTarget.valueAsNumber);
+            event.currentTarget.value = String(value);
+          }}
           {min}
           {max}
           {step}
-          on:focus={() => (isFocused = true)}
-          on:blur={handleBlur}
         />
         {#if unit}
           <span class="unit-badge tabular-nums">{unit}</span>
@@ -89,6 +88,7 @@
       </button>
     </div>
   </div>
+  {#if help}<p class="stepper-help">{help}</p>{/if}
 </div>
 
 <style>
@@ -195,7 +195,8 @@
     padding: 2px;
     height: 36px;
     flex-shrink: 0;
-    width: 96px;
+    width: max-content;
+    max-width: 100%;
     box-sizing: border-box;
     transition: border-color 120ms ease, box-shadow 120ms ease;
     box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.3);
@@ -205,29 +206,30 @@
     border-color: var(--border-medium);
   }
 
-  .accent-yellow .stepper-box.focused {
+  .accent-yellow :is(.stepper-box:focus-within, .stepper-box.custom) {
     border-color: rgba(255, 230, 0, 0.5);
     box-shadow: 0 0 10px rgba(255, 230, 0, 0.2);
   }
 
-  .accent-violet .stepper-box.focused {
+  .accent-violet :is(.stepper-box:focus-within, .stepper-box.custom) {
     border-color: rgba(139, 92, 246, 0.55);
     box-shadow: 0 0 10px rgba(139, 92, 246, 0.22);
   }
 
-  .accent-cyan .stepper-box.focused {
+  .accent-cyan :is(.stepper-box:focus-within, .stepper-box.custom) {
     border-color: rgba(56, 189, 248, 0.55);
     box-shadow: 0 0 10px rgba(56, 189, 248, 0.22);
   }
 
-  .accent-emerald .stepper-box.focused {
+  .accent-emerald :is(.stepper-box:focus-within, .stepper-box.custom) {
     border-color: rgba(16, 185, 129, 0.55);
     box-shadow: 0 0 10px rgba(16, 185, 129, 0.22);
   }
 
   .btn-step {
-    width: 22px;
-    height: 26px;
+    width: 27px;
+    height: 28px;
+    padding: 0;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -266,7 +268,8 @@
   }
 
   .num-input {
-    width: 32px;
+    width: 5ch;
+    box-sizing: content-box;
     background: transparent;
     border: none;
     color: var(--text-main);
@@ -283,6 +286,12 @@
   .num-input::-webkit-outer-spin-button {
     -webkit-appearance: none;
     margin: 0;
+  }
+
+  .stepper-help {
+    color: var(--text-secondary);
+    font-size: var(--text-xs);
+    line-height: 1.4;
   }
 
   .unit-badge {

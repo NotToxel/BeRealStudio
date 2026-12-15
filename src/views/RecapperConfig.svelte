@@ -1,14 +1,15 @@
 <script module lang="ts">
   import { writable } from 'svelte/store';
-  import type { ArchiveInfo } from '$lib/types';
+  import type { AudioAnalysis, RecapSourceInfo } from '$lib/types';
 
-  const folderScan = writable<{ path: string; pending: boolean; metadata?: ArchiveInfo; error?: 'empty' | 'unreadable'; retried?: boolean }>({
+  const folderScan = writable<{ path: string; pending: boolean; metadata?: RecapSourceInfo; error?: 'empty' | 'unreadable'; retried?: boolean }>({
     path: '', pending: false,
   });
-  const audioScan = writable<{ path: string; pending: boolean; waveform?: number[]; failed?: boolean }>({
+  const audioScan = writable<{ path: string; pending: boolean; analysis?: AudioAnalysis; failed?: boolean }>({
     path: '', pending: false,
   });
   let folderRequest = 0;
+  let lastFolderRefresh = 0;
   let audioRequest = 0;
   let previewPanel: HTMLElement;
 </script>
@@ -17,6 +18,8 @@
   import { listenWithDeadline, withDeadline } from '$lib/jobCancellation';
   import { onDestroy, onMount } from 'svelte';
   import { normalizeRecapFontSize } from '$lib/recapFontSize';
+  import { animateJobResults } from '$lib/viewLoaders';
+  import { countRecapFolderPhotos, formatRecapDuration, getRecapPacing } from '$lib/recapPacing';
   import { JOB_CANCELLED } from '$lib/jobCancellation';
   import { get } from 'svelte/store';
   import { demoRecapInputFolder, isDemoExplicitlyRequested } from '$lib/devMode';
@@ -24,7 +27,9 @@
     currentView,
     toolkitConfig,
     recapperConfig,
+    defaultRecapperConfig,
     recapperResult,
+    recapRenderPreviews,
     isProcessing,
     progressState,
     liveLogs,
@@ -47,17 +52,21 @@
     getPreferredRecapInputFolder,
     getSensibleRecapOutputPath,
     currentArchive,
+    recapFolderRefresh,
     recapPhotos,
-    archiveMetadata,
+    recapSwapCameras,
   } from '$lib/stores';
   import {
     isTauri,
     listInterruptedJobs,
-    scanArchive,
+    scanRecapFolder,
+    scanRecapSelection,
+    renderPhotoPreview,
     startRecapper,
     onRecapperProgress,
     onRecapperLog,
     onJobProgress,
+    onJobPreview,
     onJobLog,
     checkOfflineGeoDb,
     downloadOfflineGeoDb,
@@ -66,8 +75,11 @@
     checkDestinationStatus,
   } from '$lib/tauri';
   import Modal from '$components/Modal.svelte';
-  import type { SpeedMode } from '$lib/types';
+  import type { RecapPhoto, SpeedMode } from '$lib/types';
+  import { defaultPhotoEdits } from '$lib/photoEdits';
+  import { getSafeImageSrc } from '$lib/memoriesStore';
   import FolderSearch from 'lucide-svelte/icons/folder-search';
+  import Images from 'lucide-svelte/icons/images';
   import RefreshCw from 'lucide-svelte/icons/refresh-cw';
   import Music from 'lucide-svelte/icons/music';
   import Type from 'lucide-svelte/icons/type';
@@ -87,42 +99,62 @@
   import Loader2 from 'lucide-svelte/icons/loader-circle';
   import User from 'lucide-svelte/icons/circle-user';
   import Mountain from 'lucide-svelte/icons/mountain';
+  import EditorHeader from '$components/EditorHeader.svelte';
   import FilePicker from '$components/FilePicker.svelte';
   import DateRangePicker from '$components/DateRangePicker.svelte';
   import Toggle from '$components/Toggle.svelte';
   import FontPicker from '$components/FontPicker.svelte';
+  import CaptionColorPicker from '$components/CaptionColorPicker.svelte';
+  import SoundtrackWaveform from '$components/SoundtrackWaveform.svelte';
+  import Skeleton from '$components/Skeleton.svelte';
+  import PerspectiveSwitcher from '$components/memories/PerspectiveSwitcher.svelte';
   import FontSizePicker from '$components/FontSizePicker.svelte';
+  import RecapTextPreview from '$components/RecapTextPreview.svelte';
   import Stepper from '$components/Stepper.svelte';
   import SpeedCurvePreview from '$components/SpeedCurvePreview.svelte';
-  import { BUILTIN_FONT_OPTIONS } from '$lib/fonts';
   import RuleEditor from '$components/RuleEditor.svelte';
+
+  const maxMinimumVideoLength = 300;
 
   let selectedMemoriesCount = 0;
   let retryFinished = false;
   let folderDebounce: ReturnType<typeof setTimeout> | undefined;
 
-  $: folderStatus = $folderScan.path === $recapperConfig.inputFolder ? $folderScan : undefined;
+  $: inputFolder = $recapperConfig.inputFolder;
+  $: folderStatus = $folderScan.path === inputFolder ? $folderScan : undefined;
   $: recapperArchiveMeta = folderStatus?.metadata;
-  $: audioStatus = $audioScan.path === $recapperConfig.musicPath ? $audioScan : undefined;
+  $: soundtrackPath = $recapperConfig.musicPath.trim();
+  $: audioStatus = $audioScan.path === soundtrackPath ? $audioScan : undefined;
+  $: soundtrackLoading = Boolean(soundtrackPath) && (!audioStatus || audioStatus.pending);
+  $: hasPacingSource = Boolean($recapPhotos.length || $recapperConfig.inputFolder.trim());
+  $: folderLoading = Boolean(inputFolder.trim()) && (!folderStatus || folderStatus.pending);
+  $: pacingPhotoCount = selectedRecapPhotos.length
+    ? (verifiedMemoryCount?.selection === $recapPhotos ? verifiedMemoryCount.count : selectedRecapPhotos.length)
+    : countRecapFolderPhotos(recapperArchiveMeta, $recapperConfig.dateRangeStart, $recapperConfig.dateRangeEnd, selectedMemoriesCount);
+  $: pacing = audioStatus?.analysis && pacingPhotoCount > 0
+    ? getRecapPacing(audioStatus.analysis.duration, pacingPhotoCount, $recapperConfig)
+    : undefined;
 
-  async function handleFolderScan(path: string) {
+  async function handleFolderScan(path: string, force = false) {
     const request = ++folderRequest;
     retryFinished = false;
     const previous = get(folderScan);
-    const retried = path === previous.path && Boolean(previous.error);
+    const retried = !force && path === previous.path && Boolean(previous.error);
     folderScan.set(retried
       ? { ...previous, pending: true }
-      : { path, pending: Boolean(path.trim()) });
+      : { path, pending: Boolean(path.trim()), metadata: path === previous.path ? previous.metadata : undefined });
     if (!path.trim()) return;
     try {
       const demoArchive = !isTauri() && path === demoRecapInputFolder && isDemoExplicitlyRequested()
         ? get(currentArchive)
         : null;
-      const meta = demoArchive ?? await withDeadline(scanArchive(path), 30000, "The folder scan is taking longer than expected.");
+      const meta: RecapSourceInfo = demoArchive
+        ? { ...demoArchive, portraitFallbackCount: 0, landscapeFitCount: 0, unreadableCount: 0 }
+        : await withDeadline(scanRecapFolder(path), 30000, "The folder scan is taking longer than expected.");
       if (request !== folderRequest) return;
-      folderScan.set(meta.isValid && meta.entryCount > 0
+      folderScan.set(meta.entryCount > 0
         ? { path, pending: false, metadata: meta, retried }
-        : { path, pending: false, error: 'empty', retried });
+        : { path, pending: false, metadata: meta, error: 'empty', retried });
     } catch {
       if (request === folderRequest) folderScan.set({ path, pending: false, error: 'unreadable', retried });
     } finally {
@@ -130,10 +162,15 @@
     }
   }
 
-  $: scheduleFolderScan($recapPhotos.length ? "" : $recapperConfig.inputFolder);
+  $: scheduleFolderScan($recapPhotos.length ? "" : inputFolder, $recapFolderRefresh);
 
-  function scheduleFolderScan(path: string) {
+  function scheduleFolderScan(path: string, revision: number) {
     clearTimeout(folderDebounce);
+    if (revision !== lastFolderRefresh) {
+      lastFolderRefresh = revision;
+      void handleFolderScan(path, true);
+      return;
+    }
     if (path === get(folderScan).path) return;
     if (!path.trim()) {
       void handleFolderScan(path);
@@ -142,26 +179,147 @@
     folderDebounce = setTimeout(() => void handleFolderScan(path), 250);
   }
 
-  onDestroy(() => clearTimeout(folderDebounce));
+  let memoryScanRequest = 0;
+  let memoryScanPending = false;
+  let verifiedMemoryCount: { selection: RecapPhoto[]; count: number } | undefined;
+  let memorySource: RecapSourceInfo | undefined;
+  let memoryScanFailed = false;
+  type LoadedPreview = { url: string; capturedAt?: string; fitLandscape?: boolean };
+  let recapPhotoPreview: LoadedPreview | undefined;
+  let folderPhotoPreview: LoadedPreview | undefined;
+  let memoryPreviewPending = false;
+  let folderPreviewPending = false;
+  let folderPreviewRevision = 0;
+  let lastFolderPreview: RecapSourceInfo['preview'];
 
-  $: void loadWaveform($recapperConfig.musicPath);
+  $: folderPreview = !$recapPhotos.length ? recapperArchiveMeta?.preview : undefined;
+  $: void renderFolderPreview(folderPreview, folderLoading && !$recapPhotos.length);
+  $: visiblePhotoPreview = $recapPhotos.length ? recapPhotoPreview : folderPhotoPreview;
+  $: previewPending = $recapPhotos.length ? memoryPreviewPending : folderLoading || folderPreviewPending;
+  $: previewTimestamp = visiblePhotoPreview ? visiblePhotoPreview.capturedAt : sampleDate.toISOString();
+
+  async function decodePhotoPreview(url: string, preview?: RecapSourceInfo['preview']): Promise<LoadedPreview> {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    return { url, capturedAt: preview?.capturedAt, fitLandscape: preview?.fitLandscape };
+  }
+
+  async function renderFolderPreview(preview: RecapSourceInfo['preview'], loading: boolean) {
+    if (loading || !preview?.path) {
+      folderPreviewRevision++;
+      lastFolderPreview = undefined;
+      folderPreviewPending = false;
+      if (!loading) folderPhotoPreview = undefined;
+      return;
+    }
+    if (preview === lastFolderPreview || !isTauri()) return;
+    lastFolderPreview = preview;
+    const request = ++folderPreviewRevision;
+    folderPreviewPending = true;
+    try {
+      const sample = await renderPhotoPreview(preview.path, undefined, 'primary_only', preview.photoEdits);
+      if (request !== folderPreviewRevision) return;
+      const decoded = await decodePhotoPreview(sample.dataUrl, preview);
+      if (request === folderPreviewRevision) folderPhotoPreview = decoded;
+    } catch {
+      if (request === folderPreviewRevision) folderPhotoPreview = undefined;
+    } finally {
+      if (request === folderPreviewRevision) folderPreviewPending = false;
+    }
+  }
+
+  $: hasTwoCameras = $recapPhotos.some((photo) => photo.secondaryPath);
+  $: selectedRecapPhotos = $recapSwapCameras
+    ? $recapPhotos.map(reversePhoto)
+    : $recapPhotos;
+  $: void checkMemorySource(selectedRecapPhotos, $recapPhotos);
+
+  function reversePhoto(photo: RecapPhoto): RecapPhoto {
+    if (!photo.secondaryPath) return photo;
+    const edits = photo.photoEdits ?? defaultPhotoEdits;
+    return {
+      ...photo, path: photo.secondaryPath, secondaryPath: photo.path,
+      metadataPath: photo.path,
+      photoEdits: { ...edits, primaryRotation: edits.secondaryRotation, secondaryRotation: edits.primaryRotation },
+    };
+  }
+
+  async function checkMemorySource(photos: RecapPhoto[], selection: RecapPhoto[]) {
+    const request = ++memoryScanRequest;
+    memorySource = undefined;
+    memoryScanPending = Boolean(photos.length);
+    memoryPreviewPending = Boolean(photos.length);
+    memoryScanFailed = false;
+    if (!photos.length) {
+      verifiedMemoryCount = undefined;
+      recapPhotoPreview = undefined;
+      return;
+    }
+    if (!isTauri()) {
+      verifiedMemoryCount = { selection, count: photos.length };
+      memorySource = { entryCount: photos.length, portraitFallbackCount: 0, landscapeFitCount: 0, unreadableCount: 0, monthlyHistogram: [] };
+      recapPhotoPreview = { url: getSafeImageSrc(photos[0].path), capturedAt: photos[0].takenAt };
+      memoryScanPending = false;
+      memoryPreviewPending = false;
+      return;
+    }
+    try {
+      const source = await withDeadline(scanRecapSelection(photos), 30000, 'The selection check took too long.');
+      if (request !== memoryScanRequest) return;
+      verifiedMemoryCount = { selection, count: source.entryCount };
+      memorySource = source;
+      memoryScanPending = false;
+      const preview = source.preview;
+      const photo = preview && photos[preview.index];
+      if (preview && photo) {
+        const layout = preview.swapCameras ? reversePhoto(photo) : photo;
+        const result = await renderPhotoPreview(layout.path, layout.secondaryPath, 'combined_pip', preview.photoEdits);
+        if (request !== memoryScanRequest) return;
+        const decoded = await decodePhotoPreview(result.dataUrl, preview);
+        if (request === memoryScanRequest) recapPhotoPreview = { ...decoded, capturedAt: decoded.capturedAt || photo.takenAt };
+      } else {
+        recapPhotoPreview = undefined;
+      }
+    } catch {
+      if (request !== memoryScanRequest) return;
+      memoryScanPending = false;
+      memoryScanFailed = !memorySource;
+      recapPhotoPreview = undefined;
+    } finally {
+      if (request === memoryScanRequest) memoryPreviewPending = false;
+    }
+  }
+
+  onDestroy(() => {
+    clearTimeout(folderDebounce);
+    memoryScanRequest++;
+    folderPreviewRevision++;
+  });
+
+  $: void loadWaveform(soundtrackPath);
 
   async function loadWaveform(path: string, retry = false) {
     if (!retry && path === get(audioScan).path) return;
     const request = ++audioRequest;
     audioScan.set({ path, pending: Boolean(path) });
     if (!path) return;
+    // Wait for manual path entry to settle before decoding. The request survives view changes.
+    if (!retry) await new Promise(resolve => setTimeout(resolve, 200));
+    if (request !== audioRequest) return;
     try {
-      const analysis = await withDeadline(analyzeAudio(path, 100), 30000, "Audio analysis is taking longer than expected.");
-      if (request === audioRequest) audioScan.set({ path, pending: false, waveform: analysis.waveform });
+      const analysis = await withDeadline(analyzeAudio(path, 500), 30000, "Audio analysis is taking longer than expected.");
+      if (!Number.isFinite(analysis.duration) || analysis.duration <= 0) throw new Error('Invalid soundtrack duration');
+      if (request === audioRequest) audioScan.set({ path, pending: false, analysis });
     } catch {
       if (request === audioRequest) audioScan.set({ path, pending: false, failed: true });
     }
   }
 
   // Sample Preview Data
-  const sampleDate = new Date();
-  const sampleLocation = 'London, United Kingdom';
+  const sampleDate = new Date('2026-08-24T12:00:00Z');
+  const sampleLocation = 'Stratford-upon-Avon, United Kingdom';
+  let previewUsedFallbackFont = false;
 
   function formatSampleDate(fmt: string): string {
     const months = [
@@ -173,9 +331,9 @@
       'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
     ];
 
-    const d = sampleDate.getDate();
-    const m = sampleDate.getMonth();
-    const y = sampleDate.getFullYear();
+    const d = sampleDate.getUTCDate();
+    const m = sampleDate.getUTCMonth();
+    const y = sampleDate.getUTCFullYear();
 
     let res = fmt || '%d %B %Y';
     res = res.replace(/%d/g, String(d).padStart(2, '0'));
@@ -186,30 +344,6 @@
     res = res.replace(/%y/g, String(y).slice(2));
     return res;
   }
-
-  $: currentCssFont = (() => {
-    const match = BUILTIN_FONT_OPTIONS.find(
-      (b) => b.id === $recapperConfig.fontPath || b.name === $recapperConfig.fontPath
-    );
-    return match ? match.cssFont : 'font-inter';
-  })();
-
-  $: previewDateStr = formatSampleDate($recapperConfig.dateFormat);
-
-  const PREVIEW_SCALE = 0.1875;
-  $: previewFontSize = Math.max(Math.round($recapperConfig.fontSize * PREVIEW_SCALE), 10);
-  
-  // High-contrast multi-layer text shadow calculation for prominent live preview
-  $: textShadowCss = (() => {
-    const s = $recapperConfig.shadowStrength;
-    if (!s || s <= 0) return 'none';
-    const d1 = Math.max(1, Math.round(s * 0.18));
-    const b1 = Math.max(2, Math.round(s * 0.35));
-    const d2 = Math.max(2, Math.round(s * 0.45));
-    const b2 = Math.max(4, Math.round(s * 0.9));
-    const b3 = Math.max(6, Math.round(s * 1.6));
-    return `0 ${d1}px ${b1}px rgba(0, 0, 0, 0.98), 0 ${d2}px ${b2}px rgba(0, 0, 0, 0.9), 0 0 ${b3}px rgba(0, 0, 0, 0.85)`;
-  })();
 
   // Date format tokens helper
   const DATE_TOKENS = [
@@ -317,6 +451,9 @@
   let missingOutputPath = false;
 
   $: isConfigValid = Boolean(($recapPhotos.length || $recapperConfig.inputFolder.trim()) && $recapperConfig.musicPath && $recapperConfig.outputPath);
+  $: sourceUnavailable = $recapPhotos.length
+    ? memorySource?.entryCount === 0
+    : folderStatus?.error === 'empty' && !folderStatus.pending;
 
   function formatDisplayDate(dStr?: string): string {
     if (!dStr) return '';
@@ -345,7 +482,7 @@
   let checkingDestination = false;
 
   async function handleStartRecapper() {
-    if (checkingDestination) return;
+    if (checkingDestination || sourceUnavailable) return;
     missingInputFolder = !$recapPhotos.length && !$recapperConfig.inputFolder.trim();
     missingMusicPath = !$recapperConfig.musicPath || $recapperConfig.musicPath.trim() === '';
     missingOutputPath = !$recapperConfig.outputPath || $recapperConfig.outputPath.trim() === '';
@@ -366,11 +503,11 @@
       return;
     }
 
-    const checkedConfig = JSON.stringify([$recapperConfig, $recapPhotos]);
+    const checkedConfig = JSON.stringify([$recapperConfig, selectedRecapPhotos]);
     checkingDestination = true;
     try {
       const destStatus = await withDeadline(checkDestinationStatus($recapperConfig.outputPath), 15000, "The destination check did not respond.");
-      if (checkedConfig !== JSON.stringify([$recapperConfig, $recapPhotos])) {
+      if (checkedConfig !== JSON.stringify([$recapperConfig, selectedRecapPhotos])) {
         activeError.set({ title: 'Settings Changed', message: 'Check the current settings, then start again.' });
         return;
       }
@@ -396,9 +533,14 @@
     showOverwriteModal = false;
     const config = { ...$recapperConfig, fontSize: normalizeRecapFontSize($recapperConfig.fontSize) };
     const finalOutputPath = config.outputPath;
-    const photos = $recapPhotos.length ? $recapPhotos : undefined;
+    const photos = selectedRecapPhotos.length ? selectedRecapPhotos : undefined;
     if (photos) config.inputFolder = "";
     const jobDateRange = photos ? undefined : dateRangeLabel;
+    const recap = {
+      soundtrack: config.musicPath.split(/[\\/]/).at(-1) || config.musicPath,
+      resolution: config.resolution,
+      fps: config.fps,
+    };
     activeFeature.set('recapper');
 
     // Create Active Job
@@ -424,6 +566,8 @@
     // Targeted listeners
     let unlistenProgress: (() => void) | undefined;
     let unlistenLog: (() => void) | undefined;
+    let unlistenPreview: (() => void) | undefined;
+    let previewActive = true;
 
     currentView.set("processing");
 
@@ -438,10 +582,13 @@
         if (get(progressState).jobId === job.id) liveLogs.update((logs) => [...logs.slice(-499), l]);
       }));
 
-      // Start background processing
+      unlistenPreview = await listenWithDeadline(onJobPreview(job.id, (preview) => {
+        if (previewActive) recapRenderPreviews.update((previews) => ({ ...previews, [job.id]: preview }));
+      })).catch(() => undefined);
+
       return startRecapper(config, job.id, photos);
     })()
-      .then((res) => {
+      .then(async (res) => {
         completeActiveJob(job.id, res);
         recapperResult.set(res);
         recordActivity({
@@ -452,13 +599,18 @@
           durationSecs: res.durationSecs,
           status: res.filesSkipped || res.errors.length ? 'warning' : 'success',
           itemCount: 1,
-          memoriesCount: res.entriesProcessed,
+          memoriesCount: res.filesConverted,
           dateRange: jobDateRange,
+          captureRange: res.captureRange,
+          recap: { ...recap, videoDurationSecs: res.videoDurationSecs },
           details: `Video saved · ${res.filesSkipped} skipped · ${res.errors.length} errors`,
         });
         if (get(currentView) === 'processing' && get(progressState).jobId === job.id) {
-          completion.set({ type: 'recapper', result: res, logs: get(liveLogs) });
-          currentView.set('complete');
+          await animateJobResults(() => {
+            if (get(currentView) !== 'processing' || get(progressState).jobId !== job.id) return;
+            completion.set({ type: 'recapper', result: res, logs: get(liveLogs), recapPreview: get(recapRenderPreviews)[job.id] });
+            currentView.set('complete');
+          });
         }
       })
       .catch(async (e: unknown) => {
@@ -472,6 +624,8 @@
             durationSecs: (Date.now() - job.startTime) / 1000,
             status: 'cancelled',
             itemCount: 0,
+            dateRange: jobDateRange,
+            recap,
             details: 'Stopped before saving the video.',
           });
           if (get(currentView) === 'processing' && get(progressState).jobId === job.id) currentView.set('recapper-config');
@@ -491,6 +645,8 @@
           outputPath: job.outputPath,
           status: 'error',
           itemCount: 0,
+          dateRange: jobDateRange,
+          recap,
           durationSecs: (Date.now() - job.startTime) / 1000,
           details: String(e),
           recoveryPath,
@@ -505,24 +661,32 @@
         });
       })
       .finally(() => {
+        previewActive = false;
+        recapRenderPreviews.update((previews) => {
+          const remaining = { ...previews };
+          delete remaining[job.id];
+          return remaining;
+        });
         clearCancellationRequest(job.id);
         if (get(progressState).jobId === job.id) isProcessing.set(false);
         unlistenProgress?.();
         unlistenLog?.();
+        unlistenPreview?.();
       });
 
   }
 </script>
 
 <div class="config-view">
-  <header class="workspace-header">
-    <h1>Recap video</h1>
-    <p>Set your music, style the overlays, and tune how quickly your memories play.</p>
-    <button type="button" class="btn btn-secondary preview-shortcut" on:click={() => {
+  <EditorHeader
+    title="Recap video"
+    description="Set your music, style the overlays, and tune how quickly your memories play."
+    background="#292333"
+    onPreview={() => {
       previewPanel.focus({ preventScroll: true });
       previewPanel.scrollIntoView({ block: 'start' });
-    }}>Preview &amp; export</button>
-  </header>
+    }}
+  />
 
   <div class="main-layout">
     <!-- Left Column: Settings Form -->
@@ -535,11 +699,42 @@
         </div>
 
         {#if $recapPhotos.length}
-          <div class="folder-status">
-            <span>{$recapPhotos.length} selected {$recapPhotos.length === 1 ? 'photo' : 'photos'} from Memories</span>
-            <button type="button" class="btn btn-secondary btn-sm" on:click={() => recapPhotos.set([])}>
-              Use a folder
-            </button>
+          <div class="memory-source">
+            <div class="memory-source-heading">
+              <div class="folder-status-icon" aria-hidden="true"><Images size={17} /></div>
+              <div class="memory-source-label">
+                <strong>Memories selection</strong>
+                <span>{$recapPhotos.length.toLocaleString()} selected</span>
+              </div>
+              <div class="memory-source-actions">
+                <button type="button" class="btn btn-secondary btn-sm" on:click={() => currentView.set('memories')}>Edit selection</button>
+                <button type="button" class="btn btn-ghost btn-sm" on:click={() => recapPhotos.set([])}>Use a folder</button>
+              </div>
+            </div>
+            {#if hasTwoCameras}
+              <div class="recap-camera-choice">
+                <span>Camera layout</span>
+                <PerspectiveSwitcher
+                  variant="inline"
+                  perspective={$recapSwapCameras ? 'secondary' : 'primary'}
+                  onChange={(layout) => recapSwapCameras.set(layout === 'secondary')}
+                />
+              </div>
+            {/if}
+            <div class="memory-source-summary" role="status">
+              {#if memoryScanPending}
+                <span class="scan-label"><Loader2 size={14} class="motion-safe:animate-spin" aria-hidden="true" /> Checking selected photos…</span>
+                <Skeleton width="min(55%, 200px)" />
+              {:else if memoryScanFailed}
+                Could not check the selected photos.
+                <button type="button" class="btn btn-secondary btn-sm" on:click={() => checkMemorySource(selectedRecapPhotos, $recapPhotos)}>Check again</button>
+              {:else if memorySource}
+                {memorySource.entryCount.toLocaleString()} {memorySource.entryCount === 1 ? 'photo' : 'photos'} ready
+                {#if memorySource.portraitFallbackCount} · {memorySource.portraitFallbackCount.toLocaleString()} using a portrait view{/if}
+                {#if memorySource.landscapeFitCount} · {memorySource.landscapeFitCount.toLocaleString()} landscape fit to frame{/if}
+                {#if memorySource.unreadableCount} · {memorySource.unreadableCount.toLocaleString()} unreadable{/if}
+              {/if}
+            </div>
           </div>
         {:else if $toolkitConfig.outputPath}
           <div class="toolkit-source-suggestion">
@@ -610,30 +805,43 @@
         {#if $recapperConfig.inputFolder.trim()}
           <div class="folder-status" class:folder-warning={folderStatus?.error}
             class:folder-rechecked={retryFinished}>
-            <div class="folder-status-icon" aria-hidden="true"><FolderSearch size={17} /></div>
+            <div class="folder-status-icon" aria-hidden="true">
+              {#if folderLoading}
+                <Loader2 size={17} class="motion-safe:animate-spin" />
+              {:else}
+                <FolderSearch size={17} />
+              {/if}
+            </div>
             <div role="status" class="folder-status-copy">
-              {#if !folderStatus || (folderStatus.pending && !folderStatus.error)}
-                <strong>Checking folder…</strong>
+              {#if folderLoading || !folderStatus}
+                <strong>{folderStatus?.error ? 'Rechecking folder…' : 'Checking folder…'}</strong>
+                <Skeleton width="min(60%, 180px)" />
+                <Skeleton width="min(42%, 130px)" />
               {:else if folderStatus.error === 'empty'}
-                <strong>{folderStatus.retried ? 'Still no readable memories' : 'No readable memories'}</strong>
-                <span>Choose a folder with processed BeReal photos, or add photos here and check again.</span>
+                <strong>No readable photos</strong>
+                <span>Choose a folder containing photos.</span>
               {:else if folderStatus.error === 'unreadable'}
                 <strong>{folderStatus.retried ? 'Folder still unavailable' : 'Could not read this folder'}</strong>
                 <span>Check that the folder is available, or choose another folder.</span>
               {:else if folderStatus.metadata}
-                <strong>{folderStatus.metadata.entryCount.toLocaleString()} memories found</strong>
+                <strong>{folderStatus.metadata.entryCount.toLocaleString()} {folderStatus.metadata.entryCount === 1 ? 'photo' : 'photos'} found</strong>
+                {#if folderStatus.metadata.landscapeFitCount}
+                  <span>{folderStatus.metadata.landscapeFitCount.toLocaleString()} landscape fit to frame</span>
+                {/if}
+                {#if folderStatus.metadata.unreadableCount}
+                  <span>{folderStatus.metadata.unreadableCount.toLocaleString()} unreadable photos skipped</span>
+                {/if}
               {/if}
             </div>
             <span class="sr-only" role="status">
-              {#if folderStatus?.pending && folderStatus.error}Rechecking folder…{:else if retryFinished}Folder check complete.{/if}
+              {#if retryFinished && !folderLoading}Folder check complete.{/if}
             </span>
-            {#if !folderStatus || folderStatus.pending || folderStatus.error}
+            {#if !folderLoading && folderStatus?.error}
               <button type="button" class="btn btn-secondary btn-sm folder-retry"
-                aria-disabled={!folderStatus?.error || folderStatus.pending}
                 on:click={() => {
                   if (folderStatus?.error && !folderStatus.pending) void handleFolderScan($recapperConfig.inputFolder);
                 }}>
-                <span class="folder-retry-icon" class:checking={folderStatus?.pending} aria-hidden="true">
+                <span class="folder-retry-icon" aria-hidden="true">
                   <RefreshCw size={13} />
                 </span>
                 Check again
@@ -657,6 +865,76 @@
           bind:value={$recapperConfig.musicPath}
         />
 
+        {#if soundtrackPath}
+          <div class="soundtrack-info text-sm">
+            <SoundtrackWaveform analysis={audioStatus?.analysis} loading={soundtrackLoading}>
+              <div slot="error" class="soundtrack-error">
+                <span role="status">Could not read this soundtrack.</span>
+                <button type="button" class="btn btn-secondary btn-sm" on:click={() => loadWaveform(soundtrackPath, true)}>Retry audio</button>
+              </div>
+            </SoundtrackWaveform>
+            {#if hasPacingSource}
+              <section class="pace-summary" aria-labelledby="pace-summary-title">
+                <h3 id="pace-summary-title">Photo pace</h3>
+                {#if pacing}
+                  <dl class="pace-stats">
+                    <div><dt>Selected photos</dt><dd>{pacingPhotoCount.toLocaleString()}</dd></div>
+                    <div><dt>Video length</dt><dd>{formatRecapDuration(pacing.videoSeconds)}</dd></div>
+                    <div title={pacing.holdSeconds > 0 ? 'Excludes opening and closing holds' : undefined}>
+                      <dt>Time per photo</dt>
+                      <dd>{pacing.secondsPerPhoto.toFixed(2)} s <span>average</span></dd>
+                    </div>
+                  </dl>
+                  {#if pacing.warning}
+                    <p class="pacing-warning text-amber-300" role="status">
+                      <AlertTriangle size={15} />
+                      <span>{pacing.warning === 'frames' ? 'Some photos will be skipped at this frame rate.'
+                        : pacing.warning === 'fast' ? 'Photos may go by too quickly.'
+                        : 'Photos may stay on screen too long.'}</span>
+                    </p>
+                    <div class="pace-recommendations">
+                      <p class="text-secondary">Aim for 0.5–2 s per photo</p>
+                      <dl>
+                        {#if pacing.recommendedPhotoCount}
+                          {@const { min, max } = pacing.recommendedPhotoCount}
+                          <div>
+                            <dt>Keep this video length</dt>
+                            <dd>{min.toLocaleString()}{#if min !== max}–{max.toLocaleString()}{/if} {max === 1 ? 'photo' : 'photos'}</dd>
+                          </div>
+                        {/if}
+                        {#if pacing.recommendedVideoLength}
+                          {@const { min, max } = pacing.recommendedVideoLength}
+                          <div>
+                            <dt>Keep these photos</dt>
+                            <dd>{formatRecapDuration(min)}{#if formatRecapDuration(min) !== formatRecapDuration(max)}–{formatRecapDuration(max)}{/if} video</dd>
+                            {#if min > Math.max(maxMinimumVideoLength, audioStatus?.analysis?.duration ?? 0)}
+                              <dd class="pace-note">Use a longer soundtrack</dd>
+                            {/if}
+                          </div>
+                        {/if}
+                      </dl>
+                    </div>
+                  {:else}
+                    <p class="pacing-warning pace-ok" role="status">
+                      <CheckCircle size={15} />
+                      <span>Within the suggested pace of 0.5–2 s per photo.</span>
+                    </p>
+                  {/if}
+                {:else if soundtrackLoading || folderLoading || memoryScanPending}
+                  <div class="pace-stats" aria-hidden="true">
+                    {#each ['Selected photos', 'Video length', 'Time per photo'] as label}
+                      <div><span class="pace-stat-label">{label}</span><Skeleton width="4ch" height="1.1em" /></div>
+                    {/each}
+                  </div>
+                  <Skeleton width="min(100%, 260px)" height="1lh" />
+                {:else}
+                  <p class="text-secondary">Photo pace is available once the photos and soundtrack are ready.</p>
+                {/if}
+              </section>
+            {/if}
+          </div>
+        {/if}
+
         <FilePicker
           id="recapper-output-path"
           label="Output Video Destination (.mp4)"
@@ -675,11 +953,13 @@
       {#if !$recapPhotos.length}
       <DateRangePicker
         title="Date range & timeline filter"
+        loading={folderLoading}
+        reserveTimeline={Boolean($recapperConfig.inputFolder.trim())}
         accentColor="purple"
-        histogram={recapperArchiveMeta?.monthlyHistogram || $archiveMetadata?.monthlyHistogram || []}
-        minDate={recapperArchiveMeta?.earliestDate?.slice(0, 10) || $archiveMetadata?.earliestDate?.slice(0, 10) || ''}
-        maxDate={recapperArchiveMeta?.latestDate?.slice(0, 10) || $archiveMetadata?.latestDate?.slice(0, 10) || ''}
-        totalCount={recapperArchiveMeta?.entryCount || $archiveMetadata?.entryCount || 0}
+        histogram={recapperArchiveMeta?.monthlyHistogram ?? []}
+        minDate={recapperArchiveMeta?.earliestDate?.slice(0, 10) ?? ''}
+        maxDate={recapperArchiveMeta?.latestDate?.slice(0, 10) ?? ''}
+        totalCount={recapperArchiveMeta?.entryCount ?? 0}
         bind:startDate={$recapperConfig.dateRangeStart}
         bind:endDate={$recapperConfig.dateRangeEnd}
         bind:selectedCount={selectedMemoriesCount}
@@ -699,12 +979,12 @@
           </div>
 
           <FontSizePicker
-            label="Font Size"
+            label="Maximum text size"
             bind:value={$recapperConfig.fontSize}
           />
 
           <Stepper
-            label="Text Shadow"
+            label="Shadow offset"
             bind:value={$recapperConfig.shadowStrength}
             min={0}
             max={35}
@@ -715,6 +995,26 @@
               { label: 'Low', value: 4 },
               { label: 'Med', value: 12 },
               { label: 'High', value: 24 },
+            ]}
+            accentColor="violet"
+          />
+
+          <div class="caption-colors">
+            <CaptionColorPicker label="Text color" defaultValue={defaultRecapperConfig.textColor} bind:value={$recapperConfig.textColor} />
+            <CaptionColorPicker label="Outline color" defaultValue={defaultRecapperConfig.outlineColor} bind:value={$recapperConfig.outlineColor} />
+          </div>
+
+          <Stepper
+            label="Outline width"
+            bind:value={$recapperConfig.outlineWidth}
+            min={0}
+            max={20}
+            step={1}
+            unit="px"
+            presets={[
+              { label: 'Off', value: 0 },
+              { label: 'Thin', value: 4 },
+              { label: 'Thick', value: 10 },
             ]}
             accentColor="violet"
           />
@@ -746,6 +1046,7 @@
                           type="button"
                           class="preset-pill"
                           class:active={$recapperConfig.dateFormat === p.format}
+                          aria-pressed={$recapperConfig.dateFormat === p.format}
                           on:click={() => ($recapperConfig.dateFormat = p.format)}
                         >
                           {p.label}
@@ -782,6 +1083,7 @@
                     <label for="date-fmt-input" class="label">Custom Pattern</label>
                     <input
                       id="date-fmt-input"
+                      class:custom-pattern-active={!DATE_PRESETS.some((preset) => preset.format === $recapperConfig.dateFormat)}
                       type="text"
                       class="input-text tabular-nums"
                       bind:this={customPatternInput}
@@ -852,16 +1154,16 @@
                     <button
                       type="button"
                       class="geo-service-btn"
-                      class:active={$recapperConfig.geocodingMode === 'Online'}
-                      aria-pressed={$recapperConfig.geocodingMode === 'Online'}
-                      on:click={() => ($recapperConfig.geocodingMode = 'Online')}
+                      class:active={$recapperConfig.geocodingMode === 'Nominatim'}
+                      aria-pressed={$recapperConfig.geocodingMode === 'Nominatim'}
+                      on:click={() => ($recapperConfig.geocodingMode = 'Nominatim')}
                     >
                       <div class="geo-icon-circle icon-cloud">
                         <Cloud size={16} />
                       </div>
                       <div class="geo-btn-titles">
                         <span class="geo-btn-title">Nominatim OpenStreetMap</span>
-                        <span class="geo-btn-sub">Sends GPS coordinates to Nominatim to look up place names</span>
+                        <span class="geo-btn-sub">Sends GPS coordinates to OpenStreetMap for neighborhood and street detail</span>
                       </div>
                     </button>
 
@@ -877,7 +1179,7 @@
                       </div>
                       <div class="geo-btn-titles">
                         <span class="geo-btn-title">Offline Reverse Database</span>
-                        <span class="geo-btn-sub">Local offline location database lookup</span>
+                        <span class="geo-btn-sub">Finds the nearest known town or city locally</span>
                       </div>
                     </button>
                   </div>
@@ -1051,11 +1353,6 @@
           {/each}
         </div>
 
-        {#if audioStatus?.pending}
-          <p role="status">Analyzing audio…</p>
-        {:else if audioStatus?.failed}
-          <p role="alert">Could not read this audio track. Choose a different file or retry. <button type="button" class="btn btn-secondary btn-sm" on:click={() => loadWaveform($recapperConfig.musicPath, true)}>Retry audio</button></p>
-        {/if}
         <!-- Animated Timeline Preview for the Selected Mode with Start & End Padding -->
         <div class="timeline-preview-card">
           <SpeedCurvePreview
@@ -1063,7 +1360,7 @@
             animated={true}
             startPadding={$recapperConfig.startPadding}
             endPadding={$recapperConfig.endPadding}
-            waveform={audioStatus?.waveform ?? []}
+            waveform={audioStatus?.analysis?.waveform.map((bin) => bin.rms)}
           />
         </div>
 
@@ -1107,7 +1404,7 @@
               label="Min Video Length"
               bind:value={$recapperConfig.minDurationSecs}
               min={0}
-              max={300}
+              max={maxMinimumVideoLength}
               step={5}
               unit="s"
               presets={[
@@ -1165,14 +1462,17 @@
               <span class="preview-dot"></span>
               <span class="title-sm font-semibold">Live Preview</span>
             </div>
-            <p class="bereal-preview-caption">3:4 portrait</p>
+            <p class="bereal-preview-caption">{visiblePhotoPreview ? ($recapPhotos.length ? 'Sample from your selected photos' : 'First readable photo in the folder') : previewPending ? 'Loading preview…' : 'Caption and framing example'}{#if visiblePhotoPreview && $recapperConfig.locationEnabled} · Sample location{/if}</p>
           </div>
         </div>
 
-        <!-- Live Mockup Canvas (3:4 portrait) -->
-        <div class="bereal-preview-frame">
-          <div class="mockup-screen">
+        <div class="bereal-preview-frame" style:aspect-ratio={$recapperConfig.resolution.join(' / ')}>
+          <div class="mockup-screen" aria-busy={previewPending}>
             <div class="simulated-photo">
+              {#if visiblePhotoPreview}
+                <img class="recap-source-preview" class:fit-landscape={visiblePhotoPreview.fitLandscape}
+                  src={visiblePhotoPreview.url} alt="Recap sample" />
+              {:else if !previewPending}
               <!-- Primary Background Camera Badge (dynamically positioned to avoid text overlay clipping) -->
               <div
                 class="camera-badge badge-primary"
@@ -1191,39 +1491,18 @@
                 </div>
               </div>
 
-              <!-- Overlaid Text Elements with Smooth Layout & Reordering Transitions -->
-              <div
-                class="overlay-container pos-{$recapperConfig.datePosition.toLowerCase()}"
-                class:loc-is-above={$recapperConfig.locationPosition === 'AboveDate'}
-                class:loc-is-below={$recapperConfig.locationPosition !== 'AboveDate'}
-              >
-                {#if $recapperConfig.dateEnabled && previewDateStr}
-                  <div
-                    class="live-date-text {currentCssFont}"
-                    style="
-                      font-size: {previewFontSize}px;
-                      text-shadow: {textShadowCss};
-                    "
-                  >
-                    {previewDateStr}
-                  </div>
-                {/if}
-
-                {#if $recapperConfig.locationEnabled}
-                  <div
-                    class="live-location-text {currentCssFont}"
-                    style="
-                      font-size: {Math.max(Math.round(previewFontSize * 0.82), 9)}px;
-                      text-shadow: {textShadowCss};
-                    "
-                  >
-                    {sampleLocation}
-                  </div>
-                {/if}
-              </div>
+              {/if}
+              {#if visiblePhotoPreview || !previewPending}
+                <RecapTextPreview config={$recapperConfig} sampleTimestamp={previewTimestamp} location={sampleLocation}
+                  bind:usedFallbackFont={previewUsedFallbackFont} />
+              {/if}
             </div>
           </div>
         </div>
+
+        {#if previewUsedFallbackFont}
+          <p class="bereal-preview-caption" role="status">The selected font could not load. Captions will use Inter.</p>
+        {/if}
 
         <!-- Generate Video Action Button -->
         <div class="action-footer preview-action-footer">
@@ -1231,7 +1510,7 @@
             type="button"
             class="btn btn-accent-violet btn-lg w-full"
             class:btn-disabled-look={!isConfigValid}
-            disabled={checkingDestination}
+            disabled={checkingDestination || sourceUnavailable}
             on:click={handleStartRecapper}
           >
             <Play size={16} fill="currentColor" />
@@ -1280,6 +1559,90 @@
 </Modal>
 
 <style>
+  .custom-pattern-active {
+    border-color: var(--accent-recap);
+  }
+
+  .soundtrack-info {
+    display: grid;
+    gap: 14px;
+    font-variant-numeric: tabular-nums;
+    min-width: 0;
+  }
+
+  .pace-summary {
+    display: grid;
+    align-content: start;
+    gap: 8px;
+  }
+
+  .soundtrack-error, .scan-label {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 6px 10px;
+  }
+
+  .scan-label { justify-content: flex-start; }
+
+  .memory-source-summary {
+    min-block-size: 44px;
+    align-content: center;
+  }
+
+  .memory-source-summary :global(.skeleton) { margin-top: 4px; }
+
+  .pace-stat-label {
+    display: block;
+    margin-bottom: 3px;
+    color: var(--text-secondary);
+    font-size: var(--text-xs);
+  }
+
+  .pace-summary h3 { font-size: var(--text-sm); }
+
+  .pace-stats, .pace-recommendations dl {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 22px;
+    margin: 0;
+  }
+
+  .pace-stats dt, .pace-recommendations dt, .pace-note {
+    color: var(--text-secondary);
+    font-size: var(--text-xs);
+  }
+
+  .pace-stats dd, .pace-recommendations dd { margin: 0; }
+  .pace-stats dd, .pace-recommendations dd:not(.pace-note) { font-weight: 650; }
+
+  .pace-stats dd span {
+    color: var(--text-secondary);
+    font-size: var(--text-xs);
+    font-weight: 400;
+  }
+
+  .pace-recommendations {
+    display: grid;
+    gap: 6px;
+    padding-block: 8px 0;
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  .pacing-warning {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+
+  .pace-ok { color: var(--status-success); }
+
+  .pacing-warning :global(svg) {
+    flex: none;
+    align-self: start;
+    margin-top: 2px;
+  }
   .config-view {
     --editor-accent: #e1c7ff;
     display: flex;
@@ -1289,28 +1652,6 @@
     margin-inline: auto;
     padding-bottom: 28px;
   }
-
-  .workspace-header {
-    padding: clamp(18px, 3.2vw, 48px);
-    border-radius: 16px;
-    background: #292333;
-    color: var(--editor-accent);
-  }
-
-  .workspace-header h1 {
-    font-size: clamp(32px, 5vw, 66px);
-    font-weight: 760;
-    line-height: 1;
-    letter-spacing: -0.04em;
-  }
-
-  .workspace-header p {
-    max-width: 60ch;
-    margin-top: 9px;
-    font-size: clamp(13px, 1.2vw, 16px);
-  }
-
-  .preview-shortcut { display: none; }
 
   .main-layout {
     display: grid;
@@ -1335,6 +1676,45 @@
   }
 
   .section-title-row h2 { font-size: clamp(18px, 1.65vw, 25px); }
+
+  .memory-source {
+    display: grid;
+    gap: 12px;
+    padding: 12px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    background: #0d0d10;
+  }
+
+  .memory-source-heading,
+  .memory-source-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 10px;
+  }
+
+  .memory-source-label {
+    display: grid;
+    flex: 1;
+    gap: 2px;
+    min-inline-size: 115px;
+  }
+
+  .memory-source-label span,
+  .memory-source-summary {
+    color: var(--text-secondary);
+    font-size: var(--text-sm);
+  }
+
+  .recap-camera-choice {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    color: var(--text-secondary);
+    font-size: var(--text-sm);
+  }
 
   .folder-status {
     display: flex;
@@ -1398,17 +1778,10 @@
       animation: confirm-folder-check 750ms ease-out;
     }
 
-    .folder-retry-icon.checking {
-      animation: rotate-folder-retry 1s linear 350ms infinite;
-    }
   }
 
   @keyframes confirm-folder-check {
     from { border-color: rgb(251 191 36 / 52%); }
-  }
-
-  @keyframes rotate-folder-retry {
-    to { transform: rotate(360deg); }
   }
 
   .section-title-row {
@@ -1436,6 +1809,12 @@
 
   .font-family-field {
     min-width: 0;
+  }
+
+  .caption-colors {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px 20px;
   }
 
   @container (570px <= width < 960px) {
@@ -1975,6 +2354,19 @@
     flex-direction: column;
   }
 
+  .recap-source-preview {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .recap-source-preview.fit-landscape {
+    object-fit: contain;
+    background: #000;
+  }
+
   .simulated-pip {
     z-index: 10;
   }
@@ -2034,94 +2426,6 @@
     border-radius: 50%;
     background: #0f172a;
     border: 1.5px solid #475569;
-  }
-
-  /* Overlay text positions & smooth animated transitions */
-  .overlay-container {
-    position: absolute;
-    inset: 0;
-    padding: 16px 20px;
-    display: flex;
-    flex-direction: column;
-    pointer-events: none;
-    gap: 4px;
-    z-index: 5;
-    transition: all 0.42s cubic-bezier(0.16, 1, 0.3, 1);
-  }
-
-  .overlay-container.pos-bottomcenter {
-    justify-content: flex-end;
-    align-items: center;
-    text-align: center;
-    padding-bottom: 14px;
-  }
-
-  .overlay-container.pos-bottomleft {
-    justify-content: flex-end;
-    align-items: flex-start;
-    text-align: left;
-    padding-bottom: 14px;
-    padding-left: 14px;
-  }
-
-  .overlay-container.pos-bottomright {
-    justify-content: flex-end;
-    align-items: flex-end;
-    text-align: right;
-    padding-bottom: 14px;
-    padding-right: 14px;
-  }
-
-  .overlay-container.pos-topright {
-    justify-content: flex-start;
-    align-items: flex-end;
-    text-align: right;
-    padding-top: 14px;
-    padding-right: 14px;
-    max-width: 70%;
-    left: auto;
-    right: 0;
-  }
-
-  .live-date-text,
-  .live-location-text {
-    color: #ffffff;
-    font-weight: 700;
-    line-height: 1.15;
-    letter-spacing: -0.01em;
-    user-select: none;
-    transition: font-size 0.3s cubic-bezier(0.16, 1, 0.3, 1),
-                transform 0.38s cubic-bezier(0.16, 1, 0.3, 1),
-                opacity 0.25s ease,
-                text-shadow 0.25s ease;
-    will-change: font-size, transform;
-  }
-
-  .live-date-text {
-    order: 2;
-  }
-
-  .live-location-text {
-    order: 3;
-    font-weight: 500;
-    opacity: 0.95;
-  }
-
-  /* Animated stack order reordering */
-  .overlay-container.loc-is-above .live-date-text {
-    order: 2;
-  }
-
-  .overlay-container.loc-is-above .live-location-text {
-    order: 1;
-  }
-
-  .overlay-container.loc-is-below .live-date-text {
-    order: 1;
-  }
-
-  .overlay-container.loc-is-below .live-location-text {
-    order: 2;
   }
 
   /* Visual Screen Position Grid */
@@ -2471,13 +2775,6 @@
   }
 
   /* Font Class Bindings */
-  .font-inter { font-family: 'font-inter', sans-serif; }
-  .font-roboto { font-family: 'font-roboto', sans-serif; }
-  .font-outfit { font-family: 'font-outfit', sans-serif; }
-  .font-bebas { font-family: 'font-bebas', sans-serif; letter-spacing: 0.04em; }
-  .font-playfair { font-family: 'font-playfair', serif; }
-  .font-jetbrains { font-family: 'font-jetbrains', monospace; }
-  .font-caveat { font-family: 'font-caveat', cursive; }
 
   .overwrite-modal-content {
     display: flex;
@@ -2523,7 +2820,6 @@
   }
 
   @media (max-width: 860px), (max-height: 700px) {
-    .preview-shortcut { display: inline-flex; margin-top: 12px; }
     .main-layout {
       grid-template-columns: minmax(0, 1fr);
     }

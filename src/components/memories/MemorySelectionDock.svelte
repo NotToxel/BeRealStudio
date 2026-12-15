@@ -15,7 +15,8 @@
     openBatchTimezone,
     closeBatchTimezone,
   } from '$lib/memoriesStore';
-  import { currentView, recapPhotos } from '$lib/stores';
+  import { currentView, recapPhotos, recapSwapCameras } from '$lib/stores';
+  import { getPhotoEdits } from '$lib/photoEdits';
   import BatchExportModal from '$components/memories/BatchExportModal.svelte';
   import BatchTimezoneModal from '$components/memories/BatchTimezoneModal.svelte';
 
@@ -47,15 +48,21 @@
     openBatchTimezone();
   }
 
-  $: selectedPhotos = $selectedMemories.flatMap((memory) =>
-    memory.primaryPath && !isMemoryVideo(memory)
-      ? [{ path: memory.primaryPath, takenAt: memory.takenAt }]
-      : [],
+  $: selectedPhotos = $selectedMemories.filter(
+    (memory) => memory.primaryPath && !isMemoryVideo(memory),
   );
 
   function handleCreateRecap() {
     if (!selectedPhotos.length) return;
-    recapPhotos.set(selectedPhotos);
+    recapSwapCameras.set(false);
+    recapPhotos.set(selectedPhotos.map((memory) => ({
+      path: memory.primaryPath!,
+      secondaryPath: memory.secondaryPath,
+      takenAt: memory.takenAt,
+      photoEdits: getPhotoEdits(memory.primaryPath!),
+      timezone: memory.timezoneOverride ?? memory.timezone,
+      location: memory.location,
+    })));
     currentView.set('recapper-config');
   }
 

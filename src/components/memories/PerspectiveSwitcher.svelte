@@ -1,10 +1,16 @@
 <script lang="ts">
   import { globalPerspective } from '$lib/memoriesStore';
 
-  export let variant: 'floating-modal' | 'floating-window' = 'floating-modal';
+  export let variant: 'floating-modal' | 'floating-window' | 'toolbar' | 'inline' = 'floating-modal';
 
-  function setPerspective(p: 'primary' | 'secondary') {
-    globalPerspective.set(p);
+  export let perspective: 'primary' | 'secondary' | undefined = undefined;
+  export let onChange: ((value: 'primary' | 'secondary') => void) | undefined = undefined;
+
+  $: selected = perspective ?? $globalPerspective;
+
+  function setPerspective(value: 'primary' | 'secondary') {
+    if (onChange) onChange(value);
+    else globalPerspective.set(value);
   }
 </script>
 
@@ -13,16 +19,17 @@
   <button
     type="button"
     class="perspective-btn"
-    class:is-active={$globalPerspective === 'primary'}
+    class:is-active={selected === 'primary'}
     on:click={() => setPerspective('primary')}
     title="Standard View (Main / Back Camera)"
-    aria-label="Standard View (Main Camera Large)"
-    aria-pressed={$globalPerspective === 'primary'}
+    aria-label={variant === 'inline' ? 'Combined' : 'Standard View (Main Camera Large)'}
+    aria-pressed={selected === 'primary'}
   >
     <div class="pictogram-box standard-box">
       <div class="pictogram-canvas"></div>
       <div class="pictogram-pip pip-top-left"></div>
     </div>
+    {#if variant === 'inline'}<span>Combined</span>{/if}
   </button>
 
   <div class="pill-divider"></div>
@@ -31,16 +38,17 @@
   <button
     type="button"
     class="perspective-btn"
-    class:is-active={$globalPerspective === 'secondary'}
+    class:is-active={selected === 'secondary'}
     on:click={() => setPerspective('secondary')}
     title="Reversed View (Selfie / Front Camera)"
-    aria-label="Reversed View (Selfie Camera Large)"
-    aria-pressed={$globalPerspective === 'secondary'}
+    aria-label={variant === 'inline' ? 'Reversed' : 'Reversed View (Selfie Camera Large)'}
+    aria-pressed={selected === 'secondary'}
   >
     <div class="pictogram-box reversed-box">
       <div class="pictogram-canvas canvas-filled"></div>
       <div class="pictogram-pip pip-top-left pip-hollow"></div>
     </div>
+    {#if variant === 'inline'}<span>Reversed</span>{/if}
   </button>
 </div>
 
@@ -71,6 +79,42 @@
     position: fixed;
     bottom: 24px;
     left: 28px;
+  }
+
+  .perspective-floating-pill.variant-toolbar {
+    padding: 1px;
+    border-radius: 9px;
+    box-shadow: none;
+    backdrop-filter: none;
+    transform: none;
+    gap: 1px;
+    z-index: auto;
+  }
+  .variant-toolbar .perspective-btn { width: 30px; height: 30px; border-radius: 7px; }
+  .variant-toolbar .pictogram-box { transform: scale(.8); }
+
+  .variant-inline {
+    flex-wrap: wrap;
+    align-self: flex-start;
+    max-width: 100%;
+    z-index: auto;
+    box-shadow: none;
+    backdrop-filter: none;
+  }
+
+  .perspective-floating-pill.variant-inline:hover { transform: none; }
+
+  .variant-inline .perspective-btn {
+    width: auto;
+    gap: 7px;
+    padding-inline: 9px;
+    color: var(--text-main);
+    font-size: var(--text-xs);
+  }
+
+  .variant-inline .perspective-btn.is-active {
+    background: rgb(139 92 246 / 20%);
+    box-shadow: inset 0 0 0 1px rgb(192 132 252 / 55%);
   }
 
   .perspective-floating-pill:hover {

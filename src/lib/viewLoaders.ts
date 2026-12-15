@@ -1,4 +1,5 @@
 import { withDeadline } from "./jobCancellation";
+import { tick } from "svelte";
 
 const viewLoaders = {
   'toolkit-config': () => import('../views/ToolkitConfig.svelte'),
@@ -31,4 +32,19 @@ export function loadView(view: DeferredView): Promise<ViewComponent> {
 
 export function preloadView(view: DeferredView) {
   void loadView(view).catch(() => {});
+}
+
+export async function animateJobResults(showResults: () => void) {
+  if (!loadedViews.complete || !document.startViewTransition
+      || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    showResults();
+    return;
+  }
+
+  const transition = document.startViewTransition(async () => {
+    showResults();
+    await tick();
+  });
+  void transition.ready.catch(() => {});
+  await transition.updateCallbackDone;
 }

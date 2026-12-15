@@ -7,6 +7,7 @@
   export let title: string = '';
   export let maxWidth: string = '480px';
   export let showCloseButton: boolean = true;
+  export let withinView = false;
 
   function handleBackdropClick(e: MouseEvent) {
     if (e.target === e.currentTarget) {
@@ -28,6 +29,7 @@
 {#if open}
   <div
     class="modal-backdrop"
+    class:within-view={withinView}
     role="dialog"
     use:dialogFocus
     aria-label={title || "Dialog"}
@@ -107,6 +109,11 @@
     gap: 14px;
     box-shadow: 0 20px 48px rgba(0, 0, 0, 0.75);
   }
+
+  .within-view { position: absolute; }
+  .within-view .modal-card { max-height: 100%; }
+  .within-view .modal-body { min-height: 0; overflow: auto; }
+  .within-view :is(.modal-header, .modal-footer) { flex: none; }
 
   .modal-header {
     display: flex;

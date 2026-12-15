@@ -400,6 +400,8 @@
     display: flex;
     flex-direction: column;
     max-width: 1740px;
+    min-width: 0;
+    overflow-wrap: anywhere;
     margin-inline: auto;
     gap: 28px;
     padding-bottom: 40px;
@@ -484,6 +486,7 @@
   .project-column {
     min-width: 0;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 20px;
   }
 
@@ -499,6 +502,7 @@
   }
 
   .section-card {
+    min-width: 0;
     display: flex;
     flex-direction: column;
     gap: 12px;
@@ -524,6 +528,7 @@
   }
 
   .author-info-left {
+    min-width: 0;
     display: flex;
     align-items: center;
     gap: 14px;
@@ -544,6 +549,7 @@
   }
 
   .author-text {
+    min-width: 0;
     display: flex;
     flex-direction: column;
     gap: 6px;
@@ -551,6 +557,7 @@
 
   .repo-name-row {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
   }
@@ -577,6 +584,7 @@
 
   .author-actions {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
   }
@@ -594,7 +602,7 @@
 
   .tech-grid {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 12px;
   }
 

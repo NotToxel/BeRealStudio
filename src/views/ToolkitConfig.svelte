@@ -12,6 +12,7 @@
 <script lang="ts">
   import NavigationState from '$components/NavigationState.svelte';
   import { listenWithDeadline, withDeadline } from '$lib/jobCancellation';
+  import { animateJobResults } from '$lib/viewLoaders';
   import { onDestroy, onMount } from 'svelte';
   import { cancelledOutputCount } from '$lib/jobCancellation';
   import { derived, get } from 'svelte/store';
@@ -69,7 +70,8 @@
   import HelpCircle from 'lucide-svelte/icons/circle-help';
   import ChevronDown from 'lucide-svelte/icons/chevron-down';
   import ChevronUp from 'lucide-svelte/icons/chevron-up';
-  import RefreshCw from 'lucide-svelte/icons/refresh-cw';
+  import LoaderCircle from 'lucide-svelte/icons/loader-circle';
+  import Skeleton from '$components/Skeleton.svelte';
   import MapPin from 'lucide-svelte/icons/map-pin';
   import Clock from 'lucide-svelte/icons/clock';
   import MessageSquare from 'lucide-svelte/icons/message-square';
@@ -82,12 +84,14 @@
   import Toggle from '$components/Toggle.svelte';
   import Slider from '$components/Slider.svelte';
   import Stepper from '$components/Stepper.svelte';
+  import EditorHeader from '$components/EditorHeader.svelte';
   import FilePicker from '$components/FilePicker.svelte';
   import DateRangePicker from '$components/DateRangePicker.svelte';
   import TimezonePicker from '$components/TimezonePicker.svelte';
 
   let commonTimezones: TimezoneOption[] = [];
-  $: scanning = $photosScan.path === $toolkitConfig.inputPath && $photosScan.pending;
+  $: scanning = !isDemoExplicitlyRequested() && Boolean($toolkitConfig.inputPath.trim())
+    && ($photosScan.path !== $toolkitConfig.inputPath || $photosScan.pending);
   const archiveMetadata = derived(
     [photosScan, toolkitConfig, sharedArchiveMetadata],
     ([scan, config, demoMetadata]) => isDemoExplicitlyRequested()
@@ -98,6 +102,14 @@
   let showJsonViewer = false;
   let selectedMemoriesCount = 0;
   let previewTab: 'standard' | 'reversed' | 'sidebyside' = 'standard';
+  $: archiveSample = $archiveMetadata?.photoPreview;
+  $: useReversedSample = compositePerspective === 'reversed_only'
+    || (compositePerspective === 'both' && previewTab === 'reversed');
+  $: compositeSample = archiveSample && (
+    $toolkitConfig.combineMode === 'SideBySide'
+      ? (useReversedSample ? archiveSample.reversedSideBySide : archiveSample.combinedSideBySide)
+      : (useReversedSample ? archiveSample.reversedPip : archiveSample.combinedPip)
+  );
 
   $: isCompositing = $toolkitConfig.createCombined || $toolkitConfig.createReversed;
 
@@ -405,7 +417,7 @@
     }
     showMissingDetails = false;
     try {
-      const meta = await withDeadline(scanArchive(path), 30000, "The archive scan is taking longer than expected.");
+      const meta = await withDeadline(scanArchive(path, true), 30000, "The archive scan is taking longer than expected.");
       if (request !== archiveRequest) return;
       photosScan.set({ path, pending: false, metadata: meta });
       if (path !== get(toolkitConfig).inputPath) return;
@@ -527,6 +539,12 @@
     const config = { ...$toolkitConfig };
     const finalOutputPath = config.outputPath;
     const jobDateRange = dateRangeLabel;
+    const { mediaFilter, convertFormat, quality, createCombined, combineMode, createReversed,
+      createMotionPhotos, createLivePhotos, packageLivePhotos, embedExif, adjustTimezone,
+      fallbackTimezone, keepOriginalFilename, cleanupIntermediates } = config;
+    const settings = { mediaFilter, convertFormat, quality, createCombined, combineMode, createReversed,
+      createMotionPhotos, createLivePhotos, packageLivePhotos, embedExif, adjustTimezone,
+      fallbackTimezone, keepOriginalFilename, cleanupIntermediates };
     activeFeature.set('toolkit');
 
     // Create unique Active Job for parallel execution
@@ -566,7 +584,7 @@
       }));
       return startToolkit(config, job.id);
     })()
-      .then((res) => {
+      .then(async (res) => {
         completeActiveJob(job.id, res);
         toolkitResult.set(res);
         const savedCount = res.filesConverted + res.combinedCreated + res.reversedCreated
@@ -581,11 +599,16 @@
           itemCount: savedCount,
           memoriesCount: res.entriesProcessed,
           dateRange: jobDateRange,
+          captureRange: res.captureRange,
+          photoExport: { settings, photosExported: res.photosExported },
           details: `${savedCount} ${savedCount === 1 ? 'output' : 'outputs'} saved · ${res.filesSkipped} skipped · ${res.errors.length} errors`,
         });
         if (get(currentView) === 'processing' && get(progressState).jobId === job.id) {
-          completion.set({ type: 'toolkit', result: res, logs: get(liveLogs), createCombined: config.createCombined });
-          currentView.set('complete');
+          await animateJobResults(() => {
+            if (get(currentView) !== 'processing' || get(progressState).jobId !== job.id) return;
+            completion.set({ type: 'toolkit', result: res, logs: get(liveLogs), createCombined: config.createCombined });
+            currentView.set('complete');
+          });
         }
       })
       .catch(async (e: unknown) => {
@@ -601,6 +624,7 @@
               status: 'cancelled',
               itemCount: keptFiles,
               dateRange: jobDateRange,
+              photoExport: { settings },
               details: `${keptFiles} ${keptFiles === 1 ? 'file' : 'files'} kept`,
           });
           if (get(currentView) === 'processing' && get(progressState).jobId === job.id) currentView.set('toolkit-config');
@@ -620,6 +644,8 @@
           outputPath: job.outputPath,
           status: 'error',
           itemCount: 0,
+          dateRange: jobDateRange,
+          photoExport: { settings },
           durationSecs: (Date.now() - job.startTime) / 1000,
           details: String(e),
           recoveryPath,
@@ -648,14 +674,15 @@
 <NavigationState group="photo-preview" name="photo-preview-tab" bind:value={previewTab} initial={'standard'} layer={false} />
 
 <div class="config-view">
-  <header class="workspace-header">
-    <h1>Photo processing</h1>
-    <p>Convert your archive, restore metadata, and choose how to combine both cameras.</p>
-    <button type="button" class="btn btn-secondary preview-shortcut" on:click={() => {
+  <EditorHeader
+    title="Photo processing"
+    description="Convert your archive, restore metadata, and choose how to combine both cameras."
+    background="#22282e"
+    onPreview={() => {
       previewPanel.focus({ preventScroll: true });
       previewPanel.scrollIntoView({ block: 'start' });
-    }}>Preview &amp; export</button>
-  </header>
+    }}
+  />
 
   <div class="main-layout">
     <!-- Left Column: Settings Form -->
@@ -692,11 +719,26 @@
         />
 
         {#if scanning}
-          <div class="status-box-scanning">
-            <span class="spinner-icon flex items-center">
-              <RefreshCw size={16} class="text-amber-400" />
-            </span>
-            <span>Scanning archive and verifying BeReal export integrity...</span>
+          <div class="diagnostic-card archive-scanning">
+            <div class="diag-header">
+              <div class="archive-scan-label" role="status">
+                <LoaderCircle size={15} class="motion-safe:animate-spin" aria-hidden="true" />
+                Scanning BeReal archive…
+              </div>
+              <div class="scan-profile-placeholder"><Skeleton width="128px" height="21px" /></div>
+            </div>
+            <div class="metadata-banner" aria-hidden="true">
+              {#each ['Total Memories', 'BTS Videos', 'Dual Videos', 'With GPS', 'With Captions'] as label}
+                <div class="meta-item">
+                  <span class="meta-label">{label}</span>
+                  <Skeleton width="38px" height="16px" />
+                </div>
+              {/each}
+              <div class="meta-span-row">
+                <Skeleton width="min(60%, 260px)" height="18px" />
+                <span class="scan-retakes-placeholder"><Skeleton width="115px" height="13px" /></span>
+              </div>
+            </div>
           </div>
         {:else if $archiveMetadata}
           {#if $archiveMetadata.isValid}
@@ -709,7 +751,7 @@
                     <span>Valid BeReal Archive</span>
                   </span>
                   <span class="type-pill">
-                    {$archiveMetadata.archiveType === 'Zip' ? 'ZIP Archive' : 'Extracted Folder'}
+                    {$archiveMetadata.archiveType === 'Zip' ? 'ZIP Archive' : $archiveMetadata.archiveType === 'ImageFolder' ? 'Images Folder' : 'Extracted Folder'}
                   </span>
                 </div>
                 {#if $archiveMetadata.userName}
@@ -867,7 +909,7 @@
                     <span>Invalid BeReal Export</span>
                   </span>
                   <span class="type-pill">
-                    {$archiveMetadata.archiveType === 'Zip' ? 'ZIP Archive' : 'Extracted Folder'}
+                    {$archiveMetadata.archiveType === 'Zip' ? 'ZIP Archive' : $archiveMetadata.archiveType === 'ImageFolder' ? 'Images Folder' : 'Extracted Folder'}
                   </span>
                 </div>
               </div>
@@ -937,10 +979,15 @@
       </section>
 
       <!-- 2. Date Range & Media Filtering -->
-      {#if $archiveMetadata && $archiveMetadata.isValid && $archiveMetadata.monthlyHistogram.length > 0}
+      {#if scanning || $archiveMetadata?.isValid}
         <div class="media-filter-row">
           <span class="media-filter-label">Media Type:</span>
           <div class="media-filter-pills">
+            {#if scanning || !$archiveMetadata}
+              <Skeleton width="58px" height="24px" />
+              <Skeleton width="102px" height="24px" />
+              <Skeleton width="93px" height="24px" />
+            {:else}
             <button
               type="button"
               class="media-filter-pill"
@@ -970,12 +1017,15 @@
                 <span>Videos Only ({$archiveMetadata.primaryVideoCount + $archiveMetadata.secondaryVideoCount})</span>
               </button>
             {/if}
+            {/if}
           </div>
         </div>
 
         <DateRangePicker
           title="Date range &amp; timeline filter"
           accentColor="yellow"
+          loading={scanning}
+          reserveTimeline={true}
           histogram={activeHistogram}
           minDate={activeMinDate}
           maxDate={activeMaxDate}
@@ -1279,6 +1329,7 @@
             {#if isCompositing}
               <div class="bereal-preview-caption">
                 {$toolkitConfig.combineMode === 'PictureInPicture' ? 'Picture-in-Picture' : 'Side-by-Side Split'}
+                · {archiveSample ? 'First readable photo' : 'Layout example'}
               </div>
             {/if}
           </div>
@@ -1322,6 +1373,10 @@
 
           <!-- Animated Morphing Canvas Frame -->
           <div class="bereal-preview-frame" class:is-sbs={$toolkitConfig.combineMode === 'SideBySide'}>
+            {#if archiveSample}
+              <img class="archive-preview-image" src={compositeSample ?? archiveSample.primary}
+                alt={compositeSample ? 'Composited sample from your BeReal archive' : 'Sample from your BeReal archive'} />
+            {:else}
             <div
               class="morph-stage"
               class:mode-pip={$toolkitConfig.combineMode === 'PictureInPicture'}
@@ -1364,12 +1419,21 @@
               <span class="spec-dot">•</span>
               <span>{outputSizeEstimate.aspectRatioText}</span>
             </div>
+            {/if}
           </div>
+          {#if archiveSample && !compositeSample}
+            <p class="bereal-preview-caption">
+              {archiveSample.secondary ? 'This sample has no preview for the selected layout.' : 'The sample has one readable camera image.'}
+            </p>
+          {/if}
         {:else}
           <!-- Standalone Individual Photos Canvas (No Combination) -->
           <div class="standalone-canvas-grid">
             <div class="standalone-photo-card">
               <div class="standalone-photo-bg primary-preview">
+                {#if archiveSample}
+                  <img class="archive-preview-image" src={archiveSample.primary} alt="Main camera sample" />
+                {/if}
                 <div class="camera-tag">
                   <Camera size={12} />
                   <span>primary/</span>
@@ -1383,6 +1447,9 @@
 
             <div class="standalone-photo-card">
               <div class="standalone-photo-bg secondary-preview">
+                {#if archiveSample?.secondary}
+                  <img class="archive-preview-image" src={archiveSample.secondary} alt="Selfie camera sample" />
+                {/if}
                 <div class="camera-tag">
                   <Camera size={12} />
                   <span>secondary/</span>
@@ -1534,28 +1601,6 @@
     margin-inline: auto;
     padding-bottom: 28px;
   }
-
-  .workspace-header {
-    padding: clamp(18px, 3.2vw, 48px);
-    border-radius: 16px;
-    background: #22282e;
-    color: var(--editor-accent);
-  }
-
-  .workspace-header h1 {
-    font-size: clamp(32px, 5vw, 66px);
-    font-weight: 760;
-    line-height: 1;
-    letter-spacing: -0.04em;
-  }
-
-  .workspace-header p {
-    max-width: 60ch;
-    margin-top: 9px;
-    font-size: clamp(13px, 1.2vw, 16px);
-  }
-
-  .preview-shortcut { display: none; }
 
   .main-layout {
     display: grid;
@@ -1722,6 +1767,7 @@
   }
 
   .meta-item {
+    min-block-size: 59px;
     flex: 1 1 min(100%, 112px);
     min-width: 0;
     display: flex;
@@ -1747,6 +1793,7 @@
   }
 
   .meta-span-row {
+    min-block-size: 26px;
     flex: 0 0 100%;
     display: flex;
     flex-wrap: wrap;
@@ -1772,29 +1819,47 @@
     border-radius: var(--radius-full);
   }
 
-  .status-box-scanning {
+  .archive-scanning {
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-input);
+  }
+
+  .archive-scan-label {
     display: flex;
     align-items: center;
-    justify-content: center;
-    gap: 10px;
-    background: rgba(255, 230, 0, 0.05);
-    border: 1px dashed rgba(255, 230, 0, 0.3);
-    padding: 14px;
-    border-radius: var(--radius-md);
-    font-size: 13px;
+    gap: 7px;
     color: var(--text-main);
+    font-size: var(--text-sm);
   }
 
-  .spinner-icon {
-    animation: spin 1s linear infinite;
-  }
+  .archive-scan-label :global(svg) { color: var(--accent); }
 
-  @keyframes spin {
-    from { transform: rotate(0deg); }
-    to { transform: rotate(360deg); }
+  .scan-profile-placeholder, .scan-retakes-placeholder { display: none; }
+
+  @container (max-width: 425px) {
+    :is(.archive-scanning, .valid-card) .diag-header {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      min-block-size: 64px;
+    }
+
+    .valid-card .user-pill { justify-self: start; }
+
+    .meta-span-row {
+      min-block-size: 52px;
+      align-content: center;
+    }
+
+    .scan-profile-placeholder { display: block; }
+    .scan-retakes-placeholder {
+      display: grid;
+      place-items: center;
+      flex-basis: 100%;
+    }
   }
 
   .diagnostic-card {
+    container-type: inline-size;
     display: flex;
     flex-direction: column;
     gap: 12px;
@@ -1815,6 +1880,7 @@
   }
 
   .diag-header {
+    min-block-size: 30px;
     display: flex;
     justify-content: space-between;
     align-items: center;
@@ -2368,6 +2434,15 @@
     max-width: min(460px, 47dvh);
   }
 
+  .archive-preview-image {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    background: var(--bg-input);
+  }
+
   .morph-stage {
     position: relative;
     width: 100%;
@@ -2649,6 +2724,7 @@
   }
 
   .info-path-val {
+    font-family: var(--font-ui);
     font-size: 11px;
     color: #fbbf24;
     background: rgba(0, 0, 0, 0.35);
@@ -2696,6 +2772,8 @@
   }
 
   .standalone-photo-bg {
+    position: relative;
+    overflow: hidden;
     width: 100%;
     aspect-ratio: 3 / 4;
     border-radius: var(--radius-md);
@@ -2777,12 +2855,17 @@
   }
 
   .media-filter-pills {
+    min-inline-size: 0;
+    min-block-size: 26px;
+    overflow-x: auto;
+    scrollbar-width: none;
     display: flex;
     gap: 6px;
     align-items: center;
   }
 
   .media-filter-pill {
+    flex: none;
     display: inline-flex;
     align-items: center;
     gap: 5px;
@@ -2811,7 +2894,6 @@
   }
 
   @media (max-width: 860px), (max-height: 700px) {
-    .preview-shortcut { display: inline-flex; margin-top: 12px; }
     .main-layout {
       grid-template-columns: minmax(0, 1fr);
     }
