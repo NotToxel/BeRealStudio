@@ -1,0 +1,1019 @@
+<script lang="ts">
+  import { explorerData, resetFilters, openFeedAt } from '$lib/memoriesStore';
+  import { libraryOwner, chooseOwner, profile, delay, stamp, type Reaction } from '$lib/morphe';
+  import ActivityBreakdown from './ActivityBreakdown.svelte';
+  import RotateCcw from 'lucide-svelte/icons/rotate-ccw';
+  import { friendDirectory, timeline, groupBy, publication, summary, median, type Interaction } from '$lib/interactionStats';
+  import SocialAvatar from './SocialAvatar.svelte';
+  import FilterSelect from '$components/FilterSelect.svelte';
+  import DateRangePicker from '$components/DateRangePicker.svelte';
+  import Modal from '$components/Modal.svelte';
+  import Toggle from '$components/Toggle.svelte';
+  import ChevronLeft from 'lucide-svelte/icons/chevron-left';
+  import ChevronRight from 'lucide-svelte/icons/chevron-right';
+  import Refresh from 'lucide-svelte/icons/refresh-cw';
+  import Download from 'lucide-svelte/icons/download';
+  import Search from 'lucide-svelte/icons/search';
+  import Calendar from 'lucide-svelte/icons/calendar';
+  import { labels } from '$lib/imageQueue';
+  import { downloads, cache, avatarJobs, assets, fetchAvatar, details } from '$lib/morphe';
+  import ArrowUp from 'lucide-svelte/icons/arrow-up';
+  import ArrowDown from 'lucide-svelte/icons/arrow-down';
+  import ArrowUpDown from 'lucide-svelte/icons/arrow-up-down';
+  import { audienceLabel } from '$lib/morphe';
+  const data = $explorerData!;
+  $: me = observed.get((data.userName || $libraryOwner).toLowerCase()) || data.userName || $libraryOwner;
+  let mine = false,
+    search = '',
+    query = '',
+    from = '',
+    to = '',
+    kind = '',
+    ascending = !data.enhanced,
+    group = 'month',
+    bucket = '',
+    limit = 60;
+  const all = timeline(data.memories);
+  const accounts = data.enhanced ? assets(data.enhanced).people : new Map<string,string>();
+  const friends = friendDirectory(data.enhanced?.friends ?? data.friends);
+  const friendOf = (user: string) => friends.get(user.toLowerCase());
+  const observed = new Map<string,string>();
+  for (const r of all) {
+    const key = r.user.toLowerCase();
+    if (!observed.has(key)) observed.set(key, r.user);
+    r.user = observed.get(key)!;
+  }
+  const roster = [...new Set([...observed.values(), ...Array.from(friends, ([key,f]) => observed.get(key) || f.username)])];
+  $: dateRows = all.filter(r => $profile ? r.user === $profile : mine || r.user !== me);
+  $: histogram = groupBy(dateRows, r => r.event.postedAt.slice(0,7))
+    .map(([month, list]) => ({ month, count: list.length })).reverse();
+  const options = (items: Record<string, string>) =>
+    Object.entries(items).map(([value, label]) => ({ value, label }));
+  const columns = [
+    ['name','Person'], ['since','Friends since'], ['total','Total'], ['reactions','RealMojis'],
+    ['comments','Comments'], ['posts','Memories'], ['first','First seen'], ['last','Last interaction'],
+  ] as const;
+  type Column = typeof columns[number][0];
+  let order: Column = data.enhanced ? 'total' : 'name';
+  function sortBy(key: Column) {
+    ascending = key === order ? !ascending : key === 'name';
+    order = key;
+  }
+  const types = options({ '': 'All activity', reactions: 'RealMojis', comments: 'Comments' });
+  let tab = '',
+    datesOpen = false,
+    emoji = 'all';
+  $: tabs = !data.enhanced ? ['Directory'] : $profile ? ['Activity', 'Collection', 'Insights'] : ['Directory', 'Activity', 'Insights'];
+  $: if (!tabs.includes(tab)) tab = tabs[0];
+  $: lifetime = summary(all.filter((r) => r.user === $profile));
+  const covered = data.memories.filter((m) => m.social);
+  const eligible = (user: string) => new Set(all.filter((r) => r.user !== user).map((r) => r.memory.id));
+  $: active = mine ? new Set(all.map((r) => r.memory.id)) : eligible(me);
+  $: inactive = covered.filter((m) => !active.has(m.id));
+  const names = [...new Set(all.map((e) => e.user))].sort();
+
+  let identityOpen = false,
+    identityQuery = '',
+    silentLimit = 18;
+  let unique = true;
+  const matchesName = (n: string, q: string) =>
+    [n, friendOf(n)?.name].join(' ').toLowerCase().includes(q.trim().replace(/^@/, '').toLowerCase());
+  $: identities = names.filter((name) => matchesName(name, identityQuery));
+  function identify(n: string) {
+    chooseOwner(data.mediaBasePath, n);
+    identityQuery = '';
+    identityOpen = false;
+  }
+  function eventDate(r: Interaction, time: boolean) {
+    const date = new Date(r.event.postedAt),
+      timeZone = r.memory.timezoneOverride || r.memory.timezone || undefined;
+    return time
+      ? date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', timeZone })
+      : date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric', timeZone });
+  }
+  const format = (n?: number) => (n === undefined ? '—' : new Date(n).toLocaleDateString());
+  function groupKey(row: Interaction, by: string) {
+    const { event, memory } = row;
+    switch (by) {
+      case 'emoji':
+        return 'emoji' in event ? event.emoji : 'Comments';
+      case 'hour':
+        return event.postedAt.slice(11, 13) + ':00';
+      case 'weekday':
+        return ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][new Date(row.time).getUTCDay()];
+      case 'place':
+        return [memory.city, memory.country].filter(Boolean).join(', ') || 'Unknown';
+      case 'type':
+        return memory.social?.isMain == null ? 'Unknown' : memory.social.isMain ? 'Main' : 'Additional';
+      case 'visibility':
+        return memory.social?.visibility?.map(audienceLabel).join(', ') || 'Unknown';
+      case 'late':
+        return memory.isLate ? 'Late' : 'On time';
+      case 'music':
+        return memory.social?.music?.trim() || 'No music';
+      case 'post':
+        return memory.id;
+      default:
+        return event.postedAt.slice(0, 7);
+    }
+  }
+  $: owner = me;
+  $: rows = all.filter(
+    (r) =>
+      (!$profile ? r.user !== owner || mine : r.user === $profile) &&
+      (!from || r.event.postedAt.slice(0, 10) >= from) &&
+      (!to || r.event.postedAt.slice(0, 10) <= to) &&
+      (tab !== 'Insights' || group !== 'emoji' || 'emoji' in r.event) &&
+      (!kind || (kind === 'comments' ? 'text' in r.event : 'emoji' in r.event)) &&
+      (!query ||
+        matchesName(r.user, query) ||
+        ('emoji' in r.event && r.event.emoji.includes(query)) ||
+        ('text' in r.event && r.event.text.toLowerCase().includes(query.toLowerCase()))),
+  );
+  $: groups = groupBy(rows, (r) => groupKey(r, group)).sort((a, b) =>
+    ['month', 'hour'].includes(group) ? a[0].localeCompare(b[0]) : b[1].length - a[1].length,
+  );
+  $: if (bucket && !groups.some(([key]) => key === bucket)) bucket = '';
+  $: filtered = bucket ? rows.filter((e) => groupKey(e, group) === bucket) : rows;
+  $: stats = summary(filtered);
+  $: byUser = new Map(groupBy(filtered, r => r.user));
+  $: people = roster.filter(user => (mine || user !== me) && (!(from || to) || byUser.has(user)))
+    .map(user => {
+      const items = byUser.get(user) || [];
+      return {user, friend: friendOf(user), total:items.length, ...summary(items)};
+    })
+    .sort((a, b) => {
+      const tie = a.user.localeCompare(b.user);
+      if (order === 'name') {
+        return ((a.friend?.name || a.user).localeCompare(b.friend?.name || b.user) || tie) * (ascending ? 1 : -1);
+      }
+      const left = order === 'since' ? a.friend?.since : a[order];
+      const right = order === 'since' ? b.friend?.since : b[order];
+      if (left == null || right == null) return Number(left == null) - Number(right == null) || tie;
+      return (left - right) * (ascending ? 1 : -1) || tie;
+    });
+  // A saved RealMoji can appear on multiple posts with the same image URL.
+  $: collection = filtered.flatMap(row => 'emoji' in row.event ? [{ memory: row.memory, reaction: row.event }] : []);
+  $: uses = emoji === 'all' ? collection : collection.filter(({ reaction }) => reaction.emoji === emoji);
+  $: distinct = groupBy(uses, ({reaction}) =>
+    reaction.emoji + '|' + ($cache[reaction.url] || reaction.url || (reaction.emoji === '⚡' ? reaction.postedAt : ''))
+  ).map(([, entries]) => ({ ...entries[0], count: entries.length }));
+  $: shown = unique ? distinct : uses.map(entry => ({ ...entry, count: 1 }));
+  function inspect(memory: Interaction['memory'], reaction: Reaction) {
+    details.set({ memory, tab: 'reaction-' + memory.social!.realmojis.indexOf(reaction) });
+  }
+  $: friend = friendOf($profile);
+  const published = publication(data.memories);
+  $: firstResponses = groupBy(
+    filtered.filter((r) => r.delay >= 0),
+    (r) => r.memory.id,
+  ).map(([, items]) => Math.min(...items.map((r) => r.delay)));
+  $: firstMedian = median(firstResponses);
+  import { getSafeImageSrc } from '$lib/memoriesStore';
+  import { safeInvoke as invokeHistory } from '$lib/tauri';
+  $: currentPhoto = $cache['@' + $profile];
+  $: portraits = $profile && currentPhoto
+    ? invokeHistory<{path:string;seen:number|null}[]>('profile_history', {username:$profile}).catch(() => [])
+    : Promise.resolve([]);
+  let displayedProfile = $profile;
+  $: if (displayedProfile !== $profile) resetPerson($profile);
+  function resetPerson(user: string) {
+    displayedProfile = user;
+    tab = user && data.enhanced ? 'Activity' : 'Directory';
+    kind = '';
+    emoji = 'all';
+    unique = true;
+    group = 'month';
+    limit = 60;
+    bucket = '';
+    query = '';
+    document.getElementById('people-scroll')?.scrollTo(0, 0);
+  }
+  function open(r: Interaction) {
+    resetFilters();
+    openFeedAt(r.memory);
+  }
+</script>
+
+<div class="people" id="people-scroll">
+  <div class="page">
+    {#if $profile}
+      <button class="back" on:click={() => profile.set('')}><ChevronLeft size={16} /> All people</button>
+      <div class="person">
+        <SocialAvatar user={$profile} size={92} own={$profile === me ? data.profilePictureDataUrl : undefined} />
+        <div class="identity">
+          <h2>{friend?.name || '@' + $profile}</h2>
+          {#if friend?.name}<p class="handle">@{$profile}</p>{/if}
+          {#if friend?.since}<p>Friends since {format(friend.since)}</p>{/if}
+        </div>
+        {#if data.enhanced}<div class="avatarAction">
+          <button
+            class="btn btn-secondary btn-sm"
+            disabled={$downloads.running}
+            on:click={() => fetchAvatar($profile, accounts.get($profile))}
+          >
+            {#if $cache['@' + $profile]}<Refresh size={14} />Refresh photo{:else}<Download size={14} />Download
+              photo{/if}
+          </button>
+          {#if $avatarJobs[$profile]}<small role="status"
+              >{labels[$avatarJobs[$profile]] || $avatarJobs[$profile]}</small
+            >{/if}
+        </div>{/if}
+      </div>
+      {#await portraits then photos}
+        {#if photos?.length}
+          <details class="history">
+            <summary>Previous profile photos · {photos.length}</summary>
+            <div>{#each photos as photo}
+              <figure><SocialAvatar user={$profile} size={112} own={getSafeImageSrc(photo.path)}/>
+                <figcaption>{photo.seen ? new Date(photo.seen).toLocaleDateString() : 'Earlier photo'}</figcaption></figure>
+            {/each}</div>
+          </details>
+        {/if}
+      {/await}
+      {#if data.enhanced}<div class="dates">
+        <span>First interaction <b>{format(lifetime.first)}</b></span><span
+          >Most recent <b>{format(lifetime.last)}</b></span
+        >
+      </div>{/if}
+    {:else}
+      <div class="heading">
+        <div>
+          <h2>People</h2>
+          <p>{people.length.toLocaleString()} people · {people.filter(p => p.friend).length.toLocaleString()} listed in the friend export{#if data.enhanced} · {stats.posts.toLocaleString()} memories with activity{/if}</p>
+        </div>
+        <div class="tools">
+          {#if data.enhanced && !data.userName}
+            <button class="identify" on:click={() => (identityOpen = true)}
+              >{#if me}<SocialAvatar user={me} size={25} /> @{me}{:else}<Search size={16} /> Find my profile{/if}<ChevronRight
+                size={14}
+              /></button
+            >{/if}
+          {#if me && observed.has(me.toLowerCase())}<Toggle label="Include me" bind:checked={mine} accentColor="cyan" />{/if}
+        </div>
+      </div>
+    {/if}
+    {#if data.enhanced}<nav aria-label="People sections">
+      {#each tabs as t}<button
+          class:active={tab === t}
+          aria-pressed={tab === t}
+          on:click={() => {
+            tab = t;
+            group = 'month';
+            if (t === 'Collection' || t === 'Directory') kind = '';
+            limit = 60;
+            bucket = '';
+            query = '';
+          }}>{t}</button
+        >{/each}
+      <button class="date" on:click={() => (datesOpen = true)}
+        ><Calendar size={15} />{from || to ? (from || 'Start') + ' – ' + (to || 'Today') : 'All dates'}</button
+      >
+      {#if from || to}<button aria-label="Clear dates" on:click={() => (from = to = '')}>×</button>{/if}
+    </nav>{/if}
+    {#if !data.enhanced && $profile}
+      <p class="empty">This archive contains friendship details. Link Morphe metadata to explore interactions.</p>
+    {:else if tab === 'Directory'}
+      <div class="controls">
+        <label class="search"
+          ><Search size={16} /><input
+            placeholder="Find a person"
+            aria-label="Search people"
+            bind:value={search}
+          /></label
+        >
+      </div>
+      <div class="directory" class:friendsOnly={!data.enhanced}>
+        <div class="row columns">
+          {#each columns.slice(0, data.enhanced ? columns.length : 2) as [key,label]}
+            <button on:click={() => sortBy(key)} class:sorted={order === key}
+              aria-label={label + (order === key ? ascending ? ', ascending' : ', descending' : ', sort')}
+              title={key === 'total' ? 'Total interactions' : 'Sort by ' + label}>
+              {label}
+              <svelte:component this={order !== key ? ArrowUpDown : ascending ? ArrowUp : ArrowDown} size={13} />
+            </button>
+          {/each}
+          <span></span>
+        </div>
+        {#each people.filter(p => matchesName(p.user, search)) as p (p.user)}
+          <button class="row" on:click={() => profile.set(p.user)}>
+            <div class="name">
+              <SocialAvatar user={p.user} size={44} own={p.user === me ? data.profilePictureDataUrl : undefined} />
+              <div>
+                <strong>{p.friend?.name || '@' + p.user}</strong>
+                <small>{p.friend?.name ? '@' + p.user : p.friend ? 'In friend export' : 'Seen in activity'}</small>
+              </div>
+            </div>
+            <span data-label="Friends since" class:listed={p.friend}>
+              {p.friend ? p.friend.since !== undefined ? format(p.friend.since) : 'Listed' : '—'}
+            </span>
+            {#if data.enhanced}
+              <span data-label="Total">{p.total.toLocaleString()}</span>
+              <span data-label="RealMojis" class="reaction-count">{p.reactions.toLocaleString()}</span>
+              <span data-label="Comments" class="comment-count">{p.comments.toLocaleString()}</span>
+              <span data-label="Memories">{p.posts.toLocaleString()}</span>
+              <span data-label="First seen">{format(p.first)}</span>
+              <span data-label="Last interaction">{format(p.last)}</span>
+            {/if}
+            <ChevronRight size={15} />
+          </button>
+        {:else}<p class="empty">No people match these filters.</p>{/each}
+      </div>
+    {:else if tab === 'Collection'}
+      <div class="controls">
+        <h3>RealMoji collection</h3>
+        <div class="modes">
+          <button aria-pressed={unique} on:click={() => { unique = true; limit = 60; }}>Unique · {distinct.length}</button>
+          <button aria-pressed={!unique} on:click={() => { unique = false; limit = 60; }}>Every use · {uses.length}</button>
+        </div>
+        <div class="pick">
+          <FilterSelect
+            label="Reaction type"
+            bind:value={emoji}
+            options={[
+              { value: 'all', label: 'All reactions' },
+              ...Array.from(new Set(collection.map(({ reaction }) => reaction.emoji))).map((v) => ({
+                value: v,
+                label: v === '⚡' ? '⚡ Instant' : v,
+              })),
+            ]}
+          />
+        </div>
+      </div>
+      <div class="collection">
+        {#each shown.slice(0, limit) as { memory, reaction, count }}
+          <article>
+            <button class="reaction-preview" title={reaction.postedAt} on:click={() => inspect(memory, reaction)}>
+              <SocialAvatar user={reaction.username} {reaction} size={94} />
+              {#if unique}
+                <strong>{count === 1 ? 'Used once' : count.toLocaleString() + ' uses'}</strong>
+                <small>Last used {format(Date.parse(reaction.postedAt))}</small>
+              {:else}
+                <strong>{format(Date.parse(reaction.postedAt))}</strong>
+                <small>{new Date(reaction.postedAt).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'})}</small>
+              {/if}
+            </button>
+          </article>
+        {:else}<p class="empty">No reactions in this selection.</p>{/each}
+      </div>
+      {#if shown.length > limit}<button class="btn btn-secondary" on:click={() => (limit += 60)}>Show more</button
+        >{/if}
+    {:else}
+      <div class="controls activity-controls">
+        <div class="pick"><FilterSelect label="Interaction type" bind:value={kind} options={types} /></div>
+        <label class="search"
+          ><Search size={16} /><input
+            placeholder="Search people, comments or emoji"
+            aria-label="Search people, comments or emoji"
+            bind:value={query}
+          /></label
+        >
+        <button class="btn btn-secondary btn-sm clear-activity" disabled={!kind && !query && !bucket}
+          on:click={() => (kind = query = bucket = '')}><RotateCcw size={14}/>Clear filters</button>
+      </div>
+      {#if tab === 'Insights' || tab === 'Activity'}
+        <dl class="stats">
+          {#each [['RealMojis', stats.reactions.toLocaleString()], ['Comments', stats.comments.toLocaleString()], ['Memories', stats.posts.toLocaleString()], ['Median response', stats.median === undefined ? '—' : delay(stats.median)]] as metric}
+            <div>
+              <dt>{metric[0]}</dt>
+              <dd>{metric[1]}</dd>
+            </div>{/each}
+        </dl>
+      {/if}
+      {#if tab === 'Insights'}
+        <ActivityBreakdown bind:group bind:bucket {groups} />
+        <section class="coverage">
+          <h3>Response timing</h3>
+          <dl class="facts">
+            <div>
+              <dt>First response</dt>
+              <dd>{firstMedian === undefined ? '—' : delay(firstMedian)}</dd>
+              <small>Median per memory</small>
+            </div>
+            <div>
+              <dt>Instant reactions</dt>
+              <dd>
+                {stats.reactions
+                  ? Math.round(
+                      (1000 * filtered.filter((r) => 'emoji' in r.event && r.event.emoji === '⚡').length) /
+                        stats.reactions,
+                    ) /
+                      10 +
+                    '%'
+                  : '—'}
+              </dd>
+              <small>Of all RealMojis</small>
+            </div>
+            <div>
+              <dt>Interactions</dt>
+              <dd>{stats.posts ? (filtered.length / stats.posts).toFixed(2) : '—'}</dd>
+              <small>Per active memory</small>
+            </div>
+          </dl>
+          {#if stats.excluded}<small
+              >{stats.excluded.toLocaleString()} events before publication excluded from response times</small
+            >{/if}
+          {#if !$profile}
+            <h3>Library coverage <small>All dates</small></h3>
+            <div class="coverageLine">
+              <b>{covered.length ? ((100 * active.size) / covered.length).toFixed(1) : 0}%</b><span
+                >with {mine || !me ? '' : 'incoming '}activity<small
+                  >{active.size.toLocaleString()} of {covered.length.toLocaleString()} indexed memories</small
+                ></span
+              >
+            </div>
+        {#if inactive.length}
+          <details class="silent">
+            <summary
+              ><ChevronRight size={17} />Without {mine || !me ? '' : 'incoming '}activity
+              <b>{inactive.length.toLocaleString()}</b></summary
+            >
+            <div class="quiet-grid">
+              {#each inactive.slice(0, silentLimit) as m}
+                <button
+                  on:click={() => {
+                    resetFilters();
+                    openFeedAt(m);
+                  }}
+                  ><span
+                    ><strong>{m.dateFormatted}</strong><small
+                      >{m.timeFormatted}{m.caption ? ' · ' + m.caption : ''}</small
+                    ></span
+                  ><ChevronRight size={15} /></button
+                >
+              {/each}
+            </div>
+            {#if inactive.length > silentLimit}<button
+                class="btn btn-secondary btn-sm"
+                on:click={() => (silentLimit += 18)}>Show more</button
+              >{/if}
+          </details>
+        {/if}
+            <div class="meter"><i style:width={(100 * active.size) / Math.max(1, covered.length) + '%'}></i></div>
+            <dl class="facts">
+              <div>
+                <dt>Social data</dt>
+                <dd>{published.covered.toLocaleString()} <em>/ {data.memories.length.toLocaleString()}</em></dd>
+              </div>
+              <div>
+                <dt>Median publishing delay</dt>
+                <dd>{published.median === undefined ? '—' : delay(published.median)}</dd>
+              </div>
+              <div>
+                <dt>Unknown delay</dt>
+                <dd>{published.unknown.toLocaleString()}</dd>
+              </div>
+            </dl>
+          {/if}
+          <small>Filters use UTC. Activity times use each memory’s local time.</small>
+        </section>
+      {/if}
+      <h3>Activity <small>{filtered.length.toLocaleString()} interactions</small></h3>
+      {#each filtered.slice(0, limit) as row}
+        <button class="event" on:click={() => open(row)}>
+          <SocialAvatar user={row.user} reaction={'emoji' in row.event ? row.event : undefined} size={44} />
+          <span class="event-body"
+            ><strong>@{row.user}</strong><em
+              >{'text' in row.event ? 'Commented' : row.event.emoji === '⚡' ? 'Instant' : 'Reacted'}</em
+            >
+            {#if 'text' in row.event}<span class="message">{row.event.text}</span>{/if}
+            <small
+              >{row.memory.dateFormatted} · {row.delay < 0
+                ? 'Before publication'
+                : delay(row.delay) + ' after posting'}</small
+            ></span
+          >
+          <time datetime={row.event.postedAt} title={stamp(row.event.postedAt, row.memory)}
+            >{eventDate(row, true)}
+            <small>{eventDate(row, false)}</small></time
+          >
+          <ChevronRight size={16} />
+        </button>
+      {:else}<p class="empty">No activity in this selection.</p>{/each}
+      {#if filtered.length > limit}<button class="btn btn-secondary" on:click={() => (limit += 60)}
+          >Show more</button
+        >{/if}
+    {/if}
+  </div>
+</div>
+<Modal bind:open={identityOpen} title="Find my profile" maxWidth="450px">
+  <label class="search identity-search"
+    ><Search size={16} /><input
+      placeholder="Search name or @username"
+      aria-label="Search profiles"
+      bind:value={identityQuery}
+      on:keydown={(e) => {
+        if (e.key === 'Enter' && identities.length === 1) identify(identities[0]);
+      }}
+    /></label
+  >
+  <div class="identities">
+    {#each identities as name}
+      <button class="identity-row" aria-pressed={me === name} on:click={() => identify(name)}
+        ><SocialAvatar user={name} size={38} /><span
+          ><strong>{friendOf(name)?.name || '@' + name}</strong
+          >{#if friendOf(name)?.name}<small>@{name}</small>{/if}</span
+        >{#if me === name}<em>You</em>{/if}</button
+      >
+    {:else}<p class="empty">No matching profiles</p>{/each}
+  </div>
+  {#if me}<button class="btn btn-secondary btn-sm" on:click={() => identify('')}>Clear my selection</button>{/if}
+</Modal>
+<Modal bind:open={datesOpen} title="Filter by interaction date" maxWidth="760px">
+  {#if dateRows.length}
+  <DateRangePicker activity
+    title="Interactions by month · UTC"
+    {histogram}
+    minDate={dateRows.at(-1)?.event.postedAt.slice(0, 10) || ''}
+    maxDate={dateRows[0]?.event.postedAt.slice(0, 10) || ''}
+    bind:startDate={from}
+    bind:endDate={to}
+  />
+  <p>{dateRows.filter(r => (!from || r.event.postedAt.slice(0,10) >= from) && (!to || r.event.postedAt.slice(0,10) <= to)).length.toLocaleString()} interactions in this range</p>
+  {:else}<p>No interactions recorded.</p>{/if}
+  <svelte:fragment slot="footer">
+    <button class="btn btn-secondary" on:click={() => (from = to = '')}>All dates</button><button
+      class="btn btn-primary"
+      on:click={() => (datesOpen = false)}>Done</button
+    >
+  </svelte:fragment>
+</Modal>
+
+<style>
+  .history { padding:12px 0; color:#c3d4e4; font-size:13px }
+  .history summary { cursor:pointer }
+  .history div { display:flex; gap:20px; padding:16px 4px; overflow-x:auto; text-align:center }
+  .history figcaption { margin-top:8px }
+  .people {
+    height: 100%;
+    width: 100%;
+    overflow: auto;
+    container-type: inline-size;
+    color: var(--text-main);
+    font-size: 14px;
+    line-height: 1.45;
+    font-variant-numeric: tabular-nums;
+  }
+  .page {
+    max-width: 1320px;
+    margin: auto;
+    padding: 18px 24px 96px;
+  }
+  .heading,
+  .person,
+  .name,
+  .tools,
+  .controls,
+  nav,
+  .date,
+  .back,
+  .event,
+  .search,
+  .dates {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .heading,
+  .person,
+  .controls,
+  nav,
+  .dates,
+  .tools {
+    flex-wrap: wrap;
+  }
+  .heading,
+  .person {
+    padding: 8px 0 20px;
+    gap: 20px;
+  }
+  .tools,
+  .avatarAction,
+  .date {
+    margin-left: auto;
+  }
+  .tools {
+    justify-content: flex-end;
+  }
+  .dates {
+    gap: 12px 24px;
+    color: var(--text-secondary);
+    font-size: 13px;
+    margin-bottom: 22px;
+  }
+  .dates b {
+    margin-left: 5px;
+    color: #e5e7ed;
+    font-weight: 520;
+  }
+  .avatarAction {
+    text-align: right;
+  }
+  .identity {
+    overflow-wrap: anywhere;
+  }
+  h2 {
+    font-size: clamp(23px, 3cqw, 30px);
+    font-weight: 720;
+    line-height: 1.18;
+    letter-spacing: -0.035em;
+  }
+  .handle {
+    color: #90d5fa;
+    font-size: 15px;
+  }
+  h3 {
+    font-size: 17px;
+    font-weight: 660;
+    margin: 15px 0;
+  }
+  h3 small {
+    display: inline;
+    margin-left: 6px;
+    font-weight: 450;
+  }
+  p,
+  small {
+    color: #aeb0bd;
+    font-size: 13px;
+    margin-top: 4px;
+  }
+  small {
+    display: block;
+    font-size: 12px;
+  }
+  button:not(.btn),
+  summary {
+    cursor: pointer;
+    color: inherit;
+  }
+  button:not(.btn):hover:not(:disabled),
+  summary:hover,
+  .back {
+    color: #95deff;
+  }
+  .back {
+    font-size: 13px;
+    gap: 5px;
+    margin-bottom: 14px;
+  }
+  nav {
+    border-bottom: 1px solid var(--border-subtle);
+    gap: 22px;
+  }
+  nav button {
+    color: #adaeb9;
+    padding: 12px 0;
+    font-size: 13px;
+    font-weight: 550;
+    border-bottom: 2px solid transparent;
+  }
+  nav .active {
+    color: #eeeef4;
+    border-color: #82d0fa;
+  }
+  .date {
+    gap: 6px;
+  }
+  .controls {
+    margin: 18px 0;
+    justify-content: space-between;
+  }
+  .search {
+    padding: 8px 12px;
+    gap: 9px;
+    background: var(--bg-input);
+    border: 1px solid var(--border-medium);
+    border-radius: 8px;
+    color: #a8aaba;
+    width: min(340px, 100%);
+    min-height: 38px;
+  }
+  .search:focus-within {
+    border-color: #82d0fa;
+  }
+  input {
+    color: white;
+    outline: none;
+    background: none;
+    min-width: 0;
+    width: 100%;
+    font-size: 13px;
+  }
+  .pick {
+    width: 180px;
+  }
+  .activity-controls { justify-content:flex-start; }
+  .activity-controls .search { flex:1; max-width:480px; }
+  .clear-activity { margin-left:auto; min-height:38px; }
+  .directory { border:1px solid var(--border-subtle); border-radius:var(--radius-lg); overflow:hidden; background:var(--bg-card); }
+  .directory .row { font-size:13px; color:var(--text-secondary); }
+  .directory .name strong { font-size:15px; color:var(--text-main); }
+  .directory .listed { color:#abe3ce; }
+  .directory .reaction-count, .directory .comment-count { font-size:15px; font-weight:650; color:#9cdbff; }
+  .directory .comment-count { color:#cbb9ff; }
+  .directory button.row:hover { background:#83cfff0e; }
+  .directory button.row:focus-visible { outline:2px solid #83cfff; outline-offset:-2px; }
+  .directory.friendsOnly .row { grid-template-columns:1fr 148px 16px; }
+  .row {
+    display: grid;
+    align-items: center;
+    width: 100%;
+    grid-template-columns: minmax(156px, 2fr) 105px 54px repeat(3, minmax(86px, 1fr)) 90px 118px 16px;
+    text-align: right;
+    gap: 10px;
+    padding: 11px 12px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .row > :first-child {
+    text-align: left;
+  }
+  .name > div,
+  .name strong,
+  .name small {
+    display: block;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .row small {
+    margin-top: 1px;
+  }
+  .directory .columns { font-size:12px; padding-block:6px; }
+  .columns button {
+    display:flex; align-items:center; justify-content:flex-end; gap:4px;
+    padding-block:6px; border-radius:6px; font-weight:600; color:inherit;
+  }
+  .columns button:first-child { justify-content:flex-start; }
+  .columns button :global(svg) { opacity:.5; flex:none; }
+  .columns button:hover, .columns button.sorted { color:#9cdbff; }
+  .columns button.sorted :global(svg) { opacity:1; }
+  .columns {
+    font-size: 12px;
+    color: #aeb0bd;
+    font-weight: 550;
+    background: #15151b;
+    border-radius: 8px;
+  }
+  .row:hover:not(.columns),
+  .event:hover,
+  .collection button:hover {
+    background: #19191f;
+  }
+  .stats {
+    display: flex;
+    gap: 18px 44px;
+    flex-wrap: wrap;
+    margin: 24px 0 30px;
+  }
+  dt {
+    font-size: 12px;
+    color: #b2b4bf;
+  }
+  dd {
+    font-weight: 620;
+    font-size: 22px;
+  }
+  .event {
+    width: 100%;
+    text-align: left;
+    border-bottom: 1px solid var(--border-subtle);
+    padding: 14px 8px;
+    gap: 15px;
+  }
+  .event > span {
+    flex: 1;
+    overflow-wrap: anywhere;
+  }
+  .event small {
+    margin-top: 4px;
+  }
+  .event strong {
+    margin-right: 4px;
+  }
+  .collection {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 20px 8px;
+    padding: 4px 0 24px;
+  }
+  .collection article { background:var(--bg-card); border:1px solid var(--border-medium); border-radius:var(--radius-lg); overflow:hidden; }
+  .modes { display:flex; align-items:center; gap:4px; font-size:12px; }
+  .modes { background:var(--bg-input); padding:4px; border-radius:10px; }
+  .modes button { display:flex; align-items:center; padding:8px 10px; border-radius:7px; font-weight:600; }
+  .modes button[aria-pressed=true] { background:#80ccee22; color:#a9e1ff; }
+  .collection strong { margin-top:14px; font-size:14px; }
+  .collection .reaction-preview {
+    display:flex; flex-direction:column; align-items:center; width:100%;
+    padding: 12px 4px;
+    border-radius: 12px;
+  }
+  .collection small { margin-top:4px; font-size:11px; }
+  i {
+    height: 8px;
+    background: #80ccee;
+    min-width: 3px;
+    border-radius: 6px;
+  }
+  .people,
+  .people button,
+  .identities button,
+  .identity-search input {
+    font-family: var(--font-ui);
+  }
+  .people h2,
+  .people h3,
+  .people dd,
+  .people time,
+  .coverageLine b {
+    font-family: font-outfit, var(--font-ui);
+  }
+  .people h3 {
+    font-size: 20px;
+    letter-spacing: -0.02em;
+  }
+  .people dd {
+    font-size: 24px;
+    line-height: 1.35;
+    margin-top: 4px;
+    color: #f3f6fb;
+  }
+  .stats {
+    padding: 6px 0 20px;
+    border-bottom: 1px solid #ffffff16;
+    margin-bottom: 20px;
+  }
+  .identify,
+  .identity-row,
+  .coverageLine,
+  .silent summary,
+  .quiet-grid button {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .identify {
+    border: 1px solid #ffffff1c;
+    background: #ffffff05;
+    border-radius: 12px;
+    padding: 10px 14px;
+    font: 550 13px var(--font-ui);
+  }
+  .identify {
+    color: #afdfff;
+  }
+  .identities {
+    max-height: 48vh;
+    overflow: auto;
+    margin: 14px 0;
+  }
+  .identity-search {
+    width: 100%;
+  }
+  .identity-row {
+    width: 100%;
+    padding: 9px;
+    text-align: left;
+    border-radius: 9px;
+    font-size: 14px;
+  }
+  .identity-row:hover,
+  .identity-row[aria-pressed='true'],
+  .quiet-grid button:hover {
+    background: #85cffd12;
+  }
+  em {
+    font: 500 12px var(--font-ui);
+    color: #9edcff;
+  }
+  .identity-row em,
+  .silent b {
+    margin-left: auto;
+  }
+  .coverage {
+    padding: 1px 20px 20px;
+    background: #13161c;
+    border-radius: 15px;
+    margin: 24px 0 12px;
+  }
+  .coverage h3 {
+    margin: 20px 0 14px;
+  }
+  .facts,
+  .quiet-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+    gap: 15px;
+  }
+  .facts {
+    padding: 0 0 14px;
+  }
+  .coverageLine b {
+    font-size: 32px;
+    color: #8bdbff;
+  }
+  .meter {
+    background: #303642;
+    border-radius: 6px;
+    margin: 12px 0 18px;
+    overflow: hidden;
+  }
+  .meter i {
+    display: block;
+    background: #83d6f8;
+    min-width: 0;
+  }
+  .silent summary {
+    list-style:none; cursor:pointer; color:var(--text-secondary); font-size:13px;
+    padding:8px 0; margin-top:6px; width:fit-content;
+  }
+  .silent summary:hover { color:#a9e1ff; }
+  .silent[open] summary :global(svg) {
+    transform: rotate(90deg);
+  }
+  .silent b {
+    color: #8bdbff;
+  }
+  .silent[open] {
+    padding-bottom: 14px;
+  }
+  .quiet-grid {
+    gap: 6px;
+    margin-bottom: 14px;
+  }
+  .quiet-grid button {
+    padding: 12px;
+    border-radius: 8px;
+    background: #ffffff06;
+    text-align: left;
+    justify-content: space-between;
+    min-width: 0;
+  }
+  .quiet-grid span,
+  .quiet-grid small {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .event time {
+    text-align: right;
+    font-size: 16px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .event time small {
+    font: 400 12px var(--font-ui);
+  }
+  .event-body strong {
+    font-size: 15px;
+    margin-right: 9px;
+  }
+  .message {
+    display: block;
+    margin: 6px 0;
+    color: #dce1eb;
+    line-height: 1.55;
+  }
+  .event {
+    border-radius: 9px;
+    padding: 15px 12px;
+  }
+  .event :global(svg) {
+    color: #878e9c;
+  }
+  .empty {
+    padding: 30px 0;
+    text-align: center;
+  }
+  @container (max-width:980px) {
+    .directory .columns { display:flex; flex-wrap:wrap; gap:4px; }
+    .columns button { padding:7px; background:var(--bg-input); }
+    .directory button.row, .directory.friendsOnly button.row {
+      grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; text-align:left; padding:16px;
+      position:relative;
+    }
+    .row .name { grid-column:1/-1; padding-right:20px; }
+    .row > :global(svg) { position:absolute; right:16px; top:30px; }
+    .row [data-label]::before { content:attr(data-label); display:block; color:var(--text-secondary); font-size:11px; font-weight:500; margin-bottom:4px; }
+  }
+  @container (max-width:760px) {
+    .page {
+      padding-inline: 6px;
+    }
+    .controls {
+      gap: 8px;
+    }
+    .search {
+      flex: 1;
+      min-width: 170px;
+    }
+    .avatarAction {
+      margin: 0;
+    }
+    .date {
+      margin: 0;
+    }
+  }
+</style>

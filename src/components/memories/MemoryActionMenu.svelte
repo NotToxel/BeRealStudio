@@ -1,12 +1,14 @@
 <script lang="ts">
+  import { viewerLayout } from '$lib/viewerLayout';
+  import { getSystemTimezone } from '$lib/timezones';
   import NavigationState from '$components/NavigationState.svelte';
+  import { exportMedia } from '$lib/downloadMemory';
   import { openOrientationEditor } from "$lib/photoEdits";
-  import { isMemoryVideo } from "$lib/memoriesStore";
   import RotateCw from "lucide-svelte/icons/rotate-cw";
   import { fade } from 'svelte/transition';
   import type { ExplorerMemory } from '$lib/types';
-  import { openExportModal, photoExportPreferences, getFormattedExportFilename, formatMemoryCaptureTime, memoryExportSavePath } from '$lib/memoriesStore';
-  import { exportSingleMemory, revealInFolder, isTauri } from '$lib/tauri';
+  import { isMemoryVideo, isFirstBeRealOfDay, openExportModal, getFormattedExportFilename, formatMemoryCaptureTime, memoryExportSavePath } from '$lib/memoriesStore';
+  import { exportSingleMemory, revealInFolder, renderPhotoPreview } from '$lib/tauri';
   import { save } from '@tauri-apps/plugin-dialog';
   import MoreHorizontal from 'lucide-svelte/icons/ellipsis';
   import FolderOpen from 'lucide-svelte/icons/folder-open';
@@ -17,19 +19,74 @@
   import Sparkles from 'lucide-svelte/icons/sparkles';
   import Copy from 'lucide-svelte/icons/copy';
   import Check from 'lucide-svelte/icons/check';
-  import Layers from 'lucide-svelte/icons/layers';
+  import ChevronRight from 'lucide-svelte/icons/chevron-right';
   import SlidersHorizontal from 'lucide-svelte/icons/sliders-horizontal';
   import Clock from 'lucide-svelte/icons/clock';
   import Share2 from 'lucide-svelte/icons/share-2';
   import MapPin from 'lucide-svelte/icons/map-pin';
   import FileText from 'lucide-svelte/icons/file-text';
-  import Eye from 'lucide-svelte/icons/eye';
+  import Music from 'lucide-svelte/icons/music';
 
   export let memory: ExplorerMemory;
 
+  const { forExport } = viewerLayout();
   let isOpen = false;
   let isExporting = false;
   let copiedInfo: { label: string; text: string } | null = null;
+
+  let trigger: HTMLButtonElement;
+
+  function timestamps(post: ExplorerMemory) {
+    const zone = post.timezoneOverride || post.timezone || getSystemTimezone();
+    const taken = new Date(post.takenAt);
+    const posted = new Date(post.social?.postedAt || '');
+    try {
+      const date = new Intl.DateTimeFormat(undefined, { timeZone: zone, dateStyle: 'medium' });
+      const clock = new Intl.DateTimeFormat(undefined, { timeZone: zone, timeStyle: 'medium', hourCycle: 'h23' });
+      const offset = new Intl.DateTimeFormat(undefined, { timeZone: zone, timeZoneName: 'longOffset' })
+        .formatToParts(taken).find(part => part.type === 'timeZoneName')?.value;
+      const day = date.format(taken);
+      return {
+        zone, offset, day, time: clock.format(taken),
+        posted: Number.isFinite(+posted) && +posted !== +taken
+          ? (date.format(posted) === day ? '' : date.format(posted) + ' · ') + clock.format(posted) : '',
+      };
+    } catch {
+      return { zone, offset: '', day: post.dateFormatted, time: post.timeFormatted, posted: '' };
+    }
+  }
+
+  function positionMenu(node: HTMLElement) {
+    // The top layer escapes the feed's scrolling cards and the native detail dialog.
+    node.showPopover();
+    function place() {
+      const rect = trigger.getBoundingClientRect();
+      const below = innerHeight - rect.bottom - 14;
+      const above = rect.top - 14;
+      const flip = below < 440 && above > below;
+      node.style.maxHeight = Math.max(0, flip ? above : below) + 'px';
+      node.style.left = Math.max(8, Math.min(innerWidth - 8, rect.right) - node.offsetWidth) + 'px';
+      node.style.top = flip ? 'auto' : rect.bottom + 6 + 'px';
+      node.style.bottom = flip ? innerHeight - rect.top + 6 + 'px' : 'auto';
+    }
+    function outside(event: Event) {
+      const target = event.target as Node;
+      if (!node.contains(target) && !trigger.contains(target)) closeMenu();
+    }
+    place();
+    node.focus({ preventScroll: true });
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', outside, true);
+    window.addEventListener('pointerdown', outside, true);
+    window.addEventListener('focusin', outside);
+    return { destroy() {
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', outside, true);
+      window.removeEventListener('pointerdown', outside, true);
+      window.removeEventListener('focusin', outside);
+      if (node.contains(document.activeElement)) trigger?.focus({ preventScroll: true });
+    } };
+  }
 
   function toggleMenu(e: MouseEvent) {
     e.stopPropagation();
@@ -42,7 +99,8 @@
 
   function handleOpenExportDialog() {
     closeMenu();
-    openExportModal(memory);
+    const layout = forExport(memory.primaryPath);
+    openExportModal(memory, layout.corner, layout.swapped);
   }
 
   async function handleReveal(filePath?: string) {
@@ -52,18 +110,41 @@
     }
   }
 
-  function getFilenameFromPath(filePath?: string): string {
-    if (!filePath) return `${memory.takenAt.slice(0, 10)}_bereal.jpg`;
-    return filePath.split(/[/\\]/).pop() || `${memory.takenAt.slice(0, 10)}_bereal.jpg`;
+  const canShareImage = typeof navigator !== 'undefined' && !!navigator.share &&
+    navigator.canShare?.({ files: [new File(['x'], 'BeReal.png', { type: 'image/png' })] });
+
+  async function imageFile(mem: ExplorerMemory, path: string) {
+    const kind = mem.secondaryPath ? 'combined_pip' : 'primary_only';
+    const media = exportMedia(mem, path, kind, forExport(path));
+    const { dataUrl } = await renderPhotoPreview(media.primaryPath, media.secondaryPath,
+      kind, media.photoEdits, media.pipCorner, true);
+    const bytes = Uint8Array.from(atob(dataUrl.split(',')[1]), c => c.charCodeAt(0));
+    return new File([bytes], 'BeReal.png', { type: 'image/png' });
   }
 
-  function getFormattedOutputFilename(mem: ExplorerMemory, exportType: string = 'combined_pip', ext: string = 'jpg'): string {
-    return getFormattedExportFilename(mem, exportType, ext);
-  }
-
-  async function handleQuickDownload() {
+  async function sendImage(action: 'copy' | 'share') {
     closeMenu();
-    await handleExport('combined_pip');
+    if (!memory.primaryPath || isExporting) return;
+    isExporting = true;
+    try {
+      if (action === 'share') {
+        const file = await imageFile(memory, memory.primaryPath);
+        await navigator.share({ files: [file] });
+      } else {
+        // Start the clipboard write during the click, while user activation is live.
+        await navigator.clipboard.write([new ClipboardItem({
+          'image/png': imageFile(memory, memory.primaryPath),
+        })]);
+        showFeedback('Copied image');
+      }
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === 'AbortError')) {
+        showFeedback(action === 'copy' ? 'Couldn’t copy image' : 'Couldn’t share image');
+        console.error(err);
+      }
+    } finally {
+      isExporting = false;
+    }
   }
 
   async function handleExport(exportType: 'combined_pip' | 'combined_sidebyside' | 'primary_only' | 'secondary_only' | 'bts_only' | 'motion_photo' | 'apple_live_photo' | 'apple_live_photo_pvt') {
@@ -72,7 +153,8 @@
 
     try {
       isExporting = true;
-      const isVideo = exportType === 'bts_only';
+      const media = exportMedia(memory, memory.primaryPath, exportType, forExport(memory.primaryPath));
+      const isVideo = isMemoryVideo(memory) || exportType === 'bts_only';
       const ext = isVideo ? 'mp4' : exportType === 'apple_live_photo_pvt' ? 'pvt' : 'jpg';
       const defaultFilename = getFormattedExportFilename(memory, exportType, ext);
       const filters = isVideo
@@ -93,8 +175,7 @@
 
       await exportSingleMemory({
         memoryIndex: memory.index,
-        primaryPath: memory.primaryPath,
-        secondaryPath: memory.secondaryPath,
+        ...media,
         btsPath: memory.btsPath,
         outputPath: savePath,
         exportType,
@@ -106,7 +187,6 @@
         latitude: memory.location?.latitude,
         longitude: memory.location?.longitude,
         caption: memory.caption,
-        pipCorner: $photoExportPreferences.pipCorner || 'top-left',
       });
 
       isExporting = false;
@@ -148,22 +228,25 @@
     closeMenu();
     if (!text) return;
     const success = await performWriteToClipboard(text);
-    if (success) {
-      copiedInfo = { label, text };
-      setTimeout(() => {
-        copiedInfo = null;
-      }, 2500);
-    }
+    if (success) showFeedback(`Copied ${label}`, text);
+  }
+
+  let feedbackTimer: ReturnType<typeof setTimeout>;
+  function showFeedback(label: string, text = '') {
+    clearTimeout(feedbackTimer);
+    copiedInfo = { label, text };
+    feedbackTimer = setTimeout(() => copiedInfo = null, 2500);
   }
 </script>
 
 <NavigationState name="memory-menu:{memory.id}" bind:value={isOpen} initial={false} layer={true} />
 
-<svelte:window on:click={closeMenu} />
-
 <div class="action-menu-wrap">
   <button
     type="button"
+    bind:this={trigger}
+    aria-haspopup="dialog"
+    aria-expanded={isOpen}
     class="menu-trigger-btn"
     class:active={isOpen}
     on:click={toggleMenu}
@@ -175,128 +258,143 @@
 
   {#if isOpen}
     {@const captureTime = formatMemoryCaptureTime(memory)}
-    <div class="menu-popover" on:click|stopPropagation on:keydown|stopPropagation role="menu" tabindex="-1">
-      <div class="menu-section">
-        <span class="menu-header">Captured</span>
-        <span class="px-2 text-xs text-secondary">{captureTime}</span>
+    {@const song = memory.social?.music?.trim()}
+    {@const stamp = timestamps(memory)}
+    {@const main = memory.social?.isMain ?? isFirstBeRealOfDay(memory)}
+    <div class="menu-popover" popover="manual" use:positionMenu role="dialog" aria-label="Memory actions" tabindex="-1"
+      on:click|stopPropagation on:keydown|stopPropagation={(e) => {
+        if (e.key === 'Escape') { e.preventDefault(); closeMenu(); trigger.focus({ preventScroll: true }); }
+      }}>
+      <div class="capture">
+        <div><strong>{stamp.day}</strong>
+          <span class="state" class:late={main && memory.isLate} class:extra={!main} title={main ? memory.lateExact : undefined}>
+            {!main ? 'Bonus' : memory.isLate ? memory.lateDuration || 'Late' : 'On time'}
+          </span>
+        </div>
+        <div>Captured <time datetime={memory.takenAt}>{stamp.time}</time></div>
+        {#if stamp.posted}<div>Posted <time datetime={memory.social?.postedAt}>{stamp.posted}</time></div>{/if}
+        <div class="zone"><span>{stamp.zone}</span><span>{stamp.offset}</span></div>
       </div>
       <div class="menu-divider"></div>
-      <!-- Official BeReal Primary Actions -->
       <div class="menu-section">
-        <button type="button" class="menu-item primary-action" on:click={handleOpenExportDialog}>
-          <Share2 size={16} class="text-sky-400" />
-          <span>Share BeReal.</span>
-        </button>
+        {#if memory.primaryPath}
+          <button type="button" class="menu-item" disabled={isExporting}
+            on:click={() => handleExport(memory.secondaryPath ? 'combined_pip' : 'primary_only')}>
+            <Download size={16} />
+            <span>Save BeReal</span>
+          </button>
+          <button type="button" class="menu-item" on:click={handleOpenExportDialog}>
+            <SlidersHorizontal size={16} />
+            <span>Export…</span>
+          </button>
+          {#if !isMemoryVideo(memory)}
+            <button type="button" class="menu-item" disabled={isExporting} on:click={() => sendImage('copy')}>
+              <Copy size={16} />
+              <span>Copy image</span>
+            </button>
+            {#if canShareImage}
+              <button type="button" class="menu-item" disabled={isExporting} on:click={() => sendImage('share')}>
+                <Share2 size={16} />
+                <span>Share…</span>
+              </button>
+            {/if}
+          {/if}
+        {/if}
 
-        <button type="button" class="menu-item" on:click={handleQuickDownload}>
-          <Download size={16} class="text-emerald-400" />
-          <span>Download</span>
-        </button>
+        {#if memory.primaryPath && !isMemoryVideo(memory)}
+          <button type="button" class="menu-item" on:click={() => { closeMenu(); openOrientationEditor(memory); }}>
+            <RotateCw size={16} /><span>Adjust orientation…</span>
+          </button>
+        {/if}
+      </div>
+      {#if memory.primaryPath && (memory.secondaryPath || memory.btsPath)}
+        <details class="quick-save">
+          <summary class="menu-item"><ChevronRight size={16} />Quick save</summary>
+          {#if memory.secondaryPath}
+            <button type="button" class="menu-item" on:click={() => handleExport('combined_sidebyside')}>
+              <SlidersHorizontal size={14} />
+              <span>Save Side-by-Side</span>
+            </button>
+            <button type="button" class="menu-item" on:click={() => handleExport('primary_only')}>
+              <Camera size={14} />
+              <span>Save Main Camera</span>
+            </button>
 
-        <!-- Reveal in Folder (Inline Camera & Video File Selector) -->
-        {#if memory.primaryPath || memory.secondaryPath || memory.btsPath}
-          <div class="inline-reveal-row">
-            <span class="inline-reveal-label">
-              <FolderOpen size={13} class="text-amber-400" />
-              <span>Reveal in Folder:</span>
-            </span>
-            <div class="inline-reveal-buttons">
-              {#if memory.primaryPath}
-                <button
-                  type="button"
-                  class="inline-pill-btn"
-                  on:click={() => handleReveal(memory.primaryPath)}
-                  title="Reveal Main Camera photo in file explorer"
-                >
-                  <Camera size={11} class="text-teal-400" />
-                  <span>Main</span>
-                </button>
-              {/if}
+            <button type="button" class="menu-item" on:click={() => handleExport('secondary_only')}>
+              <User size={14} />
+              <span>Save Selfie Camera</span>
+            </button>
+          {/if}
 
-              {#if memory.secondaryPath}
-                <button
-                  type="button"
-                  class="inline-pill-btn"
-                  on:click={() => handleReveal(memory.secondaryPath)}
-                  title="Reveal Selfie Camera photo in file explorer"
-                >
-                  <User size={11} class="text-rose-400" />
-                  <span>Selfie</span>
-                </button>
-              {/if}
+          {#if memory.btsPath}
+            <button type="button" class="menu-item" on:click={() => handleExport('bts_only')}>
+              <Film size={14} />
+              <span>Save BTS Video (.mp4)</span>
+            </button>
+            <button type="button" class="menu-item" on:click={() => handleExport('motion_photo')}>
+              <Sparkles size={14} />
+              <span>Save Motion Photo (Android)</span>
+            </button>
+            <button type="button" class="menu-item" on:click={() => handleExport('apple_live_photo')}>
+              <Sparkles size={14} />
+              <span>Save Apple Live Photo (iOS)</span>
+            </button>
+            <button type="button" class="menu-item" on:click={() => handleExport('apple_live_photo_pvt')}>
+              <Sparkles size={14} />
+              <span>Save Apple Live Photo package (.pvt)</span>
+            </button>
+          {/if}
+        </details>
+      {/if}
 
-              {#if memory.btsPath}
-                <button
-                  type="button"
-                  class="inline-pill-btn"
-                  on:click={() => handleReveal(memory.btsPath)}
-                  title="Reveal BTS Video in file explorer"
-                >
-                  <Film size={11} class="text-amber-400" />
-                  <span>BTS</span>
-                </button>
-              {/if}
-            </div>
+      <div class="menu-divider"></div>
+      {#if memory.primaryPath || memory.secondaryPath || memory.btsPath}
+        <div class="inline-reveal-row">
+          <span class="inline-reveal-label">
+            <FolderOpen size={13} />
+            <span>Reveal in folder</span>
+          </span>
+          <div class="inline-reveal-buttons">
+            {#if memory.primaryPath}
+              <button
+                type="button"
+                class="inline-pill-btn"
+                on:click={() => handleReveal(memory.primaryPath)}
+                title="Reveal Main Camera photo in file explorer"
+              >
+                <Camera size={11} />
+                <span>Main</span>
+              </button>
+            {/if}
+
+            {#if memory.secondaryPath}
+              <button
+                type="button"
+                class="inline-pill-btn"
+                on:click={() => handleReveal(memory.secondaryPath)}
+                title="Reveal Selfie Camera photo in file explorer"
+              >
+                <User size={11} />
+                <span>Selfie</span>
+              </button>
+            {/if}
+
+            {#if memory.btsPath}
+              <button
+                type="button"
+                class="inline-pill-btn"
+                on:click={() => handleReveal(memory.btsPath)}
+                title="Reveal BTS Video in file explorer"
+              >
+                <Film size={11} />
+                <span>BTS</span>
+              </button>
+            {/if}
           </div>
-        {/if}
-      </div>
+        </div>
+      {/if}
 
-      {#if memory && !isMemoryVideo(memory)}
-      <button type="button" class="menu-item" on:click={() => { closeMenu(); openOrientationEditor(memory); }}><RotateCw size={13} /><span>Adjust orientation…</span></button>
-    {/if}
-    <div class="menu-divider"></div>
-
-      <!-- Quick Export Variations -->
-      <div class="menu-section">
-        <span class="menu-header">Quick Save</span>
-
-        <button type="button" class="menu-item" on:click={() => handleExport('combined_pip')}>
-          <Layers size={14} class="text-blue-400" />
-          <span>Save Picture-in-Picture</span>
-        </button>
-
-        {#if memory.secondaryPath}
-          <button type="button" class="menu-item" on:click={() => handleExport('combined_sidebyside')}>
-            <SlidersHorizontal size={14} class="text-purple-400" />
-            <span>Save Side-by-Side</span>
-          </button>
-        {/if}
-
-        <button type="button" class="menu-item" on:click={() => handleExport('primary_only')}>
-          <Camera size={14} class="text-teal-400" />
-          <span>Save Main Camera</span>
-        </button>
-
-        {#if memory.secondaryPath}
-          <button type="button" class="menu-item" on:click={() => handleExport('secondary_only')}>
-            <User size={14} class="text-rose-400" />
-            <span>Save Selfie Camera</span>
-          </button>
-        {/if}
-
-        {#if memory.btsPath}
-          <button type="button" class="menu-item" on:click={() => handleExport('bts_only')}>
-            <Film size={14} class="text-amber-400" />
-            <span>Save BTS Video (.mp4)</span>
-          </button>
-          <button type="button" class="menu-item" on:click={() => handleExport('motion_photo')}>
-            <Sparkles size={14} class="text-emerald-400" />
-            <span>Save Motion Photo (Android)</span>
-          </button>
-          <button type="button" class="menu-item" on:click={() => handleExport('apple_live_photo')}>
-            <Sparkles size={14} class="text-sky-400" />
-            <span>Save Apple Live Photo (iOS)</span>
-          </button>
-          <button type="button" class="menu-item" on:click={() => handleExport('apple_live_photo_pvt')}>
-            <Sparkles size={14} class="text-sky-400" />
-            <span>Save Apple Live Photo package (.pvt)</span>
-          </button>
-        {/if}
-      </div>
-
-      <div class="menu-divider"></div>
-
-      <!-- Compact Copy Info Grid -->
+      <!-- Copy metadata -->
       <div class="menu-section">
         <span class="menu-header">Copy</span>
 
@@ -307,7 +405,7 @@
             on:click={() => copyToClipboard(captureTime, 'Date & Time')}
             title="Copy capture date, time and time zone"
           >
-            <Clock size={12} class="text-indigo-400" />
+            <Clock size={12} />
             <span>Date</span>
           </button>
 
@@ -318,7 +416,7 @@
               on:click={() => copyToClipboard(memory.primaryPath || '', 'File Path')}
               title="Copy absolute file path"
             >
-              <FolderOpen size={12} class="text-slate-400" />
+              <FolderOpen size={12} />
               <span>Path</span>
             </button>
           {/if}
@@ -334,8 +432,20 @@
                 )}
               title="Copy location / GPS coordinates"
             >
-              <MapPin size={12} class="text-rose-400" />
+              <MapPin size={12} />
               <span>Location</span>
+            </button>
+          {/if}
+
+          {#if song}
+            <button
+              type="button"
+              class="copy-grid-btn"
+              on:click={() => copyToClipboard(song, 'Song')}
+              title={`Copy song: ${song}`}
+            >
+              <Music size={12} />
+              <span>Song</span>
             </button>
           {/if}
 
@@ -346,7 +456,7 @@
               on:click={() => copyToClipboard(memory.caption || '', 'Caption')}
               title="Copy caption text"
             >
-              <FileText size={12} class="text-yellow-400" />
+              <FileText size={12} />
               <span>Caption</span>
             </button>
           {/if}
@@ -354,10 +464,10 @@
           <button
             type="button"
             class="copy-grid-btn"
-            on:click={() => copyToClipboard(getFormattedOutputFilename(memory), 'Filename')}
+            on:click={() => copyToClipboard(getFormattedExportFilename(memory, 'combined_pip', isMemoryVideo(memory) ? 'mp4' : 'jpg'), 'Filename')}
             title="Copy standard output filename"
           >
-            <FileText size={12} class="text-emerald-400" />
+            <FileText size={12} />
             <span>Filename</span>
           </button>
         </div>
@@ -369,12 +479,14 @@
   {#if copiedInfo}
     <div class="toast-preview-card" transition:fade={{ duration: 150 }}>
       <div class="toast-preview-header">
-        <Check size={13} class="text-emerald-400" />
-        <span class="toast-preview-title">Copied {copiedInfo.label}</span>
+        {#if copiedInfo.text}<Check size={13} />{/if}
+        <span class="toast-preview-title">{copiedInfo.label}</span>
       </div>
+      {#if copiedInfo.text}
       <div class="toast-preview-snippet" title={copiedInfo.text}>
         <code>{copiedInfo.text.length > 36 ? copiedInfo.text.slice(0, 36) + '...' : copiedInfo.text}</code>
       </div>
+      {/if}
     </div>
   {/if}
 </div>
@@ -401,23 +513,36 @@
 
   .menu-trigger-btn:hover,
   .menu-trigger-btn.active {
-    background: rgba(255, 255, 255, 0.12);
+    background: var(--border-subtle);
     color: #ffffff;
   }
 
   .menu-popover {
-    position: absolute;
-    top: calc(100% + 6px);
-    right: 0;
-    width: 220px;
-    background: #14141c;
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    width: min(278px, calc(100vw - 16px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background: var(--bg-card-subtle);
+    color: var(--text-main);
+    font-family: var(--font-ui);
     border: 1px solid var(--border-medium);
-    border-radius: var(--radius-md);
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.8);
+    border-radius: var(--radius-lg);
+    box-shadow: 0 12px 32px #0009;
     padding: 6px;
-    z-index: 100;
-    animation: popoverIn 0.14s cubic-bezier(0.16, 1, 0.3, 1);
+    outline: none;
   }
+  .capture { padding: 5px 8px; font-size: 12px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+  .capture div { display: flex; align-items: center; justify-content: space-between; gap: 8px; line-height: 1.65; }
+  .capture strong { font-size: 14px; margin-bottom: 2px; }
+  .capture strong, .capture time { color: var(--text-main); font-weight: 600; }
+  .capture .zone { font-size: 11px; color: var(--text-muted); overflow-wrap: anywhere; }
+  .zone span:last-child { white-space: nowrap; }
+  .state { color: var(--status-success); font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: var(--radius-full); background: color-mix(in srgb, currentColor 11%, transparent); }
+  .late { color: var(--status-warning); }
+  .extra { color: var(--status-info); }
+  .menu-divider { border-top: 1px solid var(--border-subtle); margin: 4px; }
 
   @keyframes popoverIn {
     from {
@@ -430,123 +555,56 @@
     }
   }
 
-  .menu-section {
+  .menu-header, .inline-reveal-label {
     display: flex;
-    flex-direction: column;
-    gap: 2px;
+    gap: 6px;
+    align-items: center;
+    padding: 4px 6px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-secondary);
   }
-
-  .menu-header {
-    font-size: 10px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--text-muted);
-    padding: 4px 8px;
-  }
-
-  .menu-item {
+  .menu-item, .inline-pill-btn, .copy-grid-btn {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 7px 8px;
-    border-radius: var(--radius-sm);
-    background: transparent;
-    border: none;
+    gap: 9px;
+    padding: 6px 8px;
     font-size: 12px;
     font-weight: 500;
-    color: var(--text-main);
+    min-height: 30px;
+    border-radius: var(--radius-sm);
     text-align: left;
     cursor: pointer;
-    transition: background var(--transition-fast), color var(--transition-fast);
-    width: 100%;
   }
-
-  .menu-item:hover {
-    background: rgba(255, 255, 255, 0.08);
-    color: #ffffff;
-  }
-
-  /* Compact Copy Grid (2-column pill buttons) */
-  .copy-compact-grid {
+  .menu-item { width: 100%; }
+  .menu-item :global(svg) { color: var(--text-secondary); flex: none; }
+  .menu-item:first-child :global(.lucide-download) { color: var(--status-success); }
+  .quick-save[open] summary :global(svg) { transform: rotate(90deg); }
+  .quick-save[open] summary { color: var(--status-info); }
+  .quick-save button { padding-left: 22px; }
+  summary::-webkit-details-marker { display: none; }
+  .copy-compact-grid, .inline-reveal-buttons {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 4px;
-    padding: 2px 4px 4px 4px;
+    padding: 2px;
   }
-
-  .copy-grid-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 5px 8px;
-    border-radius: var(--radius-sm);
-    background: rgba(255, 255, 255, 0.03);
-    border: 1px solid rgba(255, 255, 255, 0.07);
-    color: var(--text-secondary);
-    font-size: 11px;
-    font-weight: 600;
-    cursor: pointer;
-    transition: all 0.12s ease;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-
-  .copy-grid-btn:hover {
-    background: rgba(255, 255, 255, 0.09);
-    border-color: rgba(255, 255, 255, 0.2);
-    color: #ffffff;
-    transform: translateY(-0.5px);
-  }
-
-  /* Inline Reveal Selection Row */
-  .inline-reveal-row {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    padding: 6px 8px;
-    background: rgba(255, 255, 255, 0.04);
-    border-radius: var(--radius-sm);
-    margin: 2px 0;
-  }
-
-  .inline-reveal-label {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 11px;
-    font-weight: 600;
-    color: var(--text-secondary);
-  }
-
-  .inline-reveal-buttons {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    flex-wrap: wrap;
-  }
-
-  .inline-pill-btn {
-    display: inline-flex;
-    align-items: center;
+  .inline-reveal-buttons { grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); }
+  .inline-pill-btn, .copy-grid-btn {
+    justify-content: center;
     gap: 4px;
-    padding: 4px 8px;
-    background: #1a1a26;
+    padding: 4px 2px;
+    min-height: 27px;
+    font-size: 11px;
+    background: var(--bg-card-hover);
     border: 1px solid var(--border-medium);
-    border-radius: var(--radius-sm);
-    color: #ffffff;
-    font-size: 11px;
-    font-weight: 600;
-    cursor: pointer;
-    transition: all var(--transition-fast);
   }
-
-  .inline-pill-btn:hover {
-    background: #28283a;
-    border-color: rgba(255, 255, 255, 0.35);
-    transform: translateY(-1px);
+  .menu-popover :is(button, summary):hover { background: var(--border-subtle); }
+  .menu-popover :is(button, summary):focus-visible, .menu-trigger-btn:focus-visible {
+    outline: 2px solid var(--status-info);
+    outline-offset: -2px;
   }
+  .menu-item:disabled { opacity: .5; cursor: wait; }
 
   .toast-preview-card {
     position: absolute;

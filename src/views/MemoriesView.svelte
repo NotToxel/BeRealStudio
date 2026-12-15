@@ -1,4 +1,16 @@
 <script lang="ts">
+  import CircleCheck from "lucide-svelte/icons/circle-check";
+  import { experimentalMorpheImport, details,profile,interactions } from '$lib/morphe';
+  import { libraries, refreshLibraries, resolveLibrary, inspectLibrary, stage,report,finished } from '$lib/libraryManager';
+  import {setting,downloads} from '$lib/morphe';
+  import Modal from '$components/Modal.svelte';
+  import Trash from 'lucide-svelte/icons/trash-2';
+  import {isTauri,safeInvoke, showInFolder} from '$lib/tauri';
+  import EnhancedImport from '$components/memories/EnhancedImport.svelte';
+  import People from '$components/memories/People.svelte';
+  import SocialDetail from '$components/memories/SocialDetail.svelte';
+  import Users from 'lucide-svelte/icons/users';
+  import Toggle from '$components/Toggle.svelte';
   import NavigationState from '$components/NavigationState.svelte';
   import { onMount } from 'svelte';
   import {
@@ -12,14 +24,14 @@
     activeFeedMemory,
     loadMemories,
   } from '$lib/memoriesStore';
-  import { lastScannedArchivePath, currentArchive, toolkitConfig, currentView, activeFeature } from '$lib/stores';
+  import { lastScannedArchivePath, activityHistory, toolkitConfig } from '$lib/stores';
   import { pickFile, pickFolder } from '$lib/tauri';
   import MemoriesGrid from '$components/memories/MemoriesGrid.svelte';
   import CalendarGrid from '$components/memories/CalendarGrid.svelte';
   import MemoryFilterBar from '$components/memories/MemoryFilterBar.svelte';
   import MapLoadStatus from '$components/memories/MapLoadStatus.svelte';
   import PerspectiveSwitcher from '$components/memories/PerspectiveSwitcher.svelte';
-  import FilePicker from '$components/FilePicker.svelte';
+  import TravelTimezoneReview from '$components/memories/TravelTimezoneReview.svelte';
 
   import Images from 'lucide-svelte/icons/images';
   import Calendar from 'lucide-svelte/icons/calendar';
@@ -31,12 +43,14 @@
   import Loader2 from 'lucide-svelte/icons/loader-circle';
   import ArrowRight from 'lucide-svelte/icons/arrow-right';
   import FileCode from 'lucide-svelte/icons/file-code';
-  import Camera from 'lucide-svelte/icons/camera';
   import ChevronDown from 'lucide-svelte/icons/chevron-down';
   import X from 'lucide-svelte/icons/circle-x';
   import { isDemoExplicitlyRequested, loadDemoExplorer } from '$lib/devMode';
   import { activePhotoArchive, orientationReviewOpen, orientationEditor } from '$lib/photoEdits';
   import Scan from 'lucide-svelte/icons/scan';
+  import Clock from 'lucide-svelte/icons/clock';
+  import { inferHomeTimezone, suggestTravelTimezones } from '$lib/memoryTimezones';
+  import { getSystemTimezone } from '$lib/timezones';
 
   $: activePhotoArchive.set($lastScannedArchivePath || 'demo');
 
@@ -46,17 +60,15 @@
   let mapModuleFailed = false;
   let isArchiveMenuOpen = false;
   let calendarFiltersOpen = false;
+  let travelTimezoneOpen = false;
+
+  $: archiveMemories = $explorerData?.memories ?? [];
+  $: homeTimezone = inferHomeTimezone(archiveMemories, $toolkitConfig.fallbackTimezone || getSystemTimezone());
+  $: travelSuggestions = suggestTravelTimezones(archiveMemories, homeTimezone);
 
   function closeArchiveMenu() {
     isArchiveMenuOpen = false;
-  }
-
-  function handleProcessInToolkit() {
-    if ($lastScannedArchivePath) {
-      $toolkitConfig.inputPath = $lastScannedArchivePath;
-    }
-    activeFeature.set('toolkit');
-    currentView.set('toolkit-config');
+    findSource = "";
   }
 
   async function handlePickNewZip() {
@@ -74,7 +86,7 @@
   async function handlePickNewFolder() {
     closeArchiveMenu();
     try {
-      const selected = await pickFolder('Select Extracted BeReal Export Folder');
+      const selected = await pickFolder('Select export or metadata folder');
       if (selected) {
         await handleLoadArchive(selected);
       }
@@ -85,13 +97,70 @@
 
   function handleDisconnectArchive() {
     closeArchiveMenu();
+    activeExplorerView.set("grid");
+    details.set(null);
+    memoriesLoadError.set(null);
     explorerData.set(null);
     lastScannedArchivePath.set('');
   }
 
-  function getBasename(path: string): string {
-    if (!path) return '';
-    return path.split('\\').pop()?.split('/').pop() || path;
+  function sourceName(path: string) {
+    if (/[/\\]enhanced[/\\][a-f0-9]{64}$/i.test(path)) return 'Morphe library';
+    const name = path.split(/[\\/]/).filter(Boolean).at(-1);
+    if (name && name.length <= 32 && !/[a-z0-9_-]{24}/i.test(name)) return name;
+    return /\.zip$/i.test(path) ? 'BeReal ZIP' : 'BeReal folder';
+  }
+
+  import { friendDirectory } from '$lib/interactionStats';
+  $: library = $explorerData?.enhanced;
+  $: hasPeople = library ? $experimentalMorpheImport : friendDirectory($explorerData?.friends).size > 0;
+  $: activePath = $explorerData ? $lastScannedArchivePath : '';
+  $: history = $activityHistory.filter(item => !item.id.startsWith('demo_') && ['success','warning'].includes(item.status));
+  $: archives = history.filter(item => item.type === 'archive');
+  $: links = $experimentalMorpheImport ? $libraries : [];
+
+  $: sources = [...new Set([activePath,...links.map(l=>l.path),$toolkitConfig.inputPath,...archives.map(item=>item.inputPath)])]
+    .filter(path => path && (sourceName(path)!=='Morphe library' || links.some(l=>l.path===path)) && !links.some(l=>l.original===path && path!==activePath));
+  let removing='', removeOpen=false, removeError='', deleting=false, findSource='';
+  let removedNotice = '';
+  $: targetLink = links.find(l => l.path === removing);
+  $: removeBlocked = $stage || $report || $finished || $downloads.running;
+  function requestRemove(path:string){
+    closeArchiveMenu();
+    removing=path;
+    removeError=removedNotice='';
+    removeOpen=true;
+  }
+  async function removeLocal(){
+    if(!removing||deleting||removeBlocked)return;
+    deleting=true;
+    const path=removing;
+    const original=links.find(l=>l.path===path)?.original;
+    try{
+      await safeInvoke('remove_studio_archive',{path});
+      if(path===activePath || path===$lastScannedArchivePath)handleDisconnectArchive();
+      const remove=(v:string)=>v===path||v===original;
+      activityHistory.update(items=>items.filter(item=>item.type!=='archive'||!remove(item.inputPath)));
+      if(remove($toolkitConfig.inputPath)) $toolkitConfig.inputPath='';
+      if(remove(selectedPathInput))selectedPathInput='';
+      localStorage.removeItem('bereal-owner-'+path);
+      libraries.update(list=>list.filter(l=>l.path!==path));
+      removedNotice = sourceName(targetLink?.original || targetLink?.folder || path);
+      removeOpen=false;
+      findSource='';
+    }catch(e){removeError=String(e)}finally{deleting=false}
+  }
+  $: outputs = [...new Set(history.filter(item => item.type !== 'archive').map(item => item.outputPath).filter(Boolean))].slice(0, 3);
+  let outputError = '';
+
+  async function reveal(path: string) {
+    outputError = '';
+    try {
+      await showInFolder(path);
+      closeArchiveMenu();
+    } catch {
+      outputError = 'Could not find this export. It may have moved.';
+    }
   }
 
   function showMap() {
@@ -113,37 +182,112 @@
     }
   }
 
-  $: if ($activeExplorerView === 'map') void loadMapView();
+  $: if ($explorerData && $activeExplorerView === 'map') void loadMapView();
 
   onMount(() => {
     if (isDemoExplicitlyRequested()) {
       return;
     }
-    // Auto-load if we have an archive path and haven't loaded yet
-    if ($lastScannedArchivePath && !$explorerData && !$isLoadingMemories) {
-      loadMemories($lastScannedArchivePath);
-    }
+    let mounted=true;
+    void (async()=>{
+      if(isTauri()) await setting().catch(()=>{});
+      if(!mounted)return;
+      if ($lastScannedArchivePath && !$explorerData && !$isLoadingMemories) {
+        await handleLoadArchive($lastScannedArchivePath, false);
+      }else if($experimentalMorpheImport)await refreshLibraries().catch(e=>outputError=String(e));
+    })();
+    return ()=>{mounted=false};
   });
 
-  async function handleLoadArchive(path: string) {
+  async function handleLoadArchive(path: string, recordImport = true) {
     if (!path.trim() || $isLoadingMemories) return;
     const target = path.trim();
     selectedPathInput = target;
-    await loadMemories(target, true);
+    try {
+      if ($experimentalMorpheImport){
+        const list=await refreshLibraries();
+        const saved=resolveLibrary(target,list);
+        if(saved){await loadMemories(saved.path,recordImport);return;}
+      }
+      if ($experimentalMorpheImport && await safeInvoke<boolean>('is_morphe_folder', { folder: target })) {
+        await inspectLibrary(false, target);
+        return;
+      }
+      await loadMemories(target, recordImport);
+    } catch (error) {
+      memoriesLoadError.set(String(error));
+    }
   }
 </script>
 
+{#snippet recent()}
+        {#if sources.length}
+          <div class="source-library">
+          <div class="library-title">Your archives <small>{sources.length}</small></div>
+          {#if sources.length>4}<input class="find-source" placeholder="Search archives" aria-label="Search archives" bind:value={findSource}/>{/if}
+          {#each sources.filter(path=>[path,links.find(l=>l.path===path)?.original,links.find(l=>l.path===path)?.folder].join(' ').toLowerCase().includes(findSource.toLowerCase())) as path}
+            {@const record = archives.find(item => item.inputPath === path)}
+            {@const link=links.find(l=>l.path===path)}
+            {@const label=sourceName(link?.original||link?.folder||path)}
+            <div class="source-row" class:current={path===activePath}>
+            <button disabled={path===activePath||deleting} class="source-open" title={link?[link.original,link.folder].filter(Boolean).join(' + '):path} on:click={() => {closeArchiveMenu();handleLoadArchive(path)}}>
+              <FolderOpen size={18}/>
+              <span><b>{label}</b>
+              <small>{link?.original?'Linked to '+sourceName(link.folder):link?'Morphe metadata':path.toLowerCase().endsWith('.zip')?'ZIP archive':'Folder'}{#if link||record} · {(link?.total||record?.memoriesCount||0).toLocaleString()} memories{/if}</small>
+              <small class="source-path">{link?.original||link?.folder||path}</small></span>
+            </button>
+            {#if path===activePath}<span class="opened">Open</span>{/if}
+            <button class="remove-source" aria-label={'Remove '+label+' from Studio'} disabled={deleting} title="Remove from Studio…" on:click={()=>requestRemove(path)}><Trash size={15}/></button>
+            </div>
+          {:else}<p>No matching archives</p>{/each}
+          </div>
+        {/if}
+        {#if outputs.length}
+          <span class="dropdown-label">Recent exports · Show in folder</span>
+          {#each outputs as path}
+            <button class="archive-dropdown-item" title={path} on:click={() => reveal(path)}>
+              <ArrowRight size={14} /><span class="item-title">{path.split(/[\\/]/).pop() || path}</span>
+            </button>
+          {/each}
+          {#if outputError}<span role="alert">{outputError}</span>{/if}
+        {/if}
+{/snippet}
+
+<Modal bind:open={removeOpen} title="Remove from Studio?" maxWidth="460px">
+ <div class="remove-copy">
+ <strong>{sourceName(links.find(l=>l.path===removing)?.original||links.find(l=>l.path===removing)?.folder||removing)}</strong>
+ <p class="target">{targetLink?.original || targetLink?.folder || removing}</p>
+ {#if targetLink?.original}<p class="target">Metadata · {targetLink.folder}</p>{/if}
+ <p>{removing === activePath ? 'Close this archive and remove' : 'Remove'} its entry from Studio and the recent archives list.</p>
+ {#if targetLink}<p>Studio will delete its local metadata index. Reimport the metadata folder to rebuild it.</p>{/if}
+ {#if (targetLink?.original || removing).toLowerCase().endsWith('.zip')}<p>Studio will delete the extracted ZIP cache if no other linked library uses it.</p>{/if}
+ <p>Your original files, exports, offline images and profile photo history will stay on disk.</p>
+ {#if removeBlocked}<p role="alert">Finish or dismiss the current import or image download before removing an archive.</p>{/if}
+ {#if removeError}<p role="alert">{removeError}</p>{/if}
+ <footer><button class="btn btn-secondary" disabled={deleting} on:click={()=>removeOpen=false}>Cancel</button><button class="btn btn-danger" disabled={deleting || !!removeBlocked} on:click={removeLocal}>{deleting?'Removing…':'Remove from Studio'}</button></footer>
+ </div>
+</Modal>
 <NavigationState name="archive-menu" bind:value={isArchiveMenuOpen} initial={false} layer={true} />
 
 <div class="memories-view-container" class:calendar-active={$activeExplorerView === 'calendar'}>
+  {#if removedNotice}
+    <div class="removed">
+      <CircleCheck size={20} />
+      <div role="status"><strong>{removedNotice} removed from BeReal Studio</strong>
+        <span>Your original files are still on disk.</span>
+      </div>
+      <button class="btn btn-secondary btn-sm" on:click={() => removedNotice = ''}>Dismiss</button>
+    </div>
+  {/if}
   <!-- Sticky Top Header & Filter Controls (Remains visible and accessible on scroll) -->
   <div class="memories-sticky-header">
+    {#if $explorerData}
     <div class="view-header-bar">
       <div class="header-left">
-        <h1 class="title-md font-bold">Memories Explorer</h1>
+        <h1>Memories Explorer</h1>
 
         <!-- Segmented View Tabs -->
-        <div class="segmented-view-picker">
+        <nav class="segmented-view-picker" aria-label="Memories views">
           <button
             type="button"
             class="segment-btn"
@@ -172,10 +316,18 @@
             <Map size={14} />
             <span>Map</span>
           </button>
-        </div>
+          {#if hasPeople}
+            <button type="button" class="segment-btn" class:active={$activeExplorerView==='people'} on:click={()=>{profile.set('');activeExplorerView.set('people')}}><Users size={14}/> People</button>
+          {/if}
+        </nav>
       </div>
 
       <div class="header-right">
+        {#if $explorerData.enhanced && $experimentalMorpheImport && $activeExplorerView !== 'people'}
+          <div class="interaction-switch">
+            <Toggle label="Interactions" bind:checked={$interactions} accentColor="cyan" />
+          </div>
+        {/if}
         {#if $explorerData && !$isLoadingMemories && $activeExplorerView === 'calendar'}
           <button
             type="button"
@@ -186,31 +338,24 @@
           >Filters{#if $activeFilterCount} ({$activeFilterCount}){/if}</button>
         {/if}
         {#if $explorerData}
+          <button type="button" class="btn btn-secondary btn-sm" disabled={$isLoadingMemories}
+            on:click={() => (travelTimezoneOpen = true)}>
+            <Clock size={13} /><span>{travelSuggestions.length ? `Travel time zones (${travelSuggestions.length})` : 'Travel time zones'}</span>
+          </button>
           <button type="button" class="btn btn-secondary btn-sm" on:click={() => { orientationEditor.set(null); orientationReviewOpen.set(true); }} title="Review photo orientation and landscape layouts">
             <Scan size={13} /><span>Orientation</span>
           </button>
-          <!-- Process Photos Shortcut -->
-          <button
-            type="button"
-            class="btn btn-secondary btn-sm"
-            on:click={handleProcessInToolkit}
-            title="Batch process this archive in Photo Suite (create PIP composites, Live Photos, EXIF timestamps)"
-          >
-            <Camera size={13} class="text-amber-400" />
-            <span>Process Photos</span>
-          </button>
-
           <!-- Switch / Manage Archive Dropdown -->
           <div class="archive-menu-container">
             <button
               type="button"
-              class="archive-info-badge"
+              class="btn btn-secondary btn-sm archive-info-badge"
               class:is-active={isArchiveMenuOpen}
               on:click={() => (isArchiveMenuOpen = !isArchiveMenuOpen)}
-              title="Active Archive: {$lastScannedArchivePath} (Click for switch options)"
+              aria-expanded={isArchiveMenuOpen} title="Switch archive or manage the current archive"
             >
-              <FolderOpen size={12} class="text-sky-400" />
-              <span class="archive-name-text">{getBasename($lastScannedArchivePath)}</span>
+              <FolderOpen size={14} />
+              <span class="archive-name-text">{library?.original ? "GDPR + Morphe" : "Archive"}</span>
               <ChevronDown size={11} class="chevron-icon {isArchiveMenuOpen ? 'rotate-180' : ''}" />
             </button>
 
@@ -225,10 +370,28 @@
 
               <div class="archive-dropdown-menu">
                 <div class="archive-dropdown-header">
-                  <span class="dropdown-label">Active Archive</span>
-                  <span class="dropdown-path" title={$lastScannedArchivePath}>{$lastScannedArchivePath}</span>
+                  <span class="dropdown-label">{$explorerData.memories.length.toLocaleString()} memories</span>
+                  {#if library?.original}
+                    <span class="dropdown-path"><b>GDPR archive</b> {library.original}</span>
+                    <span class="dropdown-path"><b>Morphe sidecars</b> {library.folder}</span>
+                    {#if library.matched != null && library.retained != null && library.added != null}
+                      <div class="merge-counts">
+                        <span><b>{library.matched.toLocaleString()}</b>Matched</span>
+                        <span><b>{library.retained.toLocaleString()}</b>GDPR only</span>
+                        <span><b>{library.added.toLocaleString()}</b>Morphe only</span>
+                      </div>
+                      <small>Matched posts appear once, with available GDPR media and Morphe activity.</small>
+                    {/if}
+                  {:else}
+                    <span class="dropdown-path">{library ? 'Morphe sidecars · ' + library.folder : activePath}</span>
+                  {/if}
                 </div>
 
+                {#if $experimentalMorpheImport}
+                  <EnhancedImport close={closeArchiveMenu} />
+                {/if}
+                <div class="archive-dropdown-divider"></div>
+                {@render recent()}
                 <div class="archive-dropdown-divider"></div>
 
                 <button
@@ -250,8 +413,8 @@
                 >
                   <FolderOpen size={14} class="text-sky-400" />
                   <div class="item-text">
-                    <span class="item-title">Open Extracted Folder…</span>
-                    <span class="item-sub">Pick an unzipped BeReal export folder</span>
+                    <span class="item-title">Open folder…</span>
+                    <span class="item-sub">{ $experimentalMorpheImport ? 'BeReal export or Morphe metadata' : 'Extracted BeReal export' }</span>
                   </div>
                 </button>
 
@@ -266,7 +429,7 @@
                   <RefreshCw size={14} class="text-emerald-400" />
                   <div class="item-text">
                     <span class="item-title">Reload Current Archive</span>
-                    <span class="item-sub">Refresh cached media &amp; metadata</span>
+                    <span class="item-sub">Reopen the saved index and photos</span>
                   </div>
                 </button>
 
@@ -290,10 +453,11 @@
       </div>
     </div>
 
+    {/if}
     <!-- Search & Filters Bar (Sticky with header) -->
-    {#if $explorerData && !$isLoadingMemories}
-      <div id="explorer-filters" class:calendar-filters-open={calendarFiltersOpen}>
-        <MemoryFilterBar />
+    {#if $explorerData && !$isLoadingMemories && $activeExplorerView!=='people'}
+      <div id="explorer-filters"  class:calendar-filters-open={calendarFiltersOpen}>
+        <MemoryFilterBar calendarLayout={$activeExplorerView === 'calendar'} />
       </div>
     {/if}
   </div>
@@ -325,9 +489,9 @@
           <Images size={28} class="text-sky-400" />
         </div>
         <div class="connect-text">
-          <h2 class="title-md">Connect Your BeReal Archive</h2>
+          <h2 class="title-md">Open your memories</h2>
           <p class="text-secondary text-sm">
-            Select your unextracted BeReal export <code>.zip</code> or photos folder to explore your memories grid, calendar, and map.
+            Choose a BeReal ZIP or extracted folder. {#if $experimentalMorpheImport}Morphe metadata folders are detected automatically.{/if}
           </p>
         </div>
       </div>
@@ -339,87 +503,15 @@
         </div>
       {/if}
 
-      <div class="picker-section">
-        <FilePicker
-          label="Select BeReal ZIP or Folder"
-          placeholder="Choose ZIP file or extracted folder..."
-          isDirectory={false}
-          allowBoth={true}
-          fileExtensions={['zip']}
-          accentColor="sky"
-          bind:value={selectedPathInput}
-          on:change={(e) => {
-            selectedPathInput = e.detail;
-          }}
-          on:submit={() => {
-            if (selectedPathInput.trim()) {
-              handleLoadArchive(selectedPathInput);
-            }
-          }}
-        />
-
-        {#if $toolkitConfig.inputPath && selectedPathInput !== $toolkitConfig.inputPath}
-          <div class="toolkit-suggestion-wrap">
-            <button
-              type="button"
-              class="btn btn-secondary btn-sm"
-              on:click={() => {
-                selectedPathInput = $toolkitConfig.inputPath;
-                handleLoadArchive(selectedPathInput);
-              }}
-              title="Use archive selected in Photo Processing tab"
-            >
-              <FolderOpen size={13} class="text-amber-400" />
-              <span>Use archive from Photo Processing: <strong>{getBasename($toolkitConfig.inputPath)}</strong></span>
-              <ArrowRight size={12} class="opacity-60" />
-            </button>
-          </div>
-        {/if}
-
-        <div class="load-actions-row">
-          <div class="load-actions-left">
-            <button
-              type="button"
-              class="btn btn-accent-sky load-archive-btn"
-              disabled={!selectedPathInput.trim() || $isLoadingMemories}
-              on:click={() => handleLoadArchive(selectedPathInput)}
-              title={selectedPathInput.trim() ? `Load archive: ${selectedPathInput}` : 'Select a BeReal archive to proceed'}
-            >
-              {#if $isLoadingMemories}
-                <Loader2 size={16} class="animate-spin" />
-                <span>Loading Archive...</span>
-              {:else if $memoriesLoadError && selectedPathInput === $lastScannedArchivePath}
-                <RefreshCw size={16} />
-                <span>Retry Loading Archive</span>
-                <ArrowRight size={15} class="load-arrow" />
-              {:else}
-                <Sparkles size={16} />
-                <span>Load Selected Archive</span>
-                <ArrowRight size={15} class="load-arrow" />
-              {/if}
-            </button>
-
-            {#if selectedPathInput.trim()}
-              <div class="selected-file-badge" title={selectedPathInput}>
-                <FileCode size={13} />
-                <span>{getBasename(selectedPathInput)}</span>
-              </div>
-            {/if}
-          </div>
-
-          <div class="load-actions-right">
-            <button
-              type="button"
-              class="btn btn-secondary btn-sm"
-              on:click={() => loadDemoExplorer()}
-              title="Preview Memories with sample BeReal data"
-            >
-              <Sparkles size={13} class="text-sky-400" />
-              <span>Try Demo Archive</span>
-            </button>
-          </div>
-        </div>
+      <div class="source-actions">
+        <button class="btn btn-accent-sky" on:click={handlePickNewZip}><FileCode size={17}/>Open ZIP</button>
+        <button class="btn btn-secondary" on:click={handlePickNewFolder}><FolderOpen size={17}/>Open folder</button>
+        <button class="btn btn-secondary btn-sm" on:click={() => loadDemoExplorer()}><Sparkles size={13}/>Try Demo Archive</button>
       </div>
+      {#if $memoriesLoadError && selectedPathInput}
+        <button class="btn btn-secondary" on:click={() => handleLoadArchive(selectedPathInput)}>Retry import</button>
+      {/if}
+      <div class="recent-list">{@render recent()}</div>
     </div>
 
   <!-- Main Explorer View (Both Grid and Calendar retained in DOM for 0ms instant tab switching) -->
@@ -433,6 +525,9 @@
         <div class="explorer-view-stage" class:is-active={$activeExplorerView === 'calendar'} aria-hidden={$activeExplorerView !== 'calendar'}>
           <CalendarGrid />
         </div>
+        {#if $activeExplorerView==='people' && hasPeople}
+          <div class="explorer-view-stage is-active">{#key $explorerData}<People/>{/key}</div>
+        {/if}
         {#if $activeExplorerView === 'map'}
           <div class="explorer-view-stage is-active map-stage">
             {#if MemoriesMapComponent}
@@ -449,12 +544,35 @@
       </div>
 
       <!-- Floating Bottom-Left Perspective Toggle Pill -->
-      {#if $activeExplorerView !== 'map'}<PerspectiveSwitcher variant="floating-window" />{/if}
+      {#if $activeExplorerView !== 'map' && $activeExplorerView !== 'people'}<PerspectiveSwitcher variant="floating-window" />{/if}
     </div>
   {/if}
 </div>
 
+{#if $explorerData && !$isLoadingMemories}
+  {#if $details && $explorerData.enhanced}{#key $details.memory.id}<SocialDetail memory={$details.memory}/>{/key}{/if}
+  <TravelTimezoneReview bind:open={travelTimezoneOpen} memories={archiveMemories} {homeTimezone} defaultSuggestions={travelSuggestions} />
+{/if}
+
 <style>
+  .source-library{padding:8px;display:grid;gap:5px;font:13px var(--font-ui);min-width:0}
+  .library-title{display:flex;gap:10px;align-items:center;font:600 19px font-outfit;padding:5px}
+  .library-title small,.source-open small{color:#a6b4c8;font:12px var(--font-ui)}
+  .source-row,.source-open,.remove-copy footer{display:flex;align-items:center;gap:10px}
+  .source-row{padding:9px;border-radius:10px;min-width:0}
+  .source-open{flex:1;min-width:0;text-align:left;color:#ecf3ff}
+  .source-open span{min-width:0;flex:1}
+  .source-open b,.source-open small{display:block;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;line-height:1.6}
+  .source-open .source-path{font-size:11px;direction:rtl;text-align:left}
+  .source-row.current,.source-row:hover{background:#86caff12}
+  .opened,.source-open :global(svg){color:#8ad7ff;font-size:11px}
+  .remove-source{padding:8px;color:#b4bac4;border-radius:7px}
+  .remove-source:hover{color:#ffa6a6;background:#ff666619}
+  .find-source{background:#090b10;color:white;padding:9px 12px;border-radius:9px;border:1px solid #ffffff24}
+  .remove-copy{display:grid;gap:16px;font:14px/1.55 var(--font-ui)}
+  .remove-copy footer{justify-content:end}
+  .remove-copy p{color:#bdc6d6}
+
   .memories-view-container {
     display: flex;
     flex-direction: column;
@@ -507,6 +625,7 @@
     }
   }
 
+  .memories-sticky-header:empty { display: none; }
   .memories-sticky-header {
     position: sticky;
     top: -18px;
@@ -526,6 +645,7 @@
     flex-wrap: wrap;
   }
 
+  .header-left h1 { position: absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
   .header-left {
     display: flex;
     align-items: center;
@@ -584,35 +704,10 @@
     display: inline-flex;
   }
 
-  .archive-info-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 5px 12px;
-    background: #14141d;
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-full);
-    font-size: 11.5px;
-    font-weight: 500;
-    color: var(--text-secondary);
-    cursor: pointer;
-    transition: all var(--transition-fast);
-  }
-
-  .archive-name-text {
-    max-width: clamp(100px, 17vw, 220px);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .archive-info-badge:hover,
-  .archive-info-badge.is-active {
-    color: #ffffff;
-    border-color: rgba(56, 189, 248, 0.4);
-    background: #181824;
-  }
-
+  .header-right > .btn, .archive-info-badge { min-height: 34px; white-space: nowrap; }
+  .archive-info-badge.is-active { border-color: var(--border-focus); }
+  .interaction-switch { min-width: 142px; margin-right: 8px; }
+  .archive-dropdown-menu > :global(*) { flex-shrink: 0; }
   :global(.chevron-icon) {
     color: var(--text-muted);
     transition: transform 0.2s ease;
@@ -633,7 +728,7 @@
     position: absolute;
     top: calc(100% + 8px);
     right: 0;
-    width: min(290px, calc(100vw - 2 * var(--workspace-gutter)));
+    max-height: min(680px,70vh); overflow-y:auto; width: min(435px, calc(100vw - 2 * var(--workspace-gutter)));
     background: #121218;
     border: 1px solid var(--border-medium);
     border-radius: var(--radius-md);
@@ -644,6 +739,12 @@
     gap: 3px;
     z-index: 100;
     animation: menuFadeIn 0.15s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  @media (max-width: 1120px) {
+    .view-header-bar { gap: 8px; }
+    .header-right { flex: 1 1 auto; }
+    .interaction-switch { margin-right: auto; }
   }
 
   @media (max-width: 760px) {
@@ -673,7 +774,6 @@
   @media (max-height: 680px) {
     .calendar-active .memories-sticky-header { padding-block: 2px 6px; margin-bottom: 0; }
     .calendar-active .view-header-bar { gap: 6px 12px; }
-    .calendar-active .header-left h1 { position: absolute; clip-path: inset(50%); }
     .calendar-active .header-right { width: auto; }
     .calendar-active .compact-calendar-filters { display: inline-flex; }
     .calendar-active #explorer-filters:not(.calendar-filters-open) { display: none; }
@@ -712,13 +812,16 @@
     color: var(--text-muted);
   }
 
+  .merge-counts { display:grid; grid-template-columns:repeat(3,1fr); margin:8px 0 4px; background:var(--bg-card); border:1px solid var(--border-medium); border-radius:var(--radius-md); }
+  .merge-counts span { padding:8px 2px; text-align:center; font-size:11px; color:var(--text-secondary); }
+  .merge-counts b { display:block; font-size:16px; color:var(--text-main); font-variant-numeric:tabular-nums; }
+  .dropdown-path b { color:var(--status-info); margin-right:4px; }
+  .archive-dropdown-header small { font-size:12px; line-height:1.5; color:var(--text-secondary); }
   .dropdown-path {
     font-size: 11.5px;
     font-variant-numeric: tabular-nums;
     color: var(--text-secondary);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    overflow-wrap: anywhere;
   }
 
   .archive-dropdown-divider {
@@ -799,6 +902,10 @@
 
   /* Connect Archive Card */
   .connect-archive-card {
+    width: min(1020px, 96%);
+    max-height: 94%;
+    margin: auto;
+    overflow-y: auto;
     display: flex;
     flex-direction: column;
     gap: 20px;
@@ -808,6 +915,17 @@
     border-radius: var(--radius-lg);
   }
 
+  .target { overflow-wrap:anywhere; font-size:12px }
+  .removed {
+    display:flex; align-items:center; gap:12px; padding:12px 16px; border-radius:var(--radius-md);
+    color:#8ce2bc; background:#143329; border:1px solid #8ce2bc40; font-size:13px;
+  }
+  .removed div { min-width:0; flex:1; overflow-wrap:anywhere; }
+  .removed span { display:block; color:#bbd6cb; margin-top:3px; font-size:12px; }
+  .connect-text h2 { font-size:clamp(24px, 3vw, 36px); line-height:1.2 }
+  .recent-list .source-row { padding:16px; background:#ffffff05; border:1px solid #ffffff0c }
+  .recent-list .source-open b { font-size:16px }
+  .recent-list .source-open small { font-size:13px }
   .connect-head {
     display: flex;
     align-items: center;
@@ -844,81 +962,12 @@
     font-size: 12px;
   }
 
-  .picker-section {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-    background: #0d0d12;
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-md);
-    padding: 20px;
-  }
-
-  .toolkit-suggestion-wrap {
-    display: flex;
-    align-items: center;
-  }
-
-  .load-actions-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    flex-wrap: wrap;
-    margin-top: 4px;
-    padding-top: 14px;
-    border-top: 1px solid rgba(255, 255, 255, 0.06);
-  }
-
-  .load-actions-left {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    flex-wrap: wrap;
-  }
-
-  .load-actions-right {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .load-archive-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    padding: 10px 22px;
-    font-size: 13.5px;
-    font-weight: 700;
-    letter-spacing: -0.01em;
-    border-radius: var(--radius-md);
-    transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-  }
-
-  .load-archive-btn:not(:disabled):hover :global(.load-arrow) {
-    transform: translateX(3px);
-  }
-
-  :global(.load-arrow) {
-    transition: transform 0.2s ease;
-  }
-
-  .selected-file-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 5px 12px;
-    background: rgba(56, 189, 248, 0.08);
-    border: 1px solid rgba(56, 189, 248, 0.22);
-    border-radius: var(--radius-full);
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
-    color: #38bdf8;
-    max-width: 320px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
+  .source-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+  .recent-list { display: grid; gap: 4px; }
+  .recent-list:empty { display: none; }
+  .dropdown-label { display: block; padding: 10px 10px 4px; }
+  .archive-dropdown-item { overflow-wrap: anywhere; flex-shrink: 0; }
+  .archive-dropdown-menu { max-height: 65vh; overflow-y: auto; }
 
   .loading-state-card {
     display: flex;
