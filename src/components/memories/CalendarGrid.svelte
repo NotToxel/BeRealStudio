@@ -1,5 +1,6 @@
 <script lang="ts">
   import NavigationState from '$components/NavigationState.svelte';
+  import { DropdownMenu } from 'bits-ui';
   import {
     explorerData,
     calendarCurrentMonth,
@@ -27,8 +28,10 @@
     selectAllFiltered,
     clearSelection,
     filteredMemories,
+    visualQuery,
     explorerFilter,
   } from '$lib/memoriesStore';
+  import ReactionStack from './ReactionStack.svelte';
   import DualCameraFrame from './DualCameraFrame.svelte';
   import type { ExplorerMemory } from '$lib/types';
   import ChevronLeft from 'lucide-svelte/icons/chevron-left';
@@ -42,25 +45,20 @@
   import Film from 'lucide-svelte/icons/film';
   import MessageSquare from 'lucide-svelte/icons/message-square';
   import Check from 'lucide-svelte/icons/check';
+  import LocateFixed from 'lucide-svelte/icons/locate-fixed';
+  import PanelRight from 'lucide-svelte/icons/panel-right';
 
   const weekdays = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
   const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
   let isPickerOpen = false;
-  const cellGap = 4;
-  const monthEdgeSpace = 8;
-  let calendarWidth = 0;
-  let availableHeight = 0;
-  let headerHeight = 0;
+  let isSelectionMenuOpen = false;
   let workspaceWidth = 0;
-  let workspaceHeight = 0;
-  let dayPreviewHeaderHeight = 0;
   let selectedDate: string | null = null;
   let selectedPreviewId: string | null = null;
   let dayPreviewEnabled = true;
-  $: canShowDayPreview = workspaceWidth >= 1100 && workspaceHeight >= 420;
+  $: canShowDayPreview = workspaceWidth >= 1310;
   $: showDayPreview = canShowDayPreview && dayPreviewEnabled;
-  $: previewPixels = calendarWidth > 1700 ? 720 : calendarWidth > 1000 ? 520 : 320;
 
   // Parse active month key "YYYY-MM"
   $: yearMonth = $calendarCurrentMonth || ($explorerData?.uniqueMonths && $explorerData.uniqueMonths.length > 0 ? $explorerData.uniqueMonths[$explorerData.uniqueMonths.length - 1] : '2024-08');
@@ -93,9 +91,6 @@
 
   const weekCount = 6;
   $: previousMonthDays = new Date(currentYear, currentMonthNum - 1, 0).getDate();
-  $: monthHeight = availableHeight - headerHeight - 2 * monthEdgeSpace;
-  $: targetRowHeight = Math.max(38, (monthHeight - (weekCount - 1) * cellGap) / weekCount);
-  $: targetMonthWidth = 7 * targetRowHeight * 3 / 4 + 6 * cellGap;
 
   // Available months & years from dataset
   $: availableMonths = $explorerData?.uniqueMonths ?? [];
@@ -124,9 +119,10 @@
 
   // When filters change and current month has 0 matches, automatically jump to the latest matching month
   let lastFilterKey = '';
-  $: filterKey = `${$explorerFilter.searchQuery}|${$explorerFilter.selectedCountry}|${$explorerFilter.selectedCity}|${$explorerFilter.selectedSuburb}|${$explorerFilter.locationFilter}|${$explorerFilter.btsFilter}|${$explorerFilter.mediaFilter}|${$explorerFilter.captionFilter}|${$explorerFilter.selectedYear}|${$explorerFilter.selectedMonth}`;
+  $: filterKey = `${$visualQuery !== null}|${JSON.stringify($explorerFilter)}`;
 
-  $: if (isFiltering && filterKey !== lastFilterKey) {
+  $: if (!isFiltering) lastFilterKey = '';
+  $: if (isFiltering && allMatchingDates.length && filterKey !== lastFilterKey) {
     lastFilterKey = filterKey;
     if (allMatchingDates.length > 0) {
       const currentMonthHasMatch = allMatchingDates.some((d) => d.startsWith(yearMonth));
@@ -139,6 +135,7 @@
   }
 
   let calendarContainerEl: HTMLElement | null = null;
+  let calendarHeaderEl: HTMLDivElement;
   let calendarWorkspaceEl: HTMLDivElement;
   let lateTooltip: { x: number; y: number; below: boolean; detail: string } | null = null;
 
@@ -165,17 +162,16 @@
 
   function jumpToNextMatchingPost() {
     if (allMatchingDates.length === 0) return;
-    const currentRef = focusedMatchingDate || `${currentYear}-${String(currentMonthNum).padStart(2, '0')}-01`;
-    const nextDates = allMatchingDates.filter((d) => d > currentRef);
-    const targetDate = nextDates.length > 0 ? nextDates[0] : allMatchingDates[0];
+    const currentRef = matchingNavigationDate ?? `${yearMonth}-00`;
+    const targetDate = allMatchingDates.find((date) => date > currentRef) ?? allMatchingDates[0];
     jumpToSpecificDate(targetDate);
   }
 
   function jumpToPrevMatchingPost() {
     if (allMatchingDates.length === 0) return;
-    const currentRef = focusedMatchingDate || `${currentYear}-${String(currentMonthNum).padStart(2, '0')}-31`;
-    const prevDates = allMatchingDates.filter((d) => d < currentRef);
-    const targetDate = prevDates.length > 0 ? prevDates[prevDates.length - 1] : allMatchingDates[allMatchingDates.length - 1];
+    const currentRef = matchingNavigationDate ?? `${yearMonth}-32`;
+    const firstDateAtOrAfter = allMatchingDates.findIndex((date) => date >= currentRef);
+    const targetDate = firstDateAtOrAfter > 0 ? allMatchingDates[firstDateAtOrAfter - 1] : allMatchingDates[allMatchingDates.length - 1];
     jumpToSpecificDate(targetDate);
   }
 
@@ -184,6 +180,8 @@
     if (targetMonth !== yearMonth) {
       calendarCurrentMonth.set(targetMonth);
     }
+    if (targetDate !== previewDate) selectedPreviewId = null;
+    selectedDate = targetDate;
     focusedMatchingDate = targetDate;
     clearTimeout(focusedDateTimer);
     focusedDateTimer = setTimeout(() => {
@@ -195,8 +193,11 @@
       if (el && calendarContainerEl) {
         const containerRect = calendarContainerEl.getBoundingClientRect();
         const elRect = el.getBoundingClientRect();
-        const targetScroll = calendarContainerEl.scrollTop + (elRect.top - containerRect.top) - 120;
-        calendarContainerEl.scrollTo({ top: Math.max(0, targetScroll), behavior: 'smooth' });
+        const stickyHeight = getComputedStyle(calendarHeaderEl).position === 'sticky' ? calendarHeaderEl.offsetHeight : 0;
+        const top = calendarContainerEl.scrollTop + elRect.top - containerRect.top - stickyHeight - 8;
+        const left = calendarContainerEl.scrollLeft + Math.min(0, elRect.left - containerRect.left - 8)
+          + Math.max(0, elRect.right - containerRect.left - calendarContainerEl.clientWidth + 8);
+        calendarContainerEl.scrollTo({ top, left, behavior: 'smooth' });
       }
     }, 60);
   }
@@ -241,22 +242,22 @@
     isPickerOpen = false;
   }
 
-  $: monthMemories = (() => {
-    const list: any[] = [];
-    for (let d = 1; d <= daysInMonth; d++) {
-      const dateStr = `${currentYear}-${String(currentMonthNum).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-      const dayPosts = $memoriesByDate.get(dateStr) || [];
-      const rawPosts = $rawMemoriesByDate.get(dateStr) || [];
-      const posts = dayPosts.length > 0 ? dayPosts : rawPosts;
-      for (const p of posts) list.push(p);
-    }
-    return list;
-  })();
+  function getMonthPosts(byDate: Map<string, ExplorerMemory[]>, month: string) {
+    return [...byDate.entries()].flatMap(([date, posts]) => date.startsWith(month) ? posts : []);
+  }
+
+  $: monthMemories = getMonthPosts($visualQuery ? $memoriesByDate : $rawMemoriesByDate, yearMonth);
+  $: matchingMonthMemories = getMonthPosts($memoriesByDate, yearMonth);
+  $: hasSeparateMatchingScope = isFiltering && matchingMonthMemories.length > 0 && matchingMonthMemories.length < monthMemories.length;
+  $: if (!hasSeparateMatchingScope) isSelectionMenuOpen = false;
+  $: selectionScope = hasSeparateMatchingScope ? matchingMonthMemories : monthMemories;
+  $: allInScopeSelected = selectionScope.length > 0 && selectionScope.every(post => $selectedMemoryIds.has(post.id));
 
   $: defaultPreviewDate = [...$memoriesByDate.keys()].filter((date) => date.startsWith(yearMonth)).sort().at(-1);
-  $: previewDate = selectedDate?.startsWith(yearMonth) && $rawMemoriesByDate.has(selectedDate)
+  $: previewDate = selectedDate?.startsWith(yearMonth) && ($visualQuery ? $memoriesByDate : $rawMemoriesByDate).has(selectedDate)
     ? selectedDate
     : defaultPreviewDate;
+  $: matchingNavigationDate = selectedDate?.startsWith(yearMonth) ? selectedDate : showDayPreview ? previewDate : undefined;
   $: matchedDayPosts = previewDate ? $memoriesByDate.get(previewDate) : undefined;
   $: previewPosts = matchedDayPosts?.length ? matchedDayPosts : (previewDate && $rawMemoriesByDate.get(previewDate)) || [];
   $: previewMemory = previewPosts.find((memory) => memory.id === selectedPreviewId) ?? previewPosts[0];
@@ -337,7 +338,7 @@
     if (e.key === 'Shift') {
       isShiftHeld = true;
     }
-    if ($activeFeedMemory) return;
+    if ($activeFeedMemory || isSelectionMenuOpen || e.defaultPrevented) return;
     const tag = (e.target as HTMLElement)?.tagName?.toLowerCase();
     if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
 
@@ -375,6 +376,7 @@
 
 <NavigationState name="calendar-picker" bind:value={isPickerOpen} initial={false} layer={true} />
 <NavigationState group="calendar-picker" name="calendar-picker-year" bind:value={pickerYear} initial={2024} layer={false} />
+<NavigationState name="calendar-selection-menu" bind:value={isSelectionMenuOpen} />
 
 <svelte:window
   on:keydown={handleKeydown}
@@ -382,19 +384,31 @@
   on:blur={() => { isShiftHeld = false; hoveredDateStr = null; }}
 />
 
-<div class="calendar-workspace" bind:this={calendarWorkspaceEl} bind:clientWidth={workspaceWidth} bind:clientHeight={workspaceHeight}>
-<div class="calendar-layout" class:with-day-preview={showDayPreview} style:--calendar-month-width={`${targetMonthWidth}px`}>
+<div class="calendar-workspace" bind:this={calendarWorkspaceEl} bind:clientWidth={workspaceWidth}>
+{#snippet monthSelection(posts: ExplorerMemory[], scope: string)}
+  {@const allSelected = posts.length > 0 && posts.every(post => $selectedMemoryIds.has(post.id))}
+  {@const label = `${allSelected ? 'Deselect' : 'Select'} ${scope}`}
+  <DropdownMenu.Item
+    class="calendar-selection-item"
+    disabled={posts.length === 0}
+    textValue={label}
+    onSelect={() => toggleMonthSelection(yearMonth, posts)}
+  >
+    <span>{label}</span>
+    <span class="calendar-selection-count" aria-label={`${posts.length} memories`}>{posts.length}</span>
+  </DropdownMenu.Item>
+{/snippet}
+
+<div class="calendar-layout" class:with-day-preview={showDayPreview}>
 <div
   class="calendar-view-container"
+  class:has-selection={$selectedCount > 0}
   bind:this={calendarContainerEl}
-  bind:clientHeight={availableHeight}
   on:scroll={() => (lateTooltip = null)}
-  style:--calendar-cell-gap={`${cellGap}px`}
-  style:--calendar-edge-space={`${monthEdgeSpace}px`}
   data-navigation-scroll="calendar"
 >
   <!-- Sticky Top Header containing BOTH Month Navigation and Weekday Headers in a solid opaque header -->
-  <div class="calendar-sticky-topbar" bind:offsetHeight={headerHeight}>
+  <div class="calendar-sticky-topbar" bind:this={calendarHeaderEl}>
     <!-- Month Switcher Header with Centered Nav Cluster -->
     <div class="calendar-header-bar">
       <div class="calendar-nav-cluster">
@@ -500,74 +514,74 @@
         </button>
       </div>
 
-      {#if monthMemories.length > 0}
-        <button
-          type="button"
-          class="cal-month-select-btn"
-          class:all-selected={monthMemories.every(m => $selectedMemoryIds.has(m.id))}
-          class:some-selected={monthMemories.some(m => $selectedMemoryIds.has(m.id)) && !monthMemories.every(m => $selectedMemoryIds.has(m.id))}
-          on:click|stopPropagation={() => toggleMonthSelection(yearMonth, monthMemories)}
-          aria-label={monthMemories.every(m => $selectedMemoryIds.has(m.id)) ? `Deselect month: ${monthTitle}` : `Select month: ${monthTitle}`}
-          aria-pressed={monthMemories.every(m => $selectedMemoryIds.has(m.id)) ? true : monthMemories.some(m => $selectedMemoryIds.has(m.id)) ? 'mixed' : false}
-        >
-          <div class="cal-month-check-box">
-            {#if monthMemories.every(m => $selectedMemoryIds.has(m.id))}
-              <Check size={11} strokeWidth={3} />
-            {:else if monthMemories.some(m => $selectedMemoryIds.has(m.id))}
-              <div class="indeterminate-bar"></div>
-            {/if}
-          </div>
-          <span>{monthMemories.every(m => $selectedMemoryIds.has(m.id)) ? "Deselect month" : "Select month"}</span>
-        </button>
-      {/if}
-
-      {#if canShowDayPreview}
-        <button
-          type="button"
-          class="calendar-preview-toggle"
-          aria-pressed={dayPreviewEnabled}
-          on:click={() => (dayPreviewEnabled = !dayPreviewEnabled)}
-          title={dayPreviewEnabled ? 'Turn off to open memories directly in the feed' : 'Turn on the selected-day preview'}
-        >Day preview</button>
-      {/if}
-
-      <!-- Right Side: Filter Quick Control Panel or Key Hint -->
-      {#if isFiltering}
-        <div class="calendar-filter-control-panel">
-          <div class="filter-panel-meta">
-            <span class="filter-sparkle">✦</span>
-            <span class="filter-stats-text">
+      <div class="calendar-header-actions">
+        <div class="calendar-match-tools" class:is-hidden={!isFiltering}>
+          <span class="calendar-match-count" role="status">
+            {#if allMatchingDates.length === 0}
+              No matching days
+            {:else}
               <strong>{allMatchingDates.length}</strong> matching {allMatchingDates.length === 1 ? 'day' : 'days'}
-            </span>
-          </div>
+            {/if}
+          </span>
 
-          <div class="filter-nav-btn-group">
-            <button
-              type="button"
-              class="filter-step-btn"
-              disabled={allMatchingDates.length <= 1}
-              on:click={jumpToPrevMatchingPost}
-              title="Jump to Previous Matching BeReal"
-              aria-label="Previous matching post"
-            >
-              <ChevronLeft size={12} />
-              <span>Prev</span>
-            </button>
-
-            <button
-              type="button"
-              class="filter-step-btn next-step-btn"
-              disabled={allMatchingDates.length <= 1}
-              on:click={jumpToNextMatchingPost}
-              title="Jump to Next Matching BeReal"
-              aria-label="Next matching post"
-            >
-              <span>Next</span>
-              <ChevronRight size={12} />
-            </button>
-          </div>
+          {#if allMatchingDates.length === 1}
+            <div class="calendar-match-navigation">
+              <button
+                type="button"
+                on:click={() => jumpToSpecificDate(allMatchingDates[0])}
+                title="Go to matching day"
+                aria-label="Go to matching day"
+              >
+                <LocateFixed size={15} aria-hidden="true" />
+              </button>
+            </div>
+          {:else if allMatchingDates.length > 1}
+            <div class="calendar-match-navigation" role="group" aria-label="Browse matching days">
+              <button
+                type="button"
+                on:click={jumpToPrevMatchingPost}
+                title="Previous matching day"
+                aria-label="Previous matching day"
+              >
+                <ChevronLeft size={16} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                on:click={jumpToNextMatchingPost}
+                title="Next matching day"
+                aria-label="Next matching day"
+              >
+                <ChevronRight size={16} aria-hidden="true" />
+              </button>
+            </div>
+          {/if}
         </div>
-      {/if}
+        <div class="calendar-selection" role="group" aria-label="Selection for {monthTitle}">
+          <button type="button" class="calendar-select-action" disabled={selectionScope.length === 0}
+            on:click={() => toggleMonthSelection(yearMonth, selectionScope)}>
+            {allInScopeSelected ? 'Deselect' : 'Select'} {hasSeparateMatchingScope || $visualQuery ? 'matches' : 'month'}
+          </button>
+          {#if hasSeparateMatchingScope}
+            <DropdownMenu.Root bind:open={isSelectionMenuOpen}>
+              <DropdownMenu.Trigger class="calendar-selection-trigger" aria-label="More month selection actions">
+                <ChevronDown size={14} aria-hidden="true" />
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Portal>
+                <DropdownMenu.Content class="calendar-selection-menu" align="end" sideOffset={5} collisionPadding={8}>
+                  {@render monthSelection(monthMemories, 'entire month')}
+                </DropdownMenu.Content>
+              </DropdownMenu.Portal>
+            </DropdownMenu.Root>
+          {/if}
+        </div>
+        {#if canShowDayPreview}
+          <button type="button" class="calendar-preview-toggle" aria-pressed={dayPreviewEnabled}
+            aria-label="Day preview" title={dayPreviewEnabled ? 'Hide day preview' : 'Show day preview'}
+            on:click={() => (dayPreviewEnabled = !dayPreviewEnabled)}>
+            <PanelRight size={17} aria-hidden="true" />
+          </button>
+        {/if}
+      </div>
     </div>
 
     <!-- Weekday Headers -->
@@ -582,7 +596,7 @@
 
   <!-- Calendar Days Grid (Smooth transitions on filter toggles) -->
   {#key yearMonth}
-    <div class="days-matrix-grid month-fade-in" bind:clientWidth={calendarWidth}>
+    <div class="days-matrix-grid month-fade-in">
       <!-- Adjacent days keep the six-week grid legible across month changes. -->
       {#each Array(startDayOffset) as _, i}
         <div class="day-cell adjacent-month-day" aria-hidden="true">{previousMonthDays - startDayOffset + i + 1}</div>
@@ -592,8 +606,8 @@
       {#each Array(daysInMonth) as _, i}
         {@const dayNum = i + 1}
         {@const dateStr = `${currentYear}-${String(currentMonthNum).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`}
-        {@const rawPosts = $rawMemoriesByDate.get(dateStr) || []}
         {@const dayPosts = $memoriesByDate.get(dateStr) || []}
+        {@const rawPosts = $visualQuery ? dayPosts : $rawMemoriesByDate.get(dateStr) || []}
         {@const hasRawPost = rawPosts.length > 0}
         {@const hasMatchingPost = dayPosts.length > 0}
         {@const isFilteredOut = isFiltering && hasRawPost && !hasMatchingPost}
@@ -601,7 +615,10 @@
         {@const isFocusedMatch = focusedMatchingDate === dateStr}
         {@const primaryPost = hasMatchingPost ? dayPosts[0] : (hasRawPost ? rawPosts[0] : null)}
         {@const isLate = primaryPost ? isLateBeReal(primaryPost) : false}
-        {@const targetPosts = isFiltering ? dayPosts : rawPosts}
+        {@const hasSelectedPost = rawPosts.some(post => $selectedMemoryIds.has(post.id))}
+        {@const targetPosts = !isFiltering ? rawPosts
+          : isFilteredOut && hasSelectedPost ? rawPosts.filter(post => $selectedMemoryIds.has(post.id))
+          : dayPosts}
         {@const isDaySelected = targetPosts.length > 0 && targetPosts.every(m => $selectedMemoryIds.has(m.id))}
         {@const isDaySomeSelected = targetPosts.some(m => $selectedMemoryIds.has(m.id)) && !isDaySelected}
 
@@ -612,7 +629,7 @@
           class:is-filtered-out={isFilteredOut}
           class:is-filter-match={isFilterMatch}
           class:is-focused-match={isFocusedMatch}
-          class:is-selected={targetPosts.some(m => $selectedMemoryIds.has(m.id))}
+          class:is-selected={hasSelectedPost}
           class:is-preview-day={showDayPreview && previewDate === dateStr}
           class:is-range-preview={hasRawPost && previewRange.dates.has(dateStr) && !previewRange.isDeselect}
           class:is-range-deselect-preview={hasRawPost && previewRange.dates.has(dateStr) && previewRange.isDeselect}
@@ -638,6 +655,7 @@
               <button
                 type="button"
                 class="cal-day-select-checkbox"
+                disabled={targetPosts.length === 0}
                 class:is-checked={isDaySelected}
                 class:is-some-checked={isDaySomeSelected}
                 class:force-visible={$selectedCount > 0 || isShiftHeld}
@@ -668,7 +686,7 @@
                 dayNumberOverlay={String(dayNum)}
                 size="sm"
                 fillTile
-                previewMaxSize={previewPixels}
+                previewMaxSize={320}
                 interactive={false}
                 isLate={isLate}
                 lateDuration={isLate ? primaryPost.lateDuration : undefined}
@@ -776,9 +794,9 @@
 {/if}
 
 {#if showDayPreview}
-  <aside class="day-preview" aria-label="Selected day" style:--day-photo-width={`${Math.max(120, workspaceHeight - dayPreviewHeaderHeight - 216) * 0.75}px`}>
+  <aside class="day-preview" aria-label="Selected day" on:scroll={() => (lateTooltip = null)}>
     {#if previewMemory}
-      <header class="day-preview-header" bind:offsetHeight={dayPreviewHeaderHeight}>
+      <header class="day-preview-header">
         <h2>{previewMemory.dateFormatted}</h2>
         {#if previewPosts.length > 1}
           <div class="day-preview-picker" role="group" aria-label="Memories on this day" style:--preview-columns={previewColumns}>
@@ -803,7 +821,7 @@
       <div class="day-preview-action">
         <button type="button" class="btn btn-primary" on:click={() => openFeedAt(previewMemory)}>Open memory <ChevronRight size={16} aria-hidden="true" /></button>
       </div>
-      <div class="day-preview-body" on:scroll={() => (lateTooltip = null)}>
+      <div class="day-preview-body">
         <div class="day-preview-image" class:can-advance={previewPosts.length > 1}>
           {#key previewMemory.id}
           <DualCameraFrame
@@ -819,6 +837,7 @@
             showSwapTooltip={false}
             onPreviewClick={previewPosts.length > 1 ? cycleDayPreview : undefined}
           />
+          {#if previewMemory.social}<ReactionStack memory={previewMemory} compact/>{/if}
           {/key}
           {#if previewPosts.length > 1}
             <span class="day-preview-count">{previewIndex + 1} / {previewPosts.length}</span>
@@ -862,7 +881,7 @@
 </div>
 
 <style>
-  .calendar-workspace { position: relative; height: 100%; min-height: 0; }
+  .calendar-workspace { position: relative; height: 100%; min-height: 0; container-type: size; }
   .calendar-late-tooltip {
     position: absolute;
     z-index: 45;
@@ -884,17 +903,23 @@
   .calendar-late-tooltip strong { color: #f87171; }
 
   .calendar-layout {
+    --calendar-cell-gap: 4px;
+    --calendar-edge-space: 8px;
+    --tile-width: 120px;
+    --calendar-month-width: calc(7 * var(--tile-width) + 6 * var(--calendar-cell-gap));
+    --calendar-pane-width: calc(var(--calendar-month-width) + 46px);
     height: 100%;
     min-height: 0;
+    max-width: var(--calendar-pane-width);
+    margin-inline: auto;
   }
 
   .calendar-layout.with-day-preview {
-    --preview-width: clamp(280px, 23vw, 390px);
+    --preview-width: 360px;
     display: grid;
     grid-template-columns: minmax(0, 1fr) var(--preview-width);
-    gap: clamp(12px, 1.6vw, 24px);
-    max-width: calc(max(590px, var(--calendar-month-width)) + var(--preview-width) + 64px);
-    margin-inline: auto;
+    gap: 20px;
+    max-width: calc(var(--calendar-pane-width) + var(--preview-width) + 20px);
   }
 
   .day-preview {
@@ -903,8 +928,9 @@
     gap: 12px;
     min-width: 0;
     min-height: 0;
-    overflow: hidden;
-    padding: clamp(14px, 1.6vw, 24px);
+    overflow: auto;
+    padding: 16px;
+    scrollbar-gutter: stable both-edges;
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-lg);
     background: var(--bg-card);
@@ -948,12 +974,9 @@
   .day-preview-picker button[aria-pressed="true"] { border-color: #5694af; color: #c6edff; background: #1c303d; }
   .day-preview-picker small { font-size: 10px; color: var(--text-secondary); }
   .day-preview-body {
-    flex: 1;
-    min-height: 0;
-    overflow: auto;
-    scrollbar-gutter: stable both-edges;
+    flex: none;
   }
-  .day-preview-image { position: relative; width: min(100%, var(--day-photo-width), 310px); margin-inline: auto; border-radius: 12px; }
+  .day-preview-image { position: relative; width: 310px; margin-inline: auto; border-radius: 12px; }
   .day-preview-image :global(.bereal-frame-container) { border-radius: inherit; box-shadow: none; }
   .day-preview-image.can-advance :global(.large-canvas-wrap) { cursor: pointer; }
   .day-preview-image :global(.inset-hit:hover),
@@ -1036,7 +1059,7 @@
 
   .calendar-view-container {
     --calendar-inset: clamp(6px, 1vw, 14px);
-    --month-width: min(100%, var(--calendar-month-width));
+    --month-width: var(--calendar-month-width);
     display: flex;
     flex-direction: column;
     gap: var(--calendar-edge-space);
@@ -1045,9 +1068,16 @@
     border-radius: var(--radius-lg);
     padding: 0 var(--calendar-inset) var(--calendar-edge-space);
     height: 100%;
-    overflow-y: auto;
-    overflow-x: hidden;
+    overflow: auto;
+    scrollbar-gutter: stable both-edges;
+    container-type: inline-size;
     position: relative;
+  }
+
+  .calendar-view-container.has-selection { padding-block-end: 60px; }
+
+  @media (max-width: 900px) {
+    .calendar-view-container.has-selection { padding-block-end: 100px; }
   }
 
   .calendar-sticky-topbar {
@@ -1058,26 +1088,33 @@
     background: #0d0d12;
     padding: 14px var(--calendar-inset) 8px;
     margin-inline: calc(-1 * var(--calendar-inset));
+    min-width: calc(var(--month-width) + 2 * var(--calendar-inset));
     border-bottom: 1px solid rgba(255, 255, 255, 0.08);
     display: flex;
     flex-direction: column;
     gap: 10px;
   }
 
+  @container (max-height: 220px) {
+    .calendar-sticky-topbar { position: relative; }
+  }
+
   .calendar-header-bar {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 8px;
+    position: sticky;
+    inset-inline-start: var(--calendar-inset);
+    width: min(100cqw, var(--month-width));
+    margin-inline-start: max(0px, calc((100cqw - var(--month-width)) / 2));
     flex-wrap: wrap;
-    gap: 6px;
-    position: relative;
-    width: min(100%, max(540px, var(--calendar-month-width)));
-    margin-inline: auto;
   }
+
+  .calendar-header-actions { display: flex; align-items: center; gap: 8px; }
 
   @media (max-height: 680px) {
     .calendar-sticky-topbar { padding-block: 6px 4px; gap: 4px; }
-    .cal-day-select-checkbox .cal-day-select-circle { width: 14px; height: 14px; }
   }
 
   .weekdays-grid {
@@ -1100,7 +1137,7 @@
   .calendar-nav-cluster {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 6px;
   }
 
   .month-title-group {
@@ -1109,7 +1146,7 @@
 
   .month-picker-trigger-btn {
     display: inline-flex;
-    width: 210px;
+    width: 184px;
     justify-content: space-between;
     align-items: center;
     gap: 10px;
@@ -1371,6 +1408,13 @@
     margin-inline: auto;
   }
 
+  @container (width < 864px) {
+    .days-matrix-grid {
+      box-sizing: content-box;
+      padding-inline-end: var(--calendar-inset);
+    }
+  }
+
   .day-cell {
     position: relative;
     width: 100%;
@@ -1397,29 +1441,30 @@
   .day-cell.has-memory.is-filtered-out {
     opacity: 0.28;
     filter: grayscale(85%) contrast(85%);
-    transform: scale(0.96);
     border-color: rgba(255, 255, 255, 0.04);
     box-shadow: none;
   }
 
-  .day-cell.has-memory.is-filtered-out:hover {
+  .day-cell.has-memory.is-filtered-out.is-selected {
+    opacity: 0.9;
+    filter: none;
+  }
+
+  .day-cell.has-memory.is-filtered-out:not(.is-selected):hover {
     opacity: 0.75;
     filter: grayscale(25%);
-    transform: scale(1.02);
     z-index: 6;
   }
 
-  /* Filter-matching highlighted state */
-  .day-cell.has-memory.is-filter-match {
+  .day-cell.is-filter-match::before,
+  .day-cell.is-focused-match::before {
+    position: absolute;
+    inset: 0;
+    z-index: 11;
     border: 2px solid #38bdf8;
-    box-shadow: 0 0 16px rgba(56, 189, 248, 0.4);
-    transform: scale(1.01);
-  }
-
-  .day-cell.has-memory.is-filter-match:hover {
-    transform: scale(1.06);
-    box-shadow: 0 8px 24px rgba(56, 189, 248, 0.55);
-    z-index: 6;
+    border-radius: inherit;
+    content: '';
+    pointer-events: none;
   }
 
   .day-cell.has-memory:hover {
@@ -1649,82 +1694,52 @@
     border-right: 1px solid rgba(255, 255, 255, 0.16);
   }
 
-  /* Focused Match Pulse State when stepping with Prev/Next */
-  .day-cell.has-memory.is-focused-match {
-    border: 3px solid #ffe600;
-    box-shadow: 0 0 24px rgba(255, 230, 0, 0.7);
-    transform: scale(1.08);
-    z-index: 20;
-    animation: matchPulse 0.4s ease-out;
+  .day-cell.is-focused-match::before {
+    z-index: 13;
+    border: 3px solid var(--accent-yellow);
   }
 
-  @keyframes matchPulse {
-    0% { transform: scale(1); box-shadow: 0 0 0 rgba(255, 230, 0, 0); }
-    50% { transform: scale(1.12); box-shadow: 0 0 30px rgba(255, 230, 0, 0.9); }
-    100% { transform: scale(1.08); box-shadow: 0 0 24px rgba(255, 230, 0, 0.7); }
-  }
-
-  /* Calendar Filter Quick Jump Control Panel in header */
-  .calendar-filter-control-panel {
+  .calendar-match-tools {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 4px 8px 4px 12px;
-    background: rgba(18, 18, 26, 0.95);
-    border: 1px solid rgba(56, 189, 248, 0.4);
-    border-radius: var(--radius-full);
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.6);
-    animation: fadeIn 0.18s ease-out;
+    justify-content: flex-end;
+    gap: 6px;
+    width: 171px;
+    min-height: 34px;
   }
 
-  .filter-panel-meta {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-  }
+  .calendar-match-tools.is-hidden { visibility: hidden; }
 
-  .filter-stats-text {
+  .calendar-match-count {
     font-size: 11.5px;
-    color: #38bdf8;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
 
-  .filter-stats-text strong {
-    color: #ffffff;
-  }
+  .calendar-match-count strong { color: var(--text-main); }
 
-  .filter-nav-btn-group {
+  .calendar-match-navigation {
     display: flex;
-    align-items: center;
-    gap: 4px;
-  }
-
-  .filter-step-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-    padding: 3px 8px;
+    border: 1px solid var(--border-medium);
     border-radius: var(--radius-sm);
-    background: #181826;
-    border: 1px solid var(--border-subtle);
-    color: #ffffff;
-    font-size: 11px;
-    font-weight: 700;
+    background: var(--bg-card);
+  }
+
+  .calendar-match-navigation button {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 30px;
+    color: var(--text-secondary);
     cursor: pointer;
-    transition: all 0.15s ease;
   }
 
-  .filter-step-btn:hover:not(:disabled) {
-    background: #38bdf8;
-    color: #09090b;
-    border-color: #38bdf8;
-    box-shadow: 0 2px 8px rgba(56, 189, 248, 0.35);
-  }
-
-  .filter-step-btn:disabled {
-    opacity: 0.3;
-    cursor: not-allowed;
-  }
+  .calendar-match-navigation button + button { border-inline-start: 1px solid var(--border-medium); }
+  .calendar-match-navigation button:first-child { border-start-start-radius: inherit; border-end-start-radius: inherit; }
+  .calendar-match-navigation button:last-child { border-start-end-radius: inherit; border-end-end-radius: inherit; }
+  .calendar-match-navigation button:hover { background: var(--bg-card-hover); color: var(--text-main); }
+  .calendar-match-navigation button:focus-visible { outline: 2px solid var(--status-info); outline-offset: -2px; }
 
   .empty-day-box {
     width: 100%;
@@ -1752,55 +1767,77 @@
     opacity: 0.48;
   }
 
-  .cal-month-select-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    min-height: 34px;
-    padding: 5px 11px;
+  .cal-day-select-checkbox:disabled { display: none; }
+
+  .calendar-selection {
+    display: flex;
+    width: 146px;
     border-radius: var(--radius-sm);
     background: var(--bg-card);
     border: 1px solid var(--border-medium);
+  }
+
+  .calendar-select-action,
+  :global(.calendar-selection-trigger) {
+    display: grid;
+    place-items: center;
+    min-height: 32px;
     color: var(--text-secondary);
     font-size: 12px;
     font-weight: 600;
     cursor: pointer;
-    margin-inline-start: auto;
   }
 
-  .cal-month-select-btn:hover { background: var(--bg-card-hover); color: var(--text-main); }
+  .calendar-select-action { flex: 1; padding-inline: 8px; border-radius: inherit; white-space: nowrap; }
+  .calendar-selection:has(:global(.calendar-selection-trigger)) .calendar-select-action { border-start-end-radius: 0; border-end-end-radius: 0; }
+  :global(.calendar-selection-trigger) { width: 28px; border-inline-start: 1px solid var(--border-medium); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
 
-  .cal-month-select-btn.all-selected,
-  .cal-month-select-btn.some-selected {
-    background: rgba(56, 189, 248, 0.1);
-    border-color: rgba(56, 189, 248, 0.45);
-    color: #7dd3fc;
+  .calendar-select-action:hover:not(:disabled),
+  :global(.calendar-selection-trigger:hover:not(:disabled)),
+  :global(.calendar-selection-trigger[data-state="open"]) {
+    background: var(--bg-card-hover);
+    color: var(--text-main);
   }
 
-  .cal-month-check-box {
-    width: 13px;
-    height: 13px;
-    border-radius: 3px;
-    border: 1px solid rgba(255, 255, 255, 0.25);
+  .calendar-select-action:focus-visible,
+  :global(.calendar-selection-trigger:focus-visible) { outline: 2px solid var(--status-info); outline-offset: -2px; }
+  .calendar-select-action:disabled { cursor: default; opacity: 0.6; }
+
+  :global(.calendar-selection-menu) {
+    z-index: 80;
+    min-width: 210px;
+    max-height: var(--bits-dropdown-menu-content-available-height);
+    overflow: auto;
+    padding: 4px;
+    border: 1px solid var(--border-medium);
+    border-radius: var(--radius-md);
+    background: var(--bg-card);
+    color: var(--text-main);
+    box-shadow: 0 8px 20px #0006;
+  }
+
+  :global(.calendar-selection-item) {
     display: flex;
     align-items: center;
-    justify-content: center;
-    transition: all 0.15s ease;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 36px;
+    padding: 6px 9px;
+    border-radius: var(--radius-sm);
+    font-size: 12px;
+    outline: none;
+    cursor: pointer;
   }
 
-  .cal-month-select-btn.all-selected .cal-month-check-box {
-    background: #38bdf8;
-    border-color: #38bdf8;
-    color: #09090b;
-  }
-
-  .cal-month-select-btn.some-selected .cal-month-check-box {
-    border-color: #38bdf8;
-  }
+  :global(.calendar-selection-item[data-highlighted]) { background: var(--bg-card-hover); }
+  :global(.calendar-selection-item[data-disabled]) { color: var(--text-muted); cursor: default; }
+  .calendar-selection-count { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 
   .calendar-preview-toggle {
-    min-height: 34px;
-    padding: 5px 11px;
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
     border: 1px solid var(--border-medium);
     border-radius: var(--radius-sm);
     color: var(--text-secondary);

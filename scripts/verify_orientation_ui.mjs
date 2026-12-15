@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
-import puppeteer from 'puppeteer-core';
+import { launchTestBrowser } from './launch-test-browser.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const base = process.env.ORIENTATION_TEST_BASE_URL || 'http://localhost:1420';
@@ -23,7 +23,7 @@ const executablePath = process.env.BROWSER_PATH || [
 ].find(candidate => fs.existsSync(candidate));
 if (!executablePath) throw new Error('Set BROWSER_PATH to an installed Chrome or Edge browser.');
 
-const browser = await puppeteer.launch({ executablePath, headless: true, args: ['--disable-gpu'] });
+const { browser, closeBrowser } = await launchTestBrowser({ executablePath, headless: true, args: ['--disable-gpu'] });
 let page;
 let holdDesk = false;
 const heldRequests = [];
@@ -39,7 +39,7 @@ try {
   });
   await page.setViewport({ width: 1180, height: 820 });
   await page.goto(`${base}/?demo=1&view=memories`, { waitUntil: 'domcontentloaded' });
-  await page.waitForSelector('[title="Review photo orientation and landscape layouts"]');
+  await page.waitForSelector('[title="Review photo orientation and landscape layouts"]', { timeout: 90000 });
   await page.waitForSelector('[aria-label^="BeReal from"]');
   await page.evaluate(async (photos) => {
     // Vite may append HMR timestamps. Import the exact instances already loaded
@@ -185,6 +185,8 @@ try {
 
   await click('Save');
   assert.equal(await page.$eval('dialog .decision-status', element => element.textContent), 'Saved');
+  await choose('Review status', 'modified');
+  assert.match(await page.$eval('dialog .memory-row', el => el.innerText), /Primary 90°/);
   await choose('Review status', 'all');
   await page.click('dialog .filters-panel summary');
   await choose('Suggestion type', 'strong');
@@ -317,4 +319,4 @@ try {
 } catch (error) {
   if (page) console.error(await page.evaluate(() => document.querySelector('dialog')?.innerText || document.body.innerText.slice(0, 3000)));
   throw error;
-} finally { await browser.close(); }
+} finally { await closeBrowser(); }

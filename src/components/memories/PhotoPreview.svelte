@@ -34,7 +34,7 @@
   let timer: ReturnType<typeof setTimeout>;
   const corners: PipCorner[] = ['top-left', 'top-right', 'bottom-left', 'bottom-right'];
   let inset = { x: 0, y: 0, w: 0, h: 0 };
-  let dragStart: { id: number; x: number; y: number; left: number; top: number } | undefined;
+  let dragStart: { id: number; x: number; y: number; left: number; top: number; width: number; height: number } | undefined;
   let dragPosition: { x: number; y: number } | undefined;
   let suppressInsetClick = false;
   let aspect = 3 / 4;
@@ -131,7 +131,8 @@
     suppressInsetClick = false;
     if (!onInsetMove || !dataUrl || loading || !event.isPrimary || event.button !== 0) return;
     event.stopPropagation();
-    dragStart = { id: event.pointerId, x: event.clientX, y: event.clientY, left: insetPosition.x, top: insetPosition.y };
+    const { width, height } = host.getBoundingClientRect();
+    dragStart = { width, height, id: event.pointerId, x: event.clientX, y: event.clientY, left: insetPosition.x, top: insetPosition.y };
     (event.currentTarget as HTMLButtonElement).setPointerCapture(event.pointerId);
   }
 
@@ -140,7 +141,7 @@
     const dx = event.clientX - dragStart.x;
     const dy = event.clientY - dragStart.y;
     if (!dragPosition && Math.hypot(dx, dy) < 5) return;
-    const { width, height } = host.getBoundingClientRect();
+    const { width, height } = dragStart;
     dragPosition = {
       x: Math.min(100 - inset.w, Math.max(0, dragStart.left + dx / width * 100)),
       y: Math.min(100 - inset.h, Math.max(0, dragStart.top + dy / height * 100)),
@@ -297,8 +298,9 @@
       class:draggable={!!onInsetMove}
       class:split-inset={separateInset}
       class:dragging={!!dragPosition}
-      style:left="{dragPosition?.x ?? insetPosition.x}%"
-      style:top="{dragPosition?.y ?? insetPosition.y}%"
+      style:left="0"
+      style:top="0"
+      style:transform={`translate3d(${(dragPosition ?? insetPosition).x * 100 / inset.w}%, ${(dragPosition ?? insetPosition).y * 100 / inset.h}%, 0)`}
       style:width="{inset.w}%"
       style:height="{inset.h}%"
       on:pointerdown={startInsetDrag}
@@ -377,7 +379,7 @@
   }
   @media (prefers-reduced-motion: no-preference) {
     .split-inset:not(.dragging) {
-      transition: left 180ms cubic-bezier(0.16, 1, 0.3, 1), top 180ms cubic-bezier(0.16, 1, 0.3, 1);
+      transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
     }
   }
   .inset-hit:focus-visible { outline: 2px solid var(--status-info); outline-offset: 2px; }

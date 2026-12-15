@@ -11,8 +11,9 @@
   import Minus from 'lucide-svelte/icons/minus';
   import RotateCcw from 'lucide-svelte/icons/rotate-ccw';
   import VolumeIcon from '../common/VolumeIcon.svelte';
+  import { rememberExportLayout, viewerLayout } from '$lib/viewerLayout';
   import PhotoPreview from './PhotoPreview.svelte';
-  import { defaultPhotoEdits, getPhotoEdits, savedPhotoEdits, activePhotoArchive, photoEditKey, rememberViewerCameraSwap, rememberViewerInsetCorner, viewerCameraSwaps, viewerInsetCorners } from '$lib/photoEdits';
+  import { defaultPhotoEdits, getPhotoEdits, savedPhotoEdits, activePhotoArchive } from '$lib/photoEdits';
 
   export let primaryAspect: number | undefined = undefined;
   export let primarySrc: string | undefined = undefined;
@@ -39,8 +40,9 @@
   export let debugInfo: string | undefined = undefined;
   export let showDebugBadge: boolean | undefined = undefined;
 
-  $: viewerKey = primarySrc ? photoEditKey(primarySrc, $activePhotoArchive) : undefined;
-  $: swapped = forceSwapped ?? (!!secondarySrc && ((viewerKey ? $viewerCameraSwaps[viewerKey] : undefined) ?? ($globalPerspective === 'secondary')));
+  const { layouts, perspective } = viewerLayout();
+  $: layout = layouts.get(primarySrc || '') ?? {};
+  $: swapped = forceSwapped ?? (!!secondarySrc && (layout.swapped ?? (($perspective ?? $globalPerspective) === 'secondary')));
 
   let isPlayingBts = false;
   let isBtsMuted = true;
@@ -62,9 +64,12 @@
   let pipCorner: PipCorner = 'top-left';
   let measuredAspect: number | undefined;
   $: edits = $savedPhotoEdits && $activePhotoArchive && primarySrc ? getPhotoEdits(primarySrc) : defaultPhotoEdits;
-  $: pipCorner = (viewerKey ? $viewerInsetCorners[viewerKey] : undefined) ?? edits.pipCorner ?? 'top-left';
+  $: pipCorner = layout.corner ?? edits.pipCorner ?? 'top-left';
   function moveInset(corner: PipCorner) {
-    if (primarySrc) rememberViewerInsetCorner(primarySrc, $activePhotoArchive, corner);
+    if (!primarySrc) return;
+    layout = { ...layout, corner };
+    layouts.set(primarySrc, layout);
+    rememberExportLayout(primarySrc, layout);
   }
   $: isPhotoPair = !isBaseVideo && !isPipVideo;
   $: photoMode = isPhotoPair && !isPlayingBts;
@@ -105,7 +110,9 @@
   function toggleSwap(e?: Event) {
     if ((!interactive && !allowPreviewSwap) || forceSwapped !== undefined || !primarySrc || !secondarySrc) return;
     e?.stopPropagation();
-    rememberViewerCameraSwap(primarySrc, $activePhotoArchive, !swapped);
+    layout = { ...layout, swapped: !swapped };
+    layouts.set(primarySrc, layout);
+    rememberExportLayout(primarySrc, layout);
   }
 
   function toggleVideoMute(e: MouseEvent) {
@@ -747,8 +754,7 @@
         bind:this={pipWrapper}
         class="pip-frame-wrapper corner-{pipCorner}"
         class:dragging={!!dragPosition}
-        style:left={dragPosition ? `${dragPosition.x}px` : undefined}
-        style:top={dragPosition ? `${dragPosition.y}px` : undefined}
+        style:transform={dragPosition && insetDrag ? `translate3d(${dragPosition.x - insetDrag.left}px, ${dragPosition.y - insetDrag.top}px, 0)` : undefined}
       >
         <button
           type="button"
@@ -1433,12 +1439,6 @@
   .pip-frame-wrapper.corner-top-right,
   .pip-frame-wrapper.corner-bottom-right {
     left: 66.85185%;
-  }
-
-  @media (prefers-reduced-motion: no-preference) {
-    .pip-frame-wrapper:not(.dragging, .snap-target) {
-      transition: left 180ms cubic-bezier(0.16, 1, 0.3, 1), top 180ms cubic-bezier(0.16, 1, 0.3, 1);
-    }
   }
 
   .pip-frame {

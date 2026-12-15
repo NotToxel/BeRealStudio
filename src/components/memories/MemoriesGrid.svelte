@@ -1,7 +1,10 @@
 <script lang="ts">
+  import { createViewerLayout } from '$lib/viewerLayout';
+  import ReactionStack from './ReactionStack.svelte';
   import { onMount, onDestroy, tick } from 'svelte';
   import {
     filteredMemories,
+    photoContentRanks,
     explorerData,
     openFeedAt,
     openContextMenu,
@@ -26,6 +29,8 @@
   import Clock from 'lucide-svelte/icons/clock';
   import Sparkles from 'lucide-svelte/icons/sparkles';
   import Check from 'lucide-svelte/icons/check';
+
+  createViewerLayout();
 
   let scrollContainer: HTMLElement | null = null;
   let measuredWidth = 0;
@@ -91,6 +96,9 @@
   }
 
   $: monthGroups = (() => {
+    if ($photoContentRanks && $filteredMemories.length) {
+      return [{ key: 'photo-matches', title: 'Photo matches', memories: $filteredMemories }];
+    }
     const groups: MonthGroup[] = [];
     const map = new Map<string, ExplorerMemory[]>();
 
@@ -428,7 +436,7 @@
                 class:all-selected={group.memories.every(m => $selectedMemoryIds.has(m.id))}
                 class:some-selected={group.memories.some(m => $selectedMemoryIds.has(m.id)) && !group.memories.every(m => $selectedMemoryIds.has(m.id))}
                 on:click|stopPropagation={() => toggleMonthSelection(group.key, group.memories)}
-                title="Select all memories in {group.title}"
+                title={group.key === 'photo-matches' ? 'Select all photo matches' : `Select all memories in ${group.title}`}
                 aria-pressed={group.memories.every(m => $selectedMemoryIds.has(m.id)) ? true : group.memories.some(m => $selectedMemoryIds.has(m.id)) ? 'mixed' : false}
               >
                 <div class="month-check-box">
@@ -438,7 +446,7 @@
                     <div class="indeterminate-bar"></div>
                   {/if}
                 </div>
-                <span>{group.memories.every(m => $selectedMemoryIds.has(m.id)) ? "Deselect Month" : "Select Month"}</span>
+                <span>{group.memories.every(m => $selectedMemoryIds.has(m.id)) ? 'Deselect' : 'Select'} {group.key === 'photo-matches' ? 'Matches' : 'Month'}</span>
               </button>
               <div class="month-header-line"></div>
               <span class="month-count-pill">{group.memories.length}</span>
@@ -525,6 +533,7 @@
                     debugInfo={memory.debugInfo}
                   />
 
+                  {#if memory.social}<ReactionStack {memory} compact/>{/if}
                   <!-- Simple Caption Floating Overlay on Photo Hover (Compact) -->
                   {#if memory.caption}
                     <div class="card-caption-hover-bubble" role="tooltip">

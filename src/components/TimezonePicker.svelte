@@ -17,7 +17,39 @@
   export let variant: 'card' | 'inline' | 'compact' | 'embedded' = 'card';
   export let onChange: ((tz: string) => void) | undefined = undefined;
 
+  export let anchor: HTMLButtonElement | undefined = undefined;
+  export let dismiss: (() => void) | undefined = undefined;
   let isOpen = false;
+
+  function floatMenu(panel: HTMLDivElement) {
+    if (!anchor) return;
+    const trigger = anchor;
+    const list = trigger.closest('.saved-list');
+    function position() {
+      const rect = trigger.getBoundingClientRect();
+      const bounds = list?.getBoundingClientRect();
+      if (bounds && (rect.bottom < bounds.top || rect.top > bounds.bottom)) {
+        dismiss?.();
+        return;
+      }
+      const below = window.innerHeight - rect.bottom - 16;
+      const above = rect.top - 16;
+      const flip = below < 280 && above > below;
+      panel.style.maxHeight = Math.max(0, flip ? above : below) + 'px';
+      panel.style.left = Math.max(10, Math.min(rect.left, window.innerWidth - panel.offsetWidth - 10)) + 'px';
+      panel.style.top = flip ? 'auto' : rect.bottom + 6 + 'px';
+      panel.style.bottom = flip ? window.innerHeight - rect.top + 6 + 'px' : 'auto';
+    }
+    panel.showPopover();
+    position();
+    panel.querySelector('input')?.focus({ preventScroll:true });
+    list?.addEventListener('scroll', position);
+    window.addEventListener('resize', position);
+    return { destroy() {
+      list?.removeEventListener('scroll', position);
+      window.removeEventListener('resize', position);
+    }};
+  }
   let searchQuery = '';
   let containerRef: HTMLElement | null = null;
   let searchInputEl: HTMLInputElement | null = null;
@@ -106,6 +138,7 @@
   }
 
   function handleOutsideClick(e: MouseEvent) {
+    if (anchor && !anchor.contains(e.target as Node) && !containerRef?.contains(e.target as Node)) dismiss?.();
     if (isOpen && containerRef && !containerRef.contains(e.target as Node)) {
       isOpen = false;
       searchQuery = '';
@@ -122,7 +155,7 @@
   }
 </script>
 
-<NavigationState name="timezone:{label}" bind:value={isOpen} initial={false} layer={true} />
+{#if !anchor}<NavigationState name="timezone:{label}" bind:value={isOpen} initial={false} layer={true} />{/if}
 
 <svelte:window on:click={handleOutsideClick} on:keydown={handleKeydown} />
 
@@ -272,6 +305,7 @@
 {:else}
   <!-- Inline / Compact Variant -->
   <div class="tz-inline-wrapper" class:is-compact={variant === 'compact'} class:is-embedded={variant === 'embedded'} class:is-open={isOpen} bind:this={containerRef}>
+    {#if !anchor}
     <button
       type="button"
       class="tz-trigger-btn inline-btn"
@@ -289,8 +323,10 @@
       <ChevronDown size={13} class="chevron-icon {isOpen ? 'rotate-180' : ''}" />
     </button>
 
-    {#if isOpen}
-      <div class="tz-popover inline-popover" role="listbox" bind:this={inlinePopover}>
+    {/if}
+    {#if isOpen || anchor}
+      <div class="tz-popover inline-popover" role="listbox" aria-label={label} bind:this={inlinePopover}
+        popover={anchor ? 'manual' : undefined} use:floatMenu>
         <!-- Search header -->
         <div class="tz-popover-search">
           <Search size={14} class="search-icon" />
@@ -555,6 +591,12 @@
     box-shadow: none;
     animation: none;
   }
+  .is-embedded:has(.inline-popover[popover]) { display:contents; }
+  .is-embedded .inline-popover[popover] {
+    position:fixed; margin:0; width:min(420px,calc(100vw - 20px)); color:var(--text-main);
+    box-shadow:0 12px 38px #0009; overflow:auto; overscroll-behavior:contain;
+  }
+  .inline-popover[popover] .tz-options-list { min-height:60px; overscroll-behavior:contain; }
   .is-embedded .tz-region-tabs { flex-wrap: wrap; }
   .is-embedded .tz-quick-hubs { display: none; }
   .is-embedded .tz-options-list { max-height: min(160px, 28vh); }

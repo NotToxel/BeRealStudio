@@ -80,6 +80,7 @@
   let confidenceLevel = 'all';
   const statusOptions = [
     { value: 'unreviewed', label: 'Unreviewed photos' }, { value: 'all', label: 'All photos' },
+    { value: 'modified', label: 'Changed from original' },
     { value: 'adjusted', label: 'Saved adjustments' }, { value: 'keep', label: 'Kept as-is' },
   ];
   const confidenceOptions = [
@@ -100,9 +101,12 @@
     const matches = (photo?: PhotoInspection) => flagged(photo) && matchesOrientationConfidence(photo, confidenceLevel) && (confidenceFilter === 'all' || (confidenceFilter === 'strong' ? photo?.content?.confident && photo.content.rotation !== 0 : photo?.content?.candidate && !photo.content.confident));
     const primaryFlag = matches(p), secondaryFlag = matches(s);
     const cameraMatches = cameraFilter === 'any' ? primaryFlag || secondaryFlag : cameraFilter === 'primary' ? primaryFlag : cameraFilter === 'secondary' ? secondaryFlag : primaryFlag && secondaryFlag;
-    const status = $savedPhotoEdits[photoEditKey(m.primaryPath || '', $activePhotoArchive)]?.status;
+    const saved = $savedPhotoEdits[photoEditKey(m.primaryPath || '', $activePhotoArchive)];
+    const status = saved?.status;
+    const edits = saved?.edits;
+    const modified = !!edits && !!(edits.primaryRotation || edits.secondaryRotation || edits.frame !== 'auto' || edits.pipCorner);
     return ((!onlyCandidates && confidenceLevel === 'all') || cameraMatches) &&
-      (statusFilter === 'all' || (statusFilter === 'unreviewed' ? !status : status === statusFilter)) &&
+      (statusFilter === 'all' || (statusFilter === 'modified' ? modified : statusFilter === 'unreviewed' ? !status : status === statusFilter)) &&
       (!query || `${m.dateFormatted} ${m.takenAt} ${m.caption || ''}`.toLowerCase().includes(query.toLowerCase()));
   });
   $: candidates = photos.filter(m => flagged($photoInspections[m.primaryPath || '']) || flagged($photoInspections[m.secondaryPath || '']));
@@ -125,7 +129,8 @@
   onMount(async () => {
     dialog.showModal();
     if ($orientationEditor) statusFilter = 'all';
-    if (!memory && photos[0]) select(visible[0] || photos[0]);
+    // Selecting the initial preview is part of opening the dialog.
+    if (!memory && photos[0]) select(visible[0] || photos[0], false);
     await tick();
     dialog.querySelector<HTMLElement>('.preview-pane')?.focus();
     await refreshDetector();
@@ -136,9 +141,9 @@
   });
 
   function close() { orientationReviewOpen.set(false); orientationEditor.set(null); }
-  function select(next: ExplorerMemory) {
+  function select(next: ExplorerMemory, record = true) {
     memory = next;
-    if ($orientationEditor?.id !== next.id) orientationEditor.set(next);
+    if (record && $orientationEditor?.id !== next.id) orientationEditor.set(next);
     void loadSelectedDimensions(next);
     draft = getPhotoEdits(next.primaryPath || '');
     target = 'primary'; notice = '';
@@ -447,9 +452,12 @@
       </div>
       <div class="memory-list" aria-label="Photos to review">
         {#each visible.slice(0, listLimit) as item (item.id)}
+          {@const edits = $savedPhotoEdits[photoEditKey(item.primaryPath || '', $activePhotoArchive)]?.edits}
           <button type="button" class="memory-row" class:selected={memory?.id === item.id} aria-pressed={memory?.id === item.id} on:click={() => select(item)}>
             <span class="row-date">{item.dateFormatted}{#if $savedPhotoEdits[photoEditKey(item.primaryPath || '', $activePhotoArchive)]}<Check size={13} aria-label="Reviewed" />{/if}</span>
-            <small>{rowReason(item)}</small>
+            {#if edits && statusFilter === 'modified'}
+              <small>Primary {edits.primaryRotation}° · Secondary {edits.secondaryRotation}° · {edits.frame} {edits.pipCorner || ''}</small>
+            {:else}<small>{rowReason(item)}</small>{/if}
             {#if $photoInspections[item.primaryPath || '']?.content?.candidate}<small class="row-confidence">Primary {confidenceLabel($photoInspections[item.primaryPath || ''])}</small>{/if}
             {#if $photoInspections[item.secondaryPath || '']?.content?.candidate}<small class="row-confidence">Secondary {confidenceLabel($photoInspections[item.secondaryPath || ''])}</small>{/if}
           </button>

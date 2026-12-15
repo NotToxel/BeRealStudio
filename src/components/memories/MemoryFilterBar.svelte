@@ -1,9 +1,12 @@
 <script lang="ts">
+  import { audiences } from "$lib/morphe";
+  import ActivityIcon from "./ActivityIcon.svelte";
   import NavigationState from '$components/NavigationState.svelte';
   import {
     explorerFilter,
     explorerData,
     filteredMemories,
+    photoSearchMode,
     explorerFilterCounts,
     citiesByCountry,
     resetFilters,
@@ -12,8 +15,12 @@
     setMediaFilter,
     setCaptionFilter,
   } from '$lib/memoriesStore';
+  import { countryLabel, getCountryIsoCode } from '$lib/countryFlags';
+  import ArrowDownAZ from 'lucide-svelte/icons/arrow-down-a-z';
+  import ArrowDownWideNarrow from 'lucide-svelte/icons/arrow-down-wide-narrow';
   import CountryFlag from '../common/CountryFlag.svelte';
   import Search from 'lucide-svelte/icons/search';
+  import ScanSearch from 'lucide-svelte/icons/scan-search';
   import X from 'lucide-svelte/icons/circle-x';
   import MapPin from 'lucide-svelte/icons/map-pin';
   import Film from 'lucide-svelte/icons/film';
@@ -26,11 +33,95 @@
   import Globe from 'lucide-svelte/icons/globe';
   import Building from 'lucide-svelte/icons/building';
   import Calendar from 'lucide-svelte/icons/calendar';
+  import PhotoContentSearch from './PhotoContentSearch.svelte';
+  import { isTauri } from '$lib/tauri';
 
   let showAdvanced = false;
-  let activeOpenDropdown: 'country' | 'city' | 'suburb' | 'year' | 'month' | 'location' | 'media' | 'bts' | 'caption' | null = null;
+  let searchInput: HTMLInputElement;
+  import { assets, libraryOwner, matching, socialFilter, type Social, type SocialFilters } from '$lib/morphe';
 
-  function toggleDropdown(name: 'country' | 'city' | 'suburb' | 'year' | 'month' | 'location' | 'media' | 'bts' | 'caption', e?: MouseEvent) {
+  type Dropdown = keyof SocialFilters | 'country' | 'city' | 'suburb' | 'year' | 'month' | 'location' | 'media' | 'bts' | 'caption';
+  let activeOpenDropdown: Dropdown | null = null;
+  let term = '';
+  let byFrequency: Partial<Record<Dropdown, boolean>> = {};
+  const alphabet = new Intl.Collator(undefined, { numeric:true, sensitivity:'base' });
+  function compare(frequency:boolean | undefined, a:string, b:string, countA:number, countB:number) {
+    return (frequency && countB - countA) || alphabet.compare(a,b);
+  }
+  function sortedPlaces(counts:Map<string,number>, frequency?:boolean) {
+    return Array.from(counts.keys()).sort((a,b) => compare(frequency, a, b, counts.get(a)!, counts.get(b)!));
+  }
+  function sortedOptions(group:Group, counts:Map<string,number>, frequency?:boolean) {
+    if (group.key === 'post' || group.key === 'audience') return group.options;
+    return [...group.options].sort(([a,left],[b,right]) =>
+      compare(frequency,left,right,counts.get(a) ?? 0,counts.get(b) ?? 0));
+  }
+  $: countryCount = new Set($explorerData?.uniqueCountries.map(countryLabel)).size;
+  $: countryOptions = activeOpenDropdown === 'country' ? sortedPlaces(counts.byCountry, byFrequency.country) : [];
+  $: suburbOptions = activeOpenDropdown === 'suburb' ? sortedPlaces(counts.bySuburb, byFrequency.suburb) : [];
+  $: cityGroups = activeOpenDropdown === 'city' ? $citiesByCountry.map(group => ({
+    ...group,
+    cities: [...group.cities].sort((a,b) => compare(byFrequency.city,a.name,b.name,a.count,b.count)),
+  })).sort((a,b) => compare(byFrequency.city,a.country,b.country,a.totalPosts,b.totalPosts)) : [];
+
+  const normalize = (text: string) => text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
+  $: needle = normalize(term.trim());
+  $: library = $explorerData?.enhanced;
+  $: people = library ? Array.from(assets(library, $explorerData?.userName || $libraryOwner).people.keys()) : [];
+  $: emojis = [...new Set(library?.events.flatMap(event => event?.realmojis.map(r => r.emoji) ?? []))];
+  type Group = { key: keyof SocialFilters; label: string; all: string; options: string[][] };
+  // Only evaluate the open facet. Substitute one option at a time so the other
+  // filters still apply, including person-specific emoji and activity matches.
+  function countOptions(events: Social[], filter: SocialFilters, group?: Group) {
+    const totals = new Map<string, number>();
+    if (!group) return totals;
+    const key = group.key;
+    for (const event of events) {
+      const options = key === 'person' ? new Set([...event.comments, ...event.realmojis].map(item => item.username))
+        : key === 'emoji' ? new Set(event.realmojis.map(item => item.emoji))
+        : group.options.map(([value]) => value);
+      for (const value of options) {
+        if (matching(event, { ...filter, [key]: value })) totals.set(value, (totals.get(value) ?? 0) + 1);
+      }
+    }
+    return totals;
+  }
+  $: groups = [
+    { key: 'person', label: 'People', all: 'All people', options: people.map(user => [user, '@' + user]) },
+    { key: 'activity', label: 'Activity', all: 'Any activity', options: [['comments','With comments'], ['reactions','With RealMojis'], ['music','With music']] },
+    { key: 'emoji', label: 'RealMojis', all: 'Any reaction', options: emojis.map(e => [e, e + ' reactions']) },
+    { key: 'post', label: 'Post type', all: 'All posts', options: [['main','Main posts'], ['extra','Bonus posts']] },
+    { key: 'audience', label: 'Audience', all: 'All audiences', options: Array.from(audiences) },
+  ] satisfies Group[];
+  $: advancedCount = Object.values($socialFilter).filter(Boolean).length +
+    [$explorerFilter.selectedYear, $explorerFilter.selectedMonth, $explorerFilter.selectedCountry,
+      $explorerFilter.selectedCity, $explorerFilter.selectedSuburb].filter(value => value !== 'all').length;
+
+  function fitMenu(menu: HTMLElement) {
+    function fit() {
+      const bar = menu.closest('.filter-bar-container')!.getBoundingClientRect();
+      const anchor = menu.parentElement!.getBoundingClientRect();
+      const left = Math.max(12, bar.left + 8);
+      const right = Math.min(window.innerWidth - 12, bar.right - 8);
+      menu.style.maxWidth = (right - left) + 'px';
+      menu.style.left = Math.max(left - anchor.left, Math.min(0, right - anchor.left - menu.offsetWidth)) + 'px';
+      const below = window.innerHeight - anchor.bottom - 16;
+      const above = anchor.top - 16;
+      const flip = below < 210 && above > below;
+      menu.style.top = flip ? 'auto' : 'calc(100% + 4px)';
+      menu.style.bottom = flip ? 'calc(100% + 4px)' : 'auto';
+      menu.style.maxHeight = Math.min(520, flip ? above : below) + 'px';
+    }
+    const observer = new ResizeObserver(fit);
+    observer.observe(menu.parentElement!);
+    fit();
+    menu.querySelector('input')?.focus({ preventScroll: true });
+    window.addEventListener('resize', fit);
+    return { destroy: () => { observer.disconnect(); window.removeEventListener('resize', fit); } };
+  }
+
+  function toggleDropdown(name: Dropdown, e?: MouseEvent) {
+    term = '';
     e?.stopPropagation();
     activeOpenDropdown = activeOpenDropdown === name ? null : name;
   }
@@ -48,46 +139,57 @@
     if (activeOpenDropdown === name) activeOpenDropdown = null;
   }
 
-  function selectCountry(val: string) {
-    $explorerFilter.selectedCountry = val;
-    closeDropdowns();
+  function values<T extends number|string>(value: T | T[] | undefined): T[] {
+    return Array.isArray(value) ? value : value === undefined || value === 'all' || value === '' ? [] : [value];
   }
-
-  function selectCity(val: string) {
-    $explorerFilter.selectedCity = val;
-    closeDropdowns();
+  function toggle<T extends number|string>(current: T | T[] | 'all', value: T | 'all'): T | T[] | 'all' {
+    if (value === 'all') return 'all';
+    const choices = current === 'all' ? [] : values<T>(current);
+    const next = choices.includes(value) ? choices.filter(v => v !== value) : [...choices, value];
+    return next.length > 1 ? next : next[0] ?? 'all';
   }
-
-  function selectSuburb(val: string) {
-    $explorerFilter.selectedSuburb = val;
-    closeDropdowns();
+  function choose(key: keyof SocialFilters, value?:string) {
+    const next = value ? toggle($socialFilter[key] || '', value) : 'all';
+    $socialFilter[key] = next === 'all' ? '' : next;
+    if (!value) closeDropdowns();
   }
-
-  function selectYear(val: number | 'all') {
-    $explorerFilter.selectedYear = val;
-    closeDropdowns();
+  function labelFor(value:string|number|string[]|number[]) {
+    return Array.isArray(value) ? value.length + ' selected' : value;
   }
-
-  function selectMonth(val: string) {
-    $explorerFilter.selectedMonth = val;
-    closeDropdowns();
+  function selectCountry(value: string) {
+    $explorerFilter.selectedCountry = toggle($explorerFilter.selectedCountry, value);
+    if (value === 'all') closeDropdowns();
   }
-
+  function selectCity(value: string) {
+    $explorerFilter.selectedCity = toggle($explorerFilter.selectedCity, value);
+    if (value === 'all') closeDropdowns();
+  }
+  function selectSuburb(value: string) {
+    $explorerFilter.selectedSuburb = toggle($explorerFilter.selectedSuburb, value);
+    if (value === 'all') closeDropdowns();
+  }
+  function selectMonth(value: string) {
+    $explorerFilter.selectedMonth = toggle($explorerFilter.selectedMonth, value);
+    if (value === 'all') closeDropdowns();
+  }
+  function selectYear(value: number | 'all') {
+    $explorerFilter.selectedYear = toggle<number>($explorerFilter.selectedYear, value);
+    if (value === 'all') closeDropdowns();
+  }
   $: isFiltered =
     $explorerFilter.searchQuery !== '' ||
-    $explorerFilter.selectedYear !== 'all' ||
-    $explorerFilter.selectedMonth !== 'all' ||
-    $explorerFilter.selectedCountry !== 'all' ||
-    $explorerFilter.selectedCity !== 'all' ||
-    $explorerFilter.selectedSuburb !== 'all' ||
+    advancedCount > 0 ||
     $explorerFilter.locationFilter !== 'all' ||
     $explorerFilter.btsFilter !== 'all' ||
     $explorerFilter.mediaFilter !== 'all' ||
     $explorerFilter.captionFilter !== 'all';
 
   $: totalMemories = $explorerData?.totalCount ?? 0;
+  export let calendarLayout = false;
+
   $: countShown = $filteredMemories.length;
   $: counts = $explorerFilterCounts;
+  $: socialCounts = countOptions(counts.socialCandidates, $socialFilter, groups.find(g => g.key === activeOpenDropdown));
 </script>
 
 <NavigationState name="filter-menu" bind:value={activeOpenDropdown} initial={null} layer={true} />
@@ -95,15 +197,41 @@
 
 <svelte:window on:click={closeDropdowns} />
 
+{#snippet findOption(key: Dropdown, label = '')}
+  <div class="option-search">
+    {#if label}
+      <Search size={15} />
+      <input type="search" aria-label={label} placeholder={label} bind:value={term} />
+    {:else}
+      <span>Sort by</span>
+    {/if}
+    <div class="order" role="group" aria-label="Sort options">
+      {#each [false,true] as frequency}
+        <button type="button" aria-pressed={!!byFrequency[key] === frequency}
+          aria-label={frequency ? 'Sort by frequency' : 'Sort alphanumerically'}
+          title={frequency ? 'Most memories first' : 'Alphabetical order'}
+          on:click={event => {
+            byFrequency[key] = frequency;
+            event.currentTarget.closest('.custom-popover-menu')?.scrollTo(0,0);
+          }}>
+          {#if frequency}<ArrowDownWideNarrow size={15}/>{:else}<ArrowDownAZ size={15}/>{/if}
+        </button>
+      {/each}
+    </div>
+  </div>
+{/snippet}
+
 <div class="filter-bar-container">
   <div class="main-filter-row">
     <!-- Search Input -->
     <div class="search-input-wrap">
       <Search size={15} class="search-icon text-muted" />
       <input
+        bind:this={searchInput}
         type="text"
         class="search-input"
-        placeholder="Search memories by caption, suburb, city, or date..."
+        aria-label="Search memories"
+        placeholder={$photoSearchMode ? 'Try dogs in London in summer' : library ? 'Search captions, @people, places or dates...' : 'Search captions, places or dates...'}
         bind:value={$explorerFilter.searchQuery}
       />
       {#if $explorerFilter.searchQuery}
@@ -115,6 +243,13 @@
           aria-label="Clear search input"
         >
           <X size={13} />
+        </button>
+      {/if}
+      {#if isTauri() && $explorerData?.memories.length}
+        <button type="button" class="filter-chip visual-toggle" class:active={$photoSearchMode}
+          aria-pressed={$photoSearchMode} title="Search photo contents with places and dates"
+          on:click={() => { photoSearchMode.update(value => !value); searchInput.focus(); }}>
+          <ScanSearch size={14} /> <span>Visual search</span>
         </button>
       {/if}
     </div>
@@ -169,7 +304,7 @@
         </button>
 
         {#if activeOpenDropdown === 'location'}
-          <div class="popover-menu" role="dialog" aria-label="Location Filter" tabindex="-1" on:click|stopPropagation on:keydown|stopPropagation>
+          <div use:fitMenu class="popover-menu" role="dialog" aria-label="Location Filter" tabindex="-1" on:click|stopPropagation on:keydown|stopPropagation>
             <button
               type="button"
               class="popover-item"
@@ -247,7 +382,7 @@
         </button>
 
         {#if activeOpenDropdown === 'media'}
-          <div class="popover-menu" role="dialog" aria-label="Media Filter" tabindex="-1" on:click|stopPropagation on:keydown|stopPropagation>
+          <div use:fitMenu class="popover-menu" role="dialog" aria-label="Media Filter" tabindex="-1" on:click|stopPropagation on:keydown|stopPropagation>
             <button
               type="button"
               class="popover-item"
@@ -328,7 +463,7 @@
         </button>
 
         {#if activeOpenDropdown === 'bts'}
-          <div class="popover-menu" role="dialog" aria-label="Behind the Scenes Filter" tabindex="-1" on:click|stopPropagation on:keydown|stopPropagation>
+          <div use:fitMenu class="popover-menu" role="dialog" aria-label="Behind the Scenes Filter" tabindex="-1" on:click|stopPropagation on:keydown|stopPropagation>
             <button
               type="button"
               class="popover-item"
@@ -409,7 +544,7 @@
         </button>
 
         {#if activeOpenDropdown === 'caption'}
-          <div class="popover-menu" role="dialog" aria-label="Caption Filter" tabindex="-1" on:click|stopPropagation on:keydown|stopPropagation>
+          <div use:fitMenu class="popover-menu" role="dialog" aria-label="Caption Filter" tabindex="-1" on:click|stopPropagation on:keydown|stopPropagation>
             <button
               type="button"
               class="popover-item"
@@ -448,18 +583,19 @@
       <button
         type="button"
         class="filter-chip advanced-toggle"
-        class:active={showAdvanced}
+        class:active={showAdvanced || advancedCount > 0} aria-expanded={showAdvanced}
         on:click={() => (showAdvanced = !showAdvanced)}
-        title="More filters (Country, City, Year, Month)"
+        title="More filters"
       >
         <Filter size={12} />
-        <span>Filters</span>
+        <span>Filters{advancedCount ? ` (${advancedCount})` : ''}</span>
       </button>
 
-      {#if isFiltered}
+      {#if isFiltered || calendarLayout}
         <button
           type="button"
           class="filter-chip reset-chip"
+          class:reserve-space={!isFiltered}
           on:click={resetFilters}
           title="Reset all filters"
         >
@@ -478,14 +614,21 @@
       <span class="count-total">/ {totalMemories}</span>
     </div>
   </div>
+  {#if isTauri() && $explorerData?.memories.length}
+    {#key $explorerData.mediaBasePath}
+      <PhotoContentSearch open={$photoSearchMode} input={searchInput} archiveKey={$explorerData.mediaBasePath} memories={$explorerData.memories} />
+    {/key}
+  {/if}
 
   <!-- Advanced Custom Dropdowns (Country with flags, Grouped Cities, Suburbs, Years, Months) -->
   {#if showAdvanced && $explorerData}
     <div class="advanced-filter-drawer" role="presentation" on:click|stopPropagation>
+      <div class="place-date-row">
       <!-- Country Dropdown -->
       {#if $explorerData.uniqueCountries.length > 0}
         <div class="custom-select-group">
           <span class="custom-select-label">Country</span>
+          {#if $explorerFilter.selectedCountry !== 'all'}<button class="clear-one" aria-label="Clear Country filter" on:click={() => selectCountry('all')}><X size={13}/>Clear</button>{/if}
           <button
             type="button"
             class="custom-select-trigger"
@@ -494,8 +637,8 @@
           >
             <div class="trigger-left-content">
               {#if $explorerFilter.selectedCountry !== 'all'}
-                <CountryFlag country={$explorerFilter.selectedCountry} size="sm" />
-                <span class="trigger-label-text">{$explorerFilter.selectedCountry}</span>
+                <CountryFlag country={values($explorerFilter.selectedCountry)[0]} size="sm" />
+                <span class="trigger-label-text">{labelFor($explorerFilter.selectedCountry)}</span>
               {:else}
                 <Globe size={13} class="text-secondary" />
                 <span class="trigger-label-text text-secondary">All Countries</span>
@@ -505,7 +648,8 @@
           </button>
 
           {#if activeOpenDropdown === 'country'}
-            <div class="custom-popover-menu">
+            <div use:fitMenu class="custom-popover-menu">
+              {@render findOption('country', 'Search countries')}
               <button
                 type="button"
                 class="popover-item"
@@ -516,17 +660,17 @@
                   <Globe size={14} class="text-secondary" />
                   <span>All Countries</span>
                 </div>
-                <span class="item-count-badge">{$explorerData.uniqueCountries.length}</span>
+                <span class="item-count-badge">{countryCount}</span>
               </button>
 
               <div class="popover-divider"></div>
 
-              {#each $explorerData.uniqueCountries.filter((c) => (counts.byCountry.get(c) || 0) > 0) as country}
+              {#each countryOptions.filter(c => normalize(c).includes(needle) || getCountryIsoCode(c) === needle) as country (country)}
                 {@const cnt = counts.byCountry.get(country) || 0}
                 <button
                   type="button"
                   class="popover-item"
-                  class:active={$explorerFilter.selectedCountry === country}
+                  class:active={values($explorerFilter.selectedCountry).includes(country)}
                   on:click={() => selectCountry(country)}
                 >
                   <div class="popover-item-left">
@@ -535,6 +679,8 @@
                   </div>
                   <span class="item-count-badge">{cnt}</span>
                 </button>
+              {:else}
+                <span class="no-options">No matches</span>
               {/each}
             </div>
           {/if}
@@ -542,9 +688,9 @@
       {/if}
 
       <!-- City Dropdown (Grouped by Country with Flags) -->
-      {#if $citiesByCountry.length > 0}
-        <div class="custom-select-group">
+      <div class="custom-select-group">
           <span class="custom-select-label">City</span>
+          {#if $explorerFilter.selectedCity !== 'all'}<button class="clear-one" aria-label="Clear City filter" on:click={() => selectCity('all')}><X size={13}/>Clear</button>{/if}
           <button
             type="button"
             class="custom-select-trigger"
@@ -554,7 +700,7 @@
             <div class="trigger-left-content">
               {#if $explorerFilter.selectedCity !== 'all'}
                 <Building size={13} class="text-sky-400" />
-                <span class="trigger-label-text">{$explorerFilter.selectedCity}</span>
+                <span class="trigger-label-text">{labelFor($explorerFilter.selectedCity)}</span>
               {:else}
                 <Building size={13} class="text-secondary" />
                 <span class="trigger-label-text text-secondary">All Cities</span>
@@ -564,7 +710,8 @@
           </button>
 
           {#if activeOpenDropdown === 'city'}
-            <div class="custom-popover-menu max-height-scroll">
+            <div use:fitMenu class="custom-popover-menu">
+              {@render findOption('city', 'Search cities')}
               <button
                 type="button"
                 class="popover-item"
@@ -578,19 +725,19 @@
                 <span class="item-count-badge">{$explorerData.uniqueCities.length}</span>
               </button>
 
-              {#each $citiesByCountry as group}
-                {#if group.totalPosts > 0}
+              {#each cityGroups.filter(g => g.cities.some(c => c.count > 0 && normalize(c.name).includes(needle))) as group (group.country)}
+                <div class="city-group">
                   <div class="popover-group-header">
                     <CountryFlag country={group.country} size="sm" />
                     <span class="group-country-name">{group.country}</span>
                     <span class="group-total-badge">{group.totalPosts}</span>
                   </div>
 
-                  {#each group.cities.filter((c) => c.count > 0) as cityItem}
+                  {#each group.cities.filter((c) => c.count > 0 && normalize(c.name).includes(needle)) as cityItem}
                     <button
                       type="button"
                       class="popover-item sub-item"
-                      class:active={$explorerFilter.selectedCity === cityItem.name}
+                      class:active={values($explorerFilter.selectedCity).includes(cityItem.name)}
                       on:click={() => selectCity(cityItem.name)}
                     >
                       <div class="popover-item-left">
@@ -599,17 +746,18 @@
                       <span class="item-count-badge">{cityItem.count}</span>
                     </button>
                   {/each}
-                {/if}
+                </div>
+              {:else}
+                <span class="no-options">No matches</span>
               {/each}
             </div>
           {/if}
         </div>
-      {/if}
 
-      <!-- Suburb / Area Dropdown -->
       {#if $explorerData.uniqueSuburbs && $explorerData.uniqueSuburbs.length > 0}
         <div class="custom-select-group">
           <span class="custom-select-label">Area / Suburb</span>
+          {#if $explorerFilter.selectedSuburb !== 'all'}<button class="clear-one" aria-label="Clear Suburb filter" on:click={() => selectSuburb('all')}><X size={13}/>Clear</button>{/if}
           <button
             type="button"
             class="custom-select-trigger"
@@ -619,7 +767,7 @@
             <div class="trigger-left-content">
               {#if $explorerFilter.selectedSuburb !== 'all'}
                 <MapPin size={13} class="text-emerald-400" />
-                <span class="trigger-label-text">{$explorerFilter.selectedSuburb}</span>
+                <span class="trigger-label-text">{labelFor($explorerFilter.selectedSuburb)}</span>
               {:else}
                 <MapPin size={13} class="text-secondary" />
                 <span class="trigger-label-text text-secondary">All Areas</span>
@@ -629,7 +777,8 @@
           </button>
 
           {#if activeOpenDropdown === 'suburb'}
-            <div class="custom-popover-menu max-height-scroll">
+            <div use:fitMenu class="custom-popover-menu">
+              {@render findOption('suburb', 'Search suburbs')}
               <button
                 type="button"
                 class="popover-item"
@@ -642,17 +791,19 @@
 
               <div class="popover-divider"></div>
 
-              {#each $explorerData.uniqueSuburbs.filter((s) => (counts.bySuburb.get(s) || 0) > 0) as suburb}
+              {#each suburbOptions.filter(s => normalize(s).includes(needle)) as suburb (suburb)}
                 {@const cnt = counts.bySuburb.get(suburb) || 0}
                 <button
                   type="button"
                   class="popover-item"
-                  class:active={$explorerFilter.selectedSuburb === suburb}
+                  class:active={values($explorerFilter.selectedSuburb).includes(suburb)}
                   on:click={() => selectSuburb(suburb)}
                 >
                   <span class="popover-item-title">{suburb}</span>
                   <span class="item-count-badge">{cnt}</span>
                 </button>
+              {:else}
+                <span class="no-options">No matches</span>
               {/each}
             </div>
           {/if}
@@ -663,6 +814,7 @@
       {#if $explorerData.uniqueYears.length > 0}
         <div class="custom-select-group">
           <span class="custom-select-label">Year</span>
+          {#if $explorerFilter.selectedYear !== 'all'}<button class="clear-one" aria-label="Clear Year filter" on:click={() => selectYear('all')}><X size={13}/>Clear</button>{/if}
           <button
             type="button"
             class="custom-select-trigger"
@@ -672,14 +824,14 @@
             <div class="trigger-left-content">
               <Calendar size={13} class={$explorerFilter.selectedYear !== 'all' ? 'text-amber-400' : 'text-secondary'} />
               <span class="trigger-label-text">
-                {$explorerFilter.selectedYear !== 'all' ? $explorerFilter.selectedYear : 'All Years'}
+                {$explorerFilter.selectedYear !== 'all' ? labelFor($explorerFilter.selectedYear) : 'All Years'}
               </span>
             </div>
             <ChevronDown size={13} class="chevron-arrow" />
           </button>
 
           {#if activeOpenDropdown === 'year'}
-            <div class="custom-popover-menu">
+            <div use:fitMenu class="custom-popover-menu">
               <button
                 type="button"
                 class="popover-item"
@@ -696,12 +848,14 @@
                 <button
                   type="button"
                   class="popover-item"
-                  class:active={$explorerFilter.selectedYear === yr}
+                  class:active={values($explorerFilter.selectedYear).includes(yr)}
                   on:click={() => selectYear(yr)}
                 >
                   <span class="popover-item-title">{yr}</span>
                   <span class="item-count-badge">{cnt}</span>
                 </button>
+              {:else}
+                <span class="no-options">No matches</span>
               {/each}
             </div>
           {/if}
@@ -712,6 +866,7 @@
       {#if $explorerData.uniqueMonths.length > 0}
         <div class="custom-select-group">
           <span class="custom-select-label">Month</span>
+          {#if $explorerFilter.selectedMonth !== 'all'}<button class="clear-one" aria-label="Clear Month filter" on:click={() => selectMonth('all')}><X size={13}/>Clear</button>{/if}
           <button
             type="button"
             class="custom-select-trigger"
@@ -721,7 +876,7 @@
             <div class="trigger-left-content">
               <Calendar size={13} class={$explorerFilter.selectedMonth !== 'all' ? 'text-amber-400' : 'text-secondary'} />
               <span class="trigger-label-text">
-                {#if $explorerFilter.selectedMonth !== 'all'}
+                {#if Array.isArray($explorerFilter.selectedMonth)}{labelFor($explorerFilter.selectedMonth)}{:else if $explorerFilter.selectedMonth !== 'all'}
                   {@const [y, m] = $explorerFilter.selectedMonth.split('-')}
                   {@const mName = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][parseInt(m) - 1]}
                   {mName} {y}
@@ -734,7 +889,7 @@
           </button>
 
           {#if activeOpenDropdown === 'month'}
-            <div class="custom-popover-menu max-height-scroll">
+            <div use:fitMenu class="custom-popover-menu">
               <button
                 type="button"
                 class="popover-item"
@@ -754,15 +909,61 @@
                 <button
                   type="button"
                   class="popover-item"
-                  class:active={$explorerFilter.selectedMonth === mo}
+                  class:active={values($explorerFilter.selectedMonth).includes(mo)}
                   on:click={() => selectMonth(mo)}
                 >
                   <span class="popover-item-title">{mName} {y}</span>
                   <span class="item-count-badge">{cnt}</span>
                 </button>
+              {:else}
+                <span class="no-options">No matches</span>
               {/each}
             </div>
           {/if}
+        </div>
+      {/if}
+      </div>
+      {#if library}
+        <div class="social-row">
+          {#each groups as group}
+            {@const selected = values($socialFilter[group.key])}
+            <div class="custom-select-group">
+              <span class="custom-select-label">{group.label}</span>
+              {#if selected.length}<button class="clear-one" aria-label={'Clear ' + group.label + ' filter'} on:click={() => choose(group.key)}><X size={13}/>Clear</button>{/if}
+              <button type="button" class="custom-select-trigger" class:is-selected={!!selected.length}
+                aria-expanded={activeOpenDropdown === group.key} on:click={(e) => toggleDropdown(group.key, e)}>
+                <span class="trigger-label-text">{selected.length > 1 ? labelFor(selected) : group.options.find(([value]) => value === selected[0])?.[1] ?? group.all}</span>
+                <ChevronDown size={14} />
+              </button>
+              {#if activeOpenDropdown === group.key}
+                <div use:fitMenu class="custom-popover-menu">
+                  {#if group.key !== 'post' && group.key !== 'audience'}
+                    {@render findOption(group.key, group.key === 'person' ? 'Search people' : '')}
+                  {/if}
+                  <button class="popover-item" class:active={!selected.length}
+                    on:click={() => choose(group.key)}>{group.all}</button>
+                  {#each sortedOptions(group, socialCounts, byFrequency[group.key]).filter(([, label]) => group.key !== 'person' || normalize(label).includes(needle)) as [value, label] (value)}
+                    <button class="popover-item multi-option" class:active={selected.includes(value)}
+                      aria-pressed={selected.includes(value)}
+                      title="Shift-click to select just this option"
+                      on:click={(event) => {
+                        if (event.shiftKey) {
+                          $socialFilter[group.key] = value;
+                          closeDropdowns();
+                        } else choose(group.key, value);
+                      }}>
+                      <span class="choice-mark">{#if selected.includes(value)}<Check size={12}/>{/if}</span>
+                      {#if group.key === 'audience'}<ActivityIcon {label} />{/if}
+                      <span class="popover-item-title">{label}</span>
+                      <span class="item-count-badge">{socialCounts.get(value) ?? 0}</span>
+                    </button>
+                  {:else}
+                    <span class="no-options">No matches</span>
+                  {/each}
+                </div>
+              {/if}
+            </div>
+          {/each}
         </div>
       {/if}
     </div>
@@ -781,18 +982,28 @@
   }
 
   .main-filter-row {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas: 'search chips count';
     align-items: center;
     gap: 8px 12px;
-    flex-wrap: wrap;
+  }
+
+  .count-pill { grid-area: count; white-space: nowrap; }
+  .reset-chip.reserve-space { display: none; }
+  @media (max-width: 1160px) {
+    .main-filter-row {
+      grid-template-columns: minmax(0, 1fr) auto;
+      grid-template-areas: 'search count' 'chips chips';
+    }
   }
 
   .search-input-wrap {
     position: relative;
     display: flex;
     align-items: center;
-    flex: 1;
-    min-width: min(100%, 220px);
+    grid-area: search;
+    min-width: 0;
   }
 
   .search-input-wrap > :global(.search-icon) {
@@ -802,6 +1013,7 @@
   }
 
   .search-input {
+    min-width: 0;
     width: 100%;
     height: 36px;
     padding: 0 34px 0 34px;
@@ -810,16 +1022,18 @@
     border-radius: var(--radius-md);
     color: var(--text-main);
     font-size: 12.5px;
-    transition: border-color var(--transition-fast);
+    transition: border-color 180ms ease, box-shadow 180ms ease;
   }
 
   .search-input:focus {
-    border-color: var(--accent-yellow);
+    outline: none;
+    border-color: #8ac9ee99;
+    box-shadow: 0 0 0 3px #8ac9ee16;
   }
 
   .clear-search-btn {
-    position: absolute;
-    right: 10px;
+    flex: 0 0 20px;
+    margin-left: -28px;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -832,11 +1046,21 @@
     cursor: pointer;
   }
 
+  .visual-toggle { flex: 0 0 auto; white-space: nowrap; margin-left: 6px; }
+  .search-input-wrap:has(.clear-search-btn) .visual-toggle { margin-left: 14px; }
+  .visual-toggle.active {
+    background: color-mix(in srgb, var(--accent-yellow) 13%, var(--bg-input));
+    border-color: color-mix(in srgb, var(--accent-yellow) 45%, var(--border-medium));
+    color: var(--accent-yellow);
+  }
+
   .quick-chips-row {
     display: flex;
     align-items: center;
     gap: 6px;
     flex-wrap: wrap;
+    grid-area: chips;
+    justify-content: flex-end;
   }
 
   .filter-chip {
@@ -962,12 +1186,22 @@
 
   .advanced-filter-drawer {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
     gap: 12px;
-    padding-top: 10px;
+    padding-top: 12px;
     border-top: 1px solid var(--border-subtle);
     animation: drawerFade 0.15s ease-out;
   }
+  .place-date-row, .social-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 12px;
+  }
+  .custom-select-group { min-width: 0; flex: 1 1 132px; }
+  .place-date-row .custom-select-group:first-child,
+  .social-row .custom-select-group:first-child { flex-grow: 1.5; }
+  .place-date-row .custom-select-group:nth-child(2) { flex-grow: 1.7; }
+  .place-date-row .custom-select-group:nth-last-child(2) { flex-grow: .7; }
+  .social-row .custom-select-group:last-child { flex-grow: 1.2; }
 
   @keyframes drawerFade {
     from {
@@ -1000,8 +1234,8 @@
     align-items: center;
     justify-content: space-between;
     gap: 6px;
-    height: 34px;
-    padding: 0 10px;
+    height: 40px;
+    padding: 0 12px;
     background: #09090e;
     border: 1px solid var(--border-medium);
     border-radius: var(--radius-sm);
@@ -1053,8 +1287,7 @@
     position: absolute;
     top: calc(100% + 4px);
     left: 0;
-    min-width: 200px;
-    max-width: 280px;
+    width: min(90vw, clamp(320px, 26vw, 440px));
     background: #12121a;
     border: 1px solid rgba(255, 255, 255, 0.12);
     border-radius: var(--radius-md);
@@ -1067,9 +1300,56 @@
     animation: popoverFadeIn 0.14s cubic-bezier(0.16, 1, 0.3, 1);
   }
 
-  .custom-popover-menu.max-height-scroll {
-    max-height: 260px;
+  .custom-popover-menu, .popover-menu {
+    scrollbar-gutter: stable;
+    box-sizing: border-box;
     overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .custom-popover-menu > *, .popover-menu > * { flex-shrink: 0; }
+  .custom-popover-menu { --tools-height:44px; }
+  .custom-popover-menu:has(.option-search) { scroll-padding-top:var(--tools-height); }
+  .custom-popover-menu:has(.city-group) { scroll-padding-top:calc(var(--tools-height) + 32px); }
+  .option-search {
+    height:var(--tools-height);
+    box-sizing:border-box;
+    font-size:13px;
+    color:var(--text-secondary);
+    position: sticky;
+    top: -6px;
+    z-index: 2;
+    background: #12121a;
+    padding: 10px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    border-bottom: 1px solid var(--border-medium);
+  }
+  .order {
+    display:flex; flex:none; margin-left:auto; padding:2px; gap:2px;
+    border-radius:8px; background:var(--bg-input);
+  }
+  .order button {
+    display:grid; place-items:center; width:30px; height:26px; border-radius:6px;
+    color:var(--text-secondary); cursor:pointer;
+  }
+  .order button:hover { color:var(--text-main); }
+  .order button[aria-pressed=true] { color:#9cdbff; background:#38bdf823; }
+  .order button:focus-visible { outline:2px solid #90d5fa; outline-offset:-2px; }
+  .option-search input {
+    min-width:0;
+    width: 100%;
+    background: transparent;
+    color: white;
+    border: 0;
+    font-size: 14px;
+    outline: none;
+  }
+  .option-search:focus-within { border-color: #38bdf8; }
+  .no-options { padding: 14px; color: var(--text-muted); }
+  .custom-popover-menu .popover-item, .popover-menu .popover-item {
+    min-height: 38px;
+    font-size: 13px;
   }
 
   @keyframes popoverFadeIn {
@@ -1138,6 +1418,9 @@
   }
 
   .item-count-badge {
+    flex: none;
+    margin-left: auto;
+    font-variant-numeric: tabular-nums;
     font-size: 10.5px;
     font-weight: 600;
     color: var(--text-muted);
@@ -1146,7 +1429,13 @@
     border-radius: var(--radius-full);
   }
 
+  .city-group { display:flex; flex-direction:column; gap:2px; }
   .popover-group-header {
+    position:sticky;
+    top:calc(var(--tools-height) - 6px);
+    z-index:1;
+    background:#191921;
+    box-shadow:0 1px var(--border-subtle);
     display: flex;
     align-items: center;
     gap: 6px;
@@ -1221,7 +1510,7 @@
     top: calc(100% + 6px);
     left: 0;
     z-index: 100;
-    min-width: 170px;
+    width: min(90vw, clamp(260px, 20vw, 340px));
     background: #14141e;
     border: 1px solid var(--border-medium);
     border-radius: 10px;
@@ -1292,4 +1581,19 @@
     color: #ffe600;
     background: rgba(255, 230, 0, 0.2);
   }
+  .popover-item.multi-option { justify-content: flex-start; padding-block: 8px; }
+  .choice-mark {
+    display: grid;
+    place-items: center;
+    width: 15px;
+    height: 15px;
+    flex: none;
+    border-radius: 4px;
+    border: 1px solid var(--border-medium);
+  }
+  .active .choice-mark { color: #09111a; background: #81d2ff; border-color: transparent; }
+  .clear-one { display:flex; align-items:center; gap:4px; position:absolute; right:0; top:-3px; color:#97d9ff; cursor:pointer; font-size:11px; padding:2px }
+  .clear-one:hover { color:white }
+  .custom-select-label { min-height:16px }
+
 </style>

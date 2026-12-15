@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Skeleton from './Skeleton.svelte';
   import NavigationState from '$components/NavigationState.svelte';
   import type { MonthCount } from '$lib/types';
   import Calendar from 'lucide-svelte/icons/calendar';
@@ -21,6 +22,9 @@
   export let selectedCount: number = 0;
   export let accentColor: 'yellow' | 'purple' = 'yellow';
   export let title: string = 'Date Range & Timeline';
+  export let loading = false;
+  export let reserveTimeline = false;
+  export let activity = false;
 
   $: isPurple = accentColor === 'purple';
   $: activeColor = isPurple ? '#c084fc' : '#ffe600';
@@ -45,14 +49,15 @@
   $: normalizedMinDate = minDate ? minDate.slice(0, 10) : '';
   $: normalizedMaxDate = maxDate ? maxDate.slice(0, 10) : '';
 
-  // Month date range helper
-  function isMonthInRange(monthStr: string): boolean {
-    if (!startDate && !endDate) return true;
-    const mStart = `${monthStr}-01`;
-    const mEnd = `${monthStr}-31`;
-    if (startDate && mEnd < startDate) return false;
-    if (endDate && mStart > endDate) return false;
-    return true;
+  const MS_PER_DAY = 86_400_000;
+
+  function monthEnd(month: string): string {
+    const [year, number] = month.split('-').map(Number);
+    return new Date(Date.UTC(year, number, 0)).toISOString().slice(0, 10);
+  }
+
+  function clipRange(start: string, end: string, min: string, max: string): [string, string] {
+    return [min && start < min ? min : start, max && end > max ? max : end];
   }
 
   // Precise day-level memory count calculator that dynamically updates with slider dragging
@@ -68,11 +73,8 @@
     if (minD && maxD && start <= minD && end >= maxD) return total;
     if (hist.length === 0) return total;
 
-    const sDate = start ? new Date(start) : (minD ? new Date(minD) : new Date(`${hist[0].month}-01`));
-    const eDate = end ? new Date(end) : (maxD ? new Date(maxD) : new Date());
-
-    const sTime = sDate.getTime();
-    const eTime = eDate.getTime();
+    const sTime = Date.parse(start || minD || `${hist[0].month}-01`);
+    const eTime = Date.parse(end || maxD || monthEnd(hist[hist.length - 1].month));
 
     if (isNaN(sTime) || isNaN(eTime) || sTime > eTime) {
       return total;
@@ -81,14 +83,10 @@
     let calculated = 0;
 
     for (const h of hist) {
-      const parts = h.month.split('-');
-      if (parts.length < 2) continue;
-      const y = parseInt(parts[0], 10);
-      const m = parseInt(parts[1], 10);
-      const totalDays = new Date(y, m, 0).getDate();
-
-      const mStart = new Date(y, m - 1, 1).getTime();
-      const mEnd = new Date(y, m - 1, totalDays).getTime();
+      const [first, last] = clipRange(`${h.month}-01`, monthEnd(h.month), minD, maxD);
+      const mStart = Date.parse(first);
+      const mEnd = Date.parse(last);
+      if (mEnd < mStart) continue;
 
       // Check overlap
       if (eTime < mStart || sTime > mEnd) {
@@ -106,8 +104,8 @@
       const overlapStart = Math.max(sTime, mStart);
       const overlapEnd = Math.min(eTime, mEnd);
 
-      const msPerDay = 1000 * 60 * 60 * 24;
-      const overlapDays = Math.max(1, Math.round((overlapEnd - overlapStart) / msPerDay) + 1);
+      const overlapDays = (overlapEnd - overlapStart) / MS_PER_DAY + 1;
+      const totalDays = (mEnd - mStart) / MS_PER_DAY + 1;
       const fraction = Math.min(1, overlapDays / totalDays);
       calculated += Math.round(fraction * h.count);
     }
@@ -134,6 +132,8 @@
     month: string;
     label: string;
     isFirstOfYear: boolean;
+    first: string;
+    last: string;
   }
 
   const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -169,24 +169,28 @@
     }
   }
 
-  $: points = (() => {
-    const n = histogram.length;
-    if (n === 0) return [];
-    return histogram.map((h, i) => {
-      const x = n === 1 ? svgWidth / 2 : PAD_X + (i / (n - 1)) * chartWidth;
-      const normalized = Math.max(h.count / maxCount, 0.04);
-      const y = SVG_H - PAD_BOTTOM - normalized * CHART_H;
-      const isFirstOfYear = h.month.endsWith('-01');
-      return {
-        x,
-        y,
-        count: h.count,
-        month: h.month,
-        label: formatMonthShort(h.month),
-        isFirstOfYear,
-      };
-    });
-  })();
+  $: domainStart = normalizedMinDate || (histogram.length ? `${histogram[0].month}-01` : '');
+  $: domainEnd = normalizedMaxDate || (histogram.length ? monthEnd(histogram[histogram.length - 1].month) : '');
+  $: firstTime = Date.parse(domainStart);
+  $: lastTime = Date.parse(domainEnd);
+
+  $: points = histogram.flatMap((h) => {
+    const [first, last] = clipRange(`${h.month}-01`, monthEnd(h.month), domainStart, domainEnd);
+    if (last < first) return [];
+    const x = timeToX((Date.parse(first) + Date.parse(last)) / 2, firstTime, lastTime, chartWidth);
+    const normalized = Math.max(h.count / maxCount, 0.04);
+    const y = SVG_H - PAD_BOTTOM - normalized * CHART_H;
+    return [{
+      x,
+      y,
+      count: h.count,
+      month: h.month,
+      label: formatMonthShort(h.month),
+      isFirstOfYear: h.month.endsWith('-01'),
+      first,
+      last,
+    }];
+  });
 
   // Generate smooth cubic bezier SVG path from points
   function buildSmoothPath(pts: Point[]): { pathStr: string; areaStr: string } {
@@ -245,56 +249,27 @@
 
   // ─── Date / Coordinate Conversion Helpers ─────────────────────────────────────
 
-  function dateToX(dateStr: string, plotPoints: Point[], width: number, months: MonthCount[]): number {
-    if (!dateStr || plotPoints.length === 0) return PAD_X;
-    if (plotPoints.length === 1) return plotPoints[0].x;
-
-    const firstMonth = months[0].month;
-    const lastMonth = months[months.length - 1].month;
-
-    const minT = new Date(`${firstMonth}-01`).getTime();
-    const lastParts = lastMonth.split('-');
-    const lastY = parseInt(lastParts[0], 10);
-    const lastM = parseInt(lastParts[1], 10);
-    const lastDay = new Date(lastY, lastM, 0).getDate();
-    const maxT = new Date(`${lastMonth}-${lastDay}`).getTime();
-
-    const curT = new Date(dateStr).getTime();
-    if (isNaN(curT)) return PAD_X;
-
-    const ratio = Math.max(0, Math.min(1, (curT - minT) / (maxT - minT || 1)));
+  function timeToX(time: number, min: number, max: number, width: number): number {
+    if (!Number.isFinite(time) || !Number.isFinite(min) || !Number.isFinite(max)) return PAD_X;
+    const ratio = max === min ? 0.5 : Math.max(0, Math.min(1, (time - min) / (max - min)));
     return PAD_X + ratio * width;
   }
 
   function xToDate(x: number): string {
-    if (points.length === 0) return '';
+    if (!domainStart || !domainEnd) return '';
     const ratio = Math.max(0, Math.min(1, (x - PAD_X) / (chartWidth || 1)));
 
-    const firstMonth = histogram[0].month;
-    const lastMonth = histogram[histogram.length - 1].month;
-
-    const minT = new Date(`${firstMonth}-01`).getTime();
-    const lastParts = lastMonth.split('-');
-    const lastY = parseInt(lastParts[0], 10);
-    const lastM = parseInt(lastParts[1], 10);
-    const lastDay = new Date(lastY, lastM, 0).getDate();
-    const maxT = new Date(`${lastMonth}-${lastDay}`).getTime();
-
-    const targetT = minT + ratio * (maxT - minT);
-    const targetDate = new Date(targetT);
-    return formatDate(targetDate);
+    const days = Math.round(ratio * (lastTime - firstTime) / MS_PER_DAY);
+    return formatDate(new Date(firstTime + days * MS_PER_DAY));
   }
 
   function formatDate(d: Date): string {
-    const year = d.getFullYear();
-    const month = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${year}-${month}-${day}`;
+    return d.toISOString().slice(0, 10);
   }
 
   // Active selection box coordinates
-  $: selStartX = startDate ? dateToX(startDate, points, chartWidth, histogram) : PAD_X;
-  $: selEndX = endDate ? dateToX(endDate, points, chartWidth, histogram) : PAD_X + chartWidth;
+  $: selStartX = startDate ? timeToX(Date.parse(startDate), firstTime, lastTime, chartWidth) : PAD_X;
+  $: selEndX = endDate ? timeToX(Date.parse(endDate), firstTime, lastTime, chartWidth) : PAD_X + chartWidth;
   $: boxLeft = Math.min(selStartX, selEndX);
   $: boxRight = Math.max(selStartX, selEndX);
   $: boxWidth = Math.max(boxRight - boxLeft, 2);
@@ -406,12 +381,8 @@
   }
 
   function handlePointClick(p: Point) {
-    startDate = `${p.month}-01`;
-    const parts = p.month.split('-');
-    const y = parseInt(parts[0], 10);
-    const m = parseInt(parts[1], 10);
-    const lastDay = new Date(y, m, 0).getDate();
-    endDate = `${p.month}-${String(lastDay).padStart(2, '0')}`;
+    startDate = p.first;
+    endDate = p.last;
   }
 
   // ─── Available Years & Months Computation ───────────────────────────────────
@@ -437,29 +408,23 @@
   }));
 
   function setYearRecap(year: string) {
-    startDate = `${year}-01-01`;
-    endDate = `${year}-12-31`;
+    [startDate, endDate] = clipRange(`${year}-01-01`, `${year}-12-31`, domainStart, domainEnd);
     closePopovers();
   }
 
   function setMonthPreset(monthStr: string) {
     if (!monthStr) return;
-    startDate = `${monthStr}-01`;
-    const parts = monthStr.split('-');
-    const y = parseInt(parts[0], 10);
-    const m = parseInt(parts[1], 10);
-    const lastDay = new Date(y, m, 0).getDate();
-    endDate = `${monthStr}-${String(lastDay).padStart(2, '0')}`;
+    [startDate, endDate] = clipRange(`${monthStr}-01`, monthEnd(monthStr), domainStart, domainEnd);
     closePopovers();
   }
 
   function setPreset(preset: 'all' | '30d' | '6m' | '1y') {
     if (!normalizedMaxDate && histogram.length === 0) return;
-    const reference = normalizedMaxDate ? new Date(normalizedMaxDate) : new Date();
+    const reference = new Date(domainEnd);
 
     if (preset === 'all') {
-      startDate = normalizedMinDate || (histogram.length > 0 ? `${histogram[0].month}-01` : '');
-      endDate = normalizedMaxDate || (histogram.length > 0 ? `${histogram[histogram.length - 1].month}-28` : '');
+      startDate = '';
+      endDate = '';
       closePopovers();
       return;
     }
@@ -468,15 +433,14 @@
     const start = new Date(reference);
 
     if (preset === '30d') {
-      start.setDate(end.getDate() - 30);
+      start.setUTCDate(end.getUTCDate() - 30);
     } else if (preset === '6m') {
-      start.setMonth(end.getMonth() - 6);
+      start.setUTCMonth(end.getUTCMonth() - 6);
     } else if (preset === '1y') {
-      start.setFullYear(end.getFullYear() - 1);
+      start.setUTCFullYear(end.getUTCFullYear() - 1);
     }
 
-    startDate = formatDate(start);
-    endDate = formatDate(end);
+    [startDate, endDate] = clipRange(formatDate(start), formatDate(end), domainStart, domainEnd);
     closePopovers();
   }
 
@@ -485,18 +449,16 @@
   // Determine active preset reactively
   $: activePreset = (() => {
     if (!startDate && !endDate) return 'all';
-    if (startDate === normalizedMinDate && endDate === normalizedMaxDate) return 'all';
+    if (startDate === domainStart && endDate === domainEnd) return 'all';
     for (const y of availableYears) {
-      if (startDate === `${y}-01-01` && (endDate === `${y}-12-31` || (normalizedMaxDate && normalizedMaxDate.startsWith(y) && endDate === normalizedMaxDate))) {
+      const [first, last] = clipRange(`${y}-01-01`, `${y}-12-31`, domainStart, domainEnd);
+      if (startDate === first && endDate === last) {
         return `year-${y}`;
       }
     }
     for (const m of availableMonths) {
-      const parts = m.month.split('-');
-      const y = parseInt(parts[0], 10);
-      const mNum = parseInt(parts[1], 10);
-      const lastDay = new Date(y, mNum, 0).getDate();
-      if (startDate === `${m.month}-01` && endDate === `${m.month}-${String(lastDay).padStart(2, '0')}`) {
+      const [first, last] = clipRange(`${m.month}-01`, monthEnd(m.month), domainStart, domainEnd);
+      if (startDate === first && endDate === last) {
         return `month-${m.month}`;
       }
     }
@@ -517,6 +479,7 @@
   let activeCalendarPicker: 'start' | 'end' | null = null;
   let calViewYear = 2024;
   let calViewMonth = 0; // 0..11
+  $: calendarMonth = `${calViewYear}-${String(calViewMonth + 1).padStart(2, '0')}`;
 
   function closePopovers() {
     showMonthDropdown = false;
@@ -526,7 +489,7 @@
   function openCalendar(target: 'start' | 'end') {
     showMonthDropdown = false;
     activeCalendarPicker = target;
-    const initialDateStr = target === 'start' ? startDate : endDate;
+    const initialDateStr = target === 'start' ? startDate || domainStart : endDate || domainEnd;
     if (initialDateStr) {
       const [y, m] = initialDateStr.split('-').map((v) => parseInt(v, 10));
       calViewYear = y;
@@ -667,22 +630,24 @@
   on:click={handleDocumentClick}
 />
 
-<div class="range-picker card" class:theme-purple={isPurple}>
+<div class="range-picker card" class:activity class:theme-purple={isPurple} class:reserved-timeline={reserveTimeline}>
   <!-- Header Bar -->
   <div class="header">
     <div class="title-group">
       <Activity size={16} class={isPurple ? 'text-purple-400' : 'text-amber-400'} />
       <span class="title-sm font-semibold">{title}</span>
-      {#if totalCount > 0}
-        <span class="badge {isFiltered ? (isPurple ? 'badge-purple' : 'badge-yellow') : 'badge-neutral'} tabular-nums">
+      {#if loading}
+        <span class="range-count-placeholder"><Skeleton height="22px" /></span>
+      {:else if totalCount > 0}
+        <span class="range-count badge {isFiltered ? (isPurple ? 'badge-purple' : 'badge-yellow') : 'badge-neutral'} tabular-nums">
           <Sparkles size={11} />
-          {selectedCount} of {totalCount} Memories ({Math.round((selectedCount / totalCount) * 100 || 100)}%)
+          <span>{selectedCount} of {totalCount} memories ({Math.round((selectedCount / totalCount) * 100)}%)</span>
         </span>
       {/if}
     </div>
 
     <!-- Quick Presets Pills (Relative & Year Recaps) -->
-    <div class="presets-row-wrap">
+    <div class="presets-row-wrap" inert={loading || (reserveTimeline && !domainStart)}>
       <div class="presets">
         <button
           type="button"
@@ -690,19 +655,19 @@
           class:active={!isFiltered || activePreset === 'all'}
           on:click={() => setPreset('all')}
         >
-          All Time
+          All dates
         </button>
 
         {#each availableYears as yr}
           <button
             type="button"
-            class="preset-btn preset-recap"
+            class="preset-btn" class:preset-recap={!activity}
             class:active={activePreset === `year-${yr}`}
             on:click={() => setYearRecap(yr)}
-            title="Lock date range to entire {yr} calendar year"
+            title="Select available dates in {yr}"
           >
-            <Sparkles size={10} />
-            <span>{yr} Recap</span>
+            {#if !activity}<Sparkles size={10} />{/if}
+            <span>{yr}{activity ? '' : ' Recap'}</span>
           </button>
         {/each}
 
@@ -745,7 +710,9 @@
       </div>
 
       <!-- Custom Styled Month Quick Selector Popover -->
-      {#if availableMonths.length > 0}
+      {#if loading}
+        <Skeleton width="min(30%, 132px)" height="27px" />
+      {:else if !activity && availableMonths.length > 0}
         <div class="month-selector-group">
           <div class="month-select-wrapper">
             <button
@@ -813,7 +780,31 @@
   </div>
 
   <!-- Continuous Smooth Curve Timeline -->
-  {#if histogram.length > 0}
+  {#if activity}
+    <div class="activity-months" aria-label="Interaction months">
+      {#each histogram.slice().reverse() as m}
+        <button class:active={activePreset === 'month-' + m.month} on:click={() => setMonthPreset(m.month)}
+          title={formatMonthFull(m.month) + ' · ' + m.count + ' interactions'}>
+          {formatMonthFull(m.month)} <b>{m.count.toLocaleString()}</b>
+        </button>
+      {/each}
+    </div>
+  {:else if loading || (reserveTimeline && !histogram.length)}
+    <div class="timeline-interactive-area">
+      <div class="timeline-hint-row">
+        {#if loading}
+          <Skeleton width="min(65%, 260px)" />
+        {/if}
+      </div>
+      <div class="svg-canvas-container timeline-placeholder">
+        {#if loading}
+          <Skeleton width="94%" height="82%" />
+        {:else}
+          <span>No dates to display</span>
+        {/if}
+      </div>
+    </div>
+  {:else if histogram.length > 0}
     <div class="timeline-interactive-area">
       <!-- Concise Hover Status & Guidance Bar -->
       <div class="timeline-hint-row">
@@ -989,7 +980,7 @@
 
           <!-- 5. Month Markers & Baseline Labels -->
           {#each points as p, i}
-            {@const inRange = isMonthInRange(p.month)}
+            {@const inRange = (!startDate || p.last >= startDate) && (!endDate || p.first <= endDate)}
 
             <line
               x1={p.x}
@@ -1045,7 +1036,7 @@
   {/if}
 
   <!-- Dual Interactive Native-Feeling Calendar Inputs -->
-  <div class="calendar-inputs-row">
+  <div class="calendar-inputs-row" inert={loading || (reserveTimeline && !domainStart)}>
     <!-- From Date Trigger Card -->
     <div class="cal-input-container">
       <span class="input-label-row">
@@ -1060,7 +1051,7 @@
       >
         <div class="trigger-left">
           <span class="cal-badge">FROM</span>
-          <span class="trigger-date-text">{startDate ? formatDisplayDate(startDate) : 'Choose start date...'}</span>
+          <span class="trigger-date-text">{formatDisplayDate(startDate || domainStart) || 'Choose start date...'}</span>
         </div>
         <div class="trigger-right">
           <Calendar size={14} class={isPurple ? 'text-purple-400' : 'text-amber-400'} />
@@ -1082,7 +1073,7 @@
       >
         <div class="trigger-left">
           <span class="cal-badge cal-badge-to">TO</span>
-          <span class="trigger-date-text">{endDate ? formatDisplayDate(endDate) : 'Choose end date...'}</span>
+          <span class="trigger-date-text">{formatDisplayDate(endDate || domainEnd) || 'Choose end date...'}</span>
         </div>
         <div class="trigger-right">
           <Calendar size={14} class={isPurple ? 'text-purple-400' : 'text-amber-400'} />
@@ -1130,13 +1121,13 @@
 
         <!-- Month Navigation Bar -->
         <div class="cal-month-nav-row">
-          <button type="button" class="cal-nav-btn" on:click={prevCalMonth} title="Previous Month">
+          <button type="button" class="cal-nav-btn" on:click={prevCalMonth} title="Previous Month" disabled={Boolean(domainStart && calendarMonth <= domainStart.slice(0, 7))}>
             <ChevronLeft size={16} />
           </button>
           <span class="cal-month-heading tabular-nums font-bold">
             {FULL_MONTH_NAMES[calViewMonth]} {calViewYear}
           </span>
-          <button type="button" class="cal-nav-btn" on:click={nextCalMonth} title="Next Month">
+          <button type="button" class="cal-nav-btn" on:click={nextCalMonth} title="Next Month" disabled={Boolean(domainEnd && calendarMonth >= domainEnd.slice(0, 7))}>
             <ChevronRight size={16} />
           </button>
         </div>
@@ -1155,20 +1146,22 @@
         <!-- Calendar Days Grid -->
         <div class="cal-grid">
           {#each calDays as cell}
-            <button
-              type="button"
-              class="cal-day-cell tabular-nums"
-              class:other-month={!cell.isCurrentMonth}
-              class:in-range={cell.isInRange}
-              class:is-start={cell.isStart}
-              class:is-end={cell.isEnd}
-              class:is-disabled={cell.isDisabled}
-              disabled={cell.isDisabled}
-              on:click={() => handleSelectCalDay(cell)}
-              title={cell.dateStr}
-            >
-              <span>{cell.dayNum}</span>
-            </button>
+            {#if cell.isDisabled}
+              <span aria-hidden="true"></span>
+            {:else}
+              <button
+                type="button"
+                class="cal-day-cell tabular-nums"
+                class:other-month={!cell.isCurrentMonth}
+                class:in-range={cell.isInRange}
+                class:is-start={cell.isStart}
+                class:is-end={cell.isEnd}
+                on:click={() => handleSelectCalDay(cell)}
+                title={cell.dateStr}
+              >
+                <span>{cell.dayNum}</span>
+              </button>
+            {/if}
           {/each}
         </div>
 
@@ -1206,6 +1199,20 @@
 </div>
 
 <style>
+  .activity .calendar-matrix-popover {
+    position:static; grid-column:1/-1; justify-self:center; transform:none; animation:none;
+    width:min(100%,340px); border-color:#7dd3fc66; box-shadow:none;
+  }
+  .activity :global(.text-amber-400), .activity .cal-badge { color:#9adaff; }
+  .activity .cal-badge { border-color:#9adaff44; background:#9adaff14; }
+  .activity .custom-picker-trigger:is(:hover,.active) { border-color:#9adaff; box-shadow:0 0 0 2px #9adaff20; }
+  .activity .presets { flex-wrap:wrap; }
+  .activity .preset-btn.active { background:#9adaff; color:#102130; border-color:#9adaff; }
+  .activity-months { display:grid; grid-template-columns:repeat(auto-fit,minmax(142px,1fr)); gap:6px; max-height:145px; overflow:auto; padding:4px; scrollbar-color:#7896aa transparent; }
+  .activity-months button { font:500 12px var(--font-ui); background:var(--bg-input); color:var(--text-secondary); border:1px solid var(--border-medium); border-radius:8px; padding:10px; display:flex; align-items:center; justify-content:space-between; gap:6px; cursor:pointer; }
+  .activity-months b { color:#a1dfff; }
+  .activity-months button:hover, .activity-months .active { border-color:#8ed7ff; background:#80ccee20; color:white; }
+
   .range-picker {
     display: flex;
     flex-direction: column;
@@ -1232,6 +1239,48 @@
     align-items: center;
     flex-wrap: wrap;
     gap: 8px;
+  }
+
+  .reserved-timeline .header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .reserved-timeline .title-group {
+    min-block-size: 23px;
+  }
+
+  .reserved-timeline .title-group .title-sm { flex: 1 0 auto; }
+
+  .range-count {
+    max-inline-size: 100%;
+    padding-inline: 10px;
+    white-space: normal;
+  }
+
+  .range-count :global(svg) { flex: none; }
+  .range-count-placeholder { inline-size: 172px; max-inline-size: 100%; }
+
+  .reserved-timeline .presets-row-wrap {
+    flex-wrap: nowrap;
+    min-block-size: 32px;
+  }
+
+  .reserved-timeline .presets {
+    flex-wrap: nowrap;
+    min-inline-size: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .reserved-timeline .presets :is(.preset-btn, .reset-btn) { flex: none; }
+  .reserved-timeline .month-selector-group { flex: none; }
+
+  .timeline-placeholder {
+    display: grid;
+    place-items: center;
+    color: var(--text-secondary);
+    font-size: var(--text-xs);
   }
 
   .presets-row-wrap {
@@ -1665,9 +1714,14 @@
     transition: all var(--transition-fast);
   }
 
-  .cal-nav-btn:hover {
+  .cal-nav-btn:hover:not(:disabled) {
     background: #20202c;
     color: #ffffff;
+  }
+
+  .cal-nav-btn:disabled {
+    opacity: 0.35;
+    cursor: default;
   }
 
   .cal-month-heading {
@@ -1755,11 +1809,6 @@
 
   .cal-day-cell.is-start.is-end {
     border-radius: 4px !important;
-  }
-
-  .cal-day-cell.is-disabled {
-    opacity: 0.2;
-    cursor: not-allowed;
   }
 
   .cal-popover-footer {

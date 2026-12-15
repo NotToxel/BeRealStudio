@@ -79,6 +79,7 @@ BeReal Studio is engineered with native Rust algorithms to minimize dependencies
 - Browse your archive as photo cards, a monthly calendar, or a continuous feed.
 - Swap the two cameras, move the selfie inset, and play behind-the-scenes clips.
 - Search by caption, date, or place; filter by media type and location.
+- Turn on **Visual search** beside the Memories search field. Try `dogs in London in summer`, `computer screen in 2024`, or `blue in December`. The grid, calendar and map share the same results and filters. Setup downloads the [CLIP models](https://huggingface.co/Xenova/clip-vit-base-patch32) once and can be paused. Windows can use the GPU through DirectML, with a CPU fallback. Photos and queries stay on your device.
 - Save one memory as a combined photo or video, an individual camera view, or a motion photo.
 
 ---
