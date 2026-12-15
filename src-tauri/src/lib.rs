@@ -3,6 +3,7 @@ pub mod pipeline;
 pub mod recapper;
 pub mod state;
 mod job_output;
+mod photo_search;
 
 use state::AppState;
 use tauri::Manager;
@@ -32,6 +33,10 @@ pub fn run() {
             commands::photos::orientation_model_status,
             commands::photos::download_orientation_model,
             commands::photos::render_photo_preview,
+            commands::photo_search::prepare_photo_search,
+            commands::photo_search::photo_search_status,
+            commands::photo_search::cancel_photo_search_index,
+            commands::photo_search::search_photo_content,
             commands::archive::scan_archive,
             commands::archive::extract_zip,
             commands::explorer::load_explorer_memories,

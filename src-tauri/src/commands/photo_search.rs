@@ -1,0 +1,745 @@
+use anyhow::{ensure, Result};
+use rayon::prelude::*;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{HashMap, VecDeque},
+    fs::{self, OpenOptions},
+    io::Write,
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, RwLock,
+    },
+    time::{Duration, Instant},
+};
+use tauri::{ipc::Channel, AppHandle, Manager};
+
+use crate::photo_search::{
+    self, Embedding, Palette, PhotoCache, PhotoFile, TextEncoder, VisionEncoder, COLOR_COUNT,
+    GPU_MODEL_FILE, MODEL_FILES, MODEL_VERSION,
+};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchMemory {
+    id: String,
+    primary_path: Option<PathBuf>,
+    secondary_path: Option<PathBuf>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(tag = "stage", rename_all = "camelCase")]
+pub enum SearchProgress {
+    Downloading {
+        completed: u64,
+        total: u64,
+    },
+    Indexing {
+        completed: usize,
+        total: usize,
+        indexed: usize,
+        device: Option<&'static str>,
+    },
+}
+
+#[derive(Serialize)]
+pub struct IndexSummary {
+    indexed: usize,
+    skipped: usize,
+    canceled: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetupStatus {
+    downloaded: u64,
+    total: u64,
+    saved_index: bool,
+    completed_index: bool,
+    base_ready: bool,
+}
+
+struct IndexedMemory {
+    id: String,
+    views: [Option<usize>; 2],
+    colors: Palette,
+}
+
+#[derive(Default)]
+struct ArchiveIndex {
+    views: Vec<Embedding>,
+    memories: Vec<IndexedMemory>,
+}
+
+struct IndexJob {
+    id: String,
+    canceled: AtomicBool,
+}
+
+static ACTIVE_JOB: Mutex<Option<Arc<IndexJob>>> = Mutex::new(None);
+static READY_INDEX: Mutex<Option<(String, Arc<RwLock<ArchiveIndex>>)>> = Mutex::new(None);
+static VERIFIED_MODELS: Mutex<Option<(PathBuf, bool)>> = Mutex::new(None);
+static WARM_GPU: Mutex<Option<VisionEncoder>> = Mutex::new(None);
+static TEXT_SEARCH: Mutex<TextSearch> = Mutex::new(TextSearch {
+    encoder: None,
+    recent: VecDeque::new(),
+});
+
+struct RunningJob;
+
+impl Drop for RunningJob {
+    fn drop(&mut self) {
+        if let Ok(mut active) = ACTIVE_JOB.lock() {
+            *active = None;
+        }
+    }
+}
+
+fn search_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_data_dir()
+        .map(|path| path.join("photo-search").join(MODEL_VERSION))
+        .map_err(|error| error.to_string())
+}
+
+fn cache_path(dir: &Path, archive_key: &str) -> PathBuf {
+    let key = format!("{:x}", Sha256::digest(archive_key.as_bytes()));
+    dir.join("archive-index").join(key).with_extension("bin")
+}
+
+fn length(path: &Path) -> u64 {
+    fs::metadata(path).map_or(0, |file| file.len())
+}
+
+#[tauri::command]
+pub async fn photo_search_status(
+    app: AppHandle,
+    archive_key: String,
+) -> Result<SetupStatus, String> {
+    let dir = search_dir(&app)?;
+    let index = cache_path(&dir, &archive_key);
+    let gpu = photo_search::gpu_supported();
+    let files = MODEL_FILES.iter().chain(gpu.then_some(&GPU_MODEL_FILE));
+    let downloaded = files
+        .clone()
+        .map(|file| {
+            if length(&dir.join(file.name)) == file.bytes {
+                file.bytes
+            } else {
+                length(&dir.join(format!("{}.part", file.name))).min(file.bytes.saturating_sub(1))
+            }
+        })
+        .sum();
+    Ok(SetupStatus {
+        downloaded,
+        total: files.map(|file| file.bytes).sum(),
+        base_ready: MODEL_FILES
+            .iter()
+            .all(|file| length(&dir.join(file.name)) == file.bytes),
+        saved_index: length(&index) > 0,
+        completed_index: index.with_extension("ready").is_file(),
+    })
+}
+
+async fn install_models(
+    dir: &Path,
+    progress: &Channel<SearchProgress>,
+    job: &IndexJob,
+    gpu: bool,
+) -> Result<()> {
+    let files = MODEL_FILES.iter().chain(gpu.then_some(&GPU_MODEL_FILE));
+    let valid_in_process = VERIFIED_MODELS.lock().ok().is_some_and(|verified| {
+        verified
+            .as_ref()
+            .is_some_and(|(path, has_gpu)| path == dir && (!gpu || *has_gpu))
+    });
+    if valid_in_process
+        && files
+            .clone()
+            .all(|file| length(&dir.join(file.name)) == file.bytes)
+    {
+        return Ok(());
+    }
+    fs::create_dir_all(dir)?;
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(15))
+        .read_timeout(Duration::from_secs(15))
+        .build()?;
+    let total = files.clone().map(|file| file.bytes).sum();
+    let mut completed = 0;
+    for file in files {
+        if job.canceled.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        let destination = dir.join(file.name);
+        let valid = tauri::async_runtime::spawn_blocking({
+            let destination = destination.clone();
+            move || file.verify(&destination).is_ok()
+        })
+        .await?;
+        if !valid {
+            let part = dir.join(format!("{}.part", file.name));
+            let mut offset = length(&part);
+            if offset != file.bytes {
+                if offset > file.bytes {
+                    offset = 0;
+                }
+                let _ = progress.send(SearchProgress::Downloading {
+                    completed: completed + offset,
+                    total,
+                });
+                let mut response = if offset > 0 {
+                    client
+                        .get(file.url())
+                        .header(reqwest::header::RANGE, format!("bytes={offset}-"))
+                        .send()
+                        .await?
+                } else {
+                    client.get(file.url()).send().await?
+                };
+                if offset > 0 {
+                    let expected = format!("bytes {offset}-{}/{}", file.bytes - 1, file.bytes);
+                    let can_resume = response.status() == reqwest::StatusCode::PARTIAL_CONTENT
+                        && response
+                            .headers()
+                            .get(reqwest::header::CONTENT_RANGE)
+                            .and_then(|value| value.to_str().ok())
+                            == Some(expected.as_str());
+                    if !can_resume {
+                        offset = 0;
+                        if response.status() != reqwest::StatusCode::OK {
+                            response = client.get(file.url()).send().await?;
+                        }
+                    }
+                }
+                let mut response = response.error_for_status()?;
+                let mut output = OpenOptions::new()
+                    .create(true)
+                    .write(true)
+                    .append(offset > 0)
+                    .truncate(offset == 0)
+                    .open(&part)?;
+                let mut reported = offset;
+                while !job.canceled.load(Ordering::Relaxed) {
+                    let Some(chunk) = response.chunk().await? else {
+                        break;
+                    };
+                    offset += chunk.len() as u64;
+                    ensure!(
+                        offset <= file.bytes,
+                        "Model download exceeded its expected size"
+                    );
+                    output.write_all(&chunk)?;
+                    if offset - reported >= 512 * 1024 {
+                        let _ = progress.send(SearchProgress::Downloading {
+                            completed: completed + offset,
+                            total,
+                        });
+                        reported = offset;
+                    }
+                }
+            }
+            if job.canceled.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            if offset < file.bytes {
+                anyhow::bail!("The model download was interrupted. Resume to continue.");
+            }
+            let verified = tauri::async_runtime::spawn_blocking({
+                let part = part.clone();
+                move || file.verify(&part)
+            })
+            .await?;
+            if let Err(error) = verified {
+                let _ = fs::remove_file(&part);
+                return Err(error);
+            }
+            if destination.is_file() {
+                fs::remove_file(&destination)?;
+            }
+            fs::rename(&part, destination)?;
+            let _ = progress.send(SearchProgress::Downloading {
+                completed: completed + file.bytes,
+                total,
+            });
+        }
+        completed += file.bytes;
+    }
+    if let Ok(mut verified) = VERIFIED_MODELS.lock() {
+        *verified = Some((dir.to_path_buf(), gpu));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn cancel_photo_search_index(id: String) {
+    if let Ok(active) = ACTIVE_JOB.lock() {
+        if let Some(job) = active.as_ref().filter(|job| job.id == id) {
+            job.canceled.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn prepare_photo_search(
+    app: AppHandle,
+    id: String,
+    archive_key: String,
+    memories: Vec<SearchMemory>,
+    on_progress: Channel<SearchProgress>,
+    allow_gpu_download: Option<bool>,
+) -> Result<IndexSummary, String> {
+    let dir = search_dir(&app)?;
+    let job = Arc::new(IndexJob {
+        id,
+        canceled: AtomicBool::new(false),
+    });
+    {
+        let mut active = ACTIVE_JOB.lock().map_err(|e| e.to_string())?;
+        if active.is_some() {
+            return Err("Photo indexing is still finishing. Try again in a moment.".into());
+        }
+        *active = Some(job.clone());
+    }
+    let guard = RunningJob;
+    let mut gpu = photo_search::gpu_supported()
+        && (allow_gpu_download.unwrap_or(true) || dir.join(GPU_MODEL_FILE.name).is_file());
+    let mut installed = install_models(&dir, &on_progress, &job, gpu).await;
+    if gpu && installed.is_err() && !job.canceled.load(Ordering::Relaxed) {
+        log::warn!("GPU model setup failed; trying the CPU model");
+        gpu = false;
+        installed = install_models(&dir, &on_progress, &job, false).await;
+    }
+    if job.canceled.load(Ordering::Relaxed) {
+        return Ok(IndexSummary {
+            indexed: 0,
+            skipped: 0,
+            canceled: true,
+        });
+    }
+    installed.map_err(|e| format!("Model setup failed: {e:#}"))?;
+
+    // Warm the text encoder while vision indexing gets the first memories ready.
+    let text_dir = dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Ok(mut text) = TEXT_SEARCH.lock() {
+            let _ = text.encoder(&text_dir);
+        }
+    });
+    let cache = cache_path(&dir, &archive_key);
+    let index = Arc::new(RwLock::new(ArchiveIndex::default()));
+    *READY_INDEX.lock().map_err(|e| e.to_string())? = Some((job.id.clone(), index.clone()));
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = guard;
+        build_index(&dir, &cache, memories, &on_progress, &job, &index, gpu)
+            .map_err(|e| format!("{e:#}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn still_photo(path: &Path) -> bool {
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default();
+    !["mp4", "mov", "webm", "m4v"]
+        .iter()
+        .any(|video| extension.eq_ignore_ascii_case(video))
+}
+
+fn build_index(
+    dir: &Path,
+    cache_file: &Path,
+    memories: Vec<SearchMemory>,
+    progress: &Channel<SearchProgress>,
+    job: &IndexJob,
+    index: &RwLock<ArchiveIndex>,
+    gpu: bool,
+) -> Result<IndexSummary> {
+    const BATCH: usize = 8;
+    let total = memories.len();
+    let mut completed = 0;
+    let mut indexed = 0;
+    let mut last_progress = Instant::now();
+    let _ = progress.send(SearchProgress::Indexing {
+        completed,
+        total,
+        indexed,
+        device: None,
+    });
+    fs::create_dir_all(cache_file.parent().expect("archive cache directory"))?;
+    let ready_marker = cache_file.with_extension("ready");
+    if let Err(error) = fs::remove_file(&ready_marker) {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            return Err(error.into());
+        }
+    }
+    let mut cache = PhotoCache::open(cache_file, dir.join("index"))?;
+    let mut known: HashMap<PathBuf, Option<usize>> = HashMap::new();
+    let mut palettes = Vec::new();
+    let mut vision = if gpu {
+        WARM_GPU.lock().ok().and_then(|mut session| session.take())
+    } else {
+        None
+    };
+    let workers =
+        std::thread::available_parallelism().map_or(2, |n| n.get().saturating_sub(2).clamp(1, 4));
+    let decode = rayon::ThreadPoolBuilder::new()
+        .num_threads(workers)
+        .build()?;
+    let mut memories = memories.into_iter();
+    loop {
+        let group_size = if completed == 0 { 4 } else { BATCH };
+        let group: Vec<_> = memories.by_ref().take(group_size).collect();
+        if group.is_empty() || job.canceled.load(Ordering::Relaxed) {
+            break;
+        }
+        let mut fresh = Vec::new();
+        let mut uncached = Vec::new();
+        for path in group
+            .iter()
+            .flat_map(|memory| [&memory.primary_path, &memory.secondary_path])
+            .flatten()
+        {
+            if !still_photo(path) || known.contains_key(path) {
+                continue;
+            }
+            known.insert(path.clone(), None);
+            let Some(file) = PhotoFile::open(path.clone()) else {
+                continue;
+            };
+            if let Some(features) = cache.reuse(&file)? {
+                fresh.push((path.clone(), features));
+            } else {
+                uncached.push((path, file));
+            }
+        }
+        for photos in uncached.chunks(if gpu { BATCH } else { 2 * BATCH }) {
+            if job.canceled.load(Ordering::Relaxed) {
+                break;
+            }
+            let decoded: Vec<_> =
+                decode.install(|| photos.par_iter().map(|(_, file)| file.prepare()).collect());
+            let inputs: Vec<_> = decoded.iter().flatten().collect();
+            if inputs.is_empty() {
+                continue;
+            }
+            if vision.is_none() {
+                vision = Some(VisionEncoder::load(dir, gpu)?);
+            }
+            let output = vision
+                .as_mut()
+                .expect("vision encoder loaded")
+                .encode(&inputs)?;
+            for (((path, file), _), features) in photos
+                .iter()
+                .zip(&decoded)
+                .filter(|(_, input)| input.is_some())
+                .zip(output)
+            {
+                if file.unchanged() {
+                    cache.append(file, &features)?;
+                    fresh.push(((*path).clone(), features));
+                }
+            }
+        }
+        cache.checkpoint()?;
+        if job.canceled.load(Ordering::Relaxed) {
+            break;
+        }
+        completed += group.len();
+        {
+            let mut data = index
+                .write()
+                .map_err(|_| anyhow::anyhow!("Photo index unavailable"))?;
+            for (path, features) in fresh {
+                known.insert(path, Some(data.views.len()));
+                data.views.push(features.embedding);
+                palettes.push(features.colors);
+            }
+            for memory in group {
+                let views = [memory.primary_path, memory.secondary_path]
+                    .map(|path| path.and_then(|path| known.get(&path).copied().flatten()));
+                if views == [None, None] {
+                    continue;
+                }
+                let mut colors = [0.; COLOR_COUNT];
+                for view in views.into_iter().flatten() {
+                    for (best, &score) in colors.iter_mut().zip(&palettes[view]) {
+                        *best = f32::max(*best, score);
+                    }
+                }
+                data.memories.push(IndexedMemory {
+                    id: memory.id,
+                    views,
+                    colors,
+                });
+            }
+            indexed = data.memories.len();
+        }
+        if completed == group_size
+            || completed == total
+            || last_progress.elapsed() >= Duration::from_millis(220)
+        {
+            let _ = progress.send(SearchProgress::Indexing {
+                completed,
+                total,
+                indexed,
+                device: vision.as_ref().map(VisionEncoder::device),
+            });
+            last_progress = Instant::now();
+        }
+    }
+    let canceled = job.canceled.load(Ordering::Relaxed);
+    if !canceled {
+        fs::write(ready_marker, [])?;
+    }
+    if vision
+        .as_ref()
+        .is_some_and(|encoder| encoder.device() == "gpu")
+    {
+        if let Ok(mut warm) = WARM_GPU.lock() {
+            *warm = vision;
+        }
+    }
+    Ok(IndexSummary {
+        indexed,
+        skipped: completed - indexed,
+        canceled,
+    })
+}
+
+struct TextSearch {
+    encoder: Option<TextEncoder>,
+    recent: VecDeque<(String, Embedding)>,
+}
+
+impl TextSearch {
+    fn encoder(&mut self, dir: &Path) -> Result<&mut TextEncoder> {
+        if self.encoder.is_none() {
+            self.encoder = Some(TextEncoder::load(dir)?);
+        }
+        Ok(self.encoder.as_mut().expect("text encoder loaded"))
+    }
+
+    fn embed(&mut self, dir: &Path, query: &str) -> Result<Embedding> {
+        if let Some(position) = self.recent.iter().position(|(phrase, _)| phrase == query) {
+            let entry = self.recent.remove(position).expect("cached text embedding");
+            let embedding = entry.1;
+            self.recent.push_back(entry);
+            return Ok(embedding);
+        }
+        let embedding = self.encoder(dir)?.encode(query)?;
+        if self.recent.len() == 32 {
+            self.recent.pop_front();
+        }
+        self.recent.push_back((query.to_string(), embedding));
+        Ok(embedding)
+    }
+}
+
+#[tauri::command]
+pub async fn search_photo_content(
+    app: AppHandle,
+    id: String,
+    query: String,
+) -> Result<Vec<String>, String> {
+    let query = query
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    if query.chars().count() > 240 {
+        return Err("Use 240 characters or fewer to describe the photo.".into());
+    }
+    if query.is_empty() {
+        return Ok(Vec::new());
+    }
+    let dir = search_dir(&app)?;
+    let index = READY_INDEX
+        .lock()
+        .map_err(|e| e.to_string())?
+        .as_ref()
+        .filter(|(key, _)| *key == id)
+        .map(|(_, index)| index.clone())
+        .ok_or_else(|| "Prepare photo search for this archive first.".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let result = || -> Result<Vec<String>> {
+            let signal = if let Some(color) = photo_search::color_query(&query) {
+                SearchSignal::Color(color)
+            } else {
+                let mut text = TEXT_SEARCH
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("Text encoder unavailable"))?;
+                SearchSignal::Text(text.embed(&dir, &query)?)
+            };
+            let data = index
+                .read()
+                .map_err(|_| anyhow::anyhow!("Photo index unavailable"))?;
+            Ok(rank(&data, &signal))
+        };
+        result().map_err(|e| format!("{e:#}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+enum SearchSignal {
+    Color(usize),
+    Text(Embedding),
+}
+
+fn rank(index: &ArchiveIndex, signal: &SearchSignal) -> Vec<String> {
+    let min_score = match signal {
+        SearchSignal::Color(_) => 0.12,
+        SearchSignal::Text(_) => 0.20,
+    };
+    let mut best = min_score;
+    let mut scores = Vec::new();
+    let view_scores = match signal {
+        SearchSignal::Color(_) => Vec::new(),
+        SearchSignal::Text(text) => index
+            .views
+            .iter()
+            .map(|view| photo_search::dot(view, text))
+            .collect::<Vec<_>>(),
+    };
+    for memory in &index.memories {
+        let score = match signal {
+            SearchSignal::Color(color) => memory.colors[*color],
+            SearchSignal::Text(_) => memory
+                .views
+                .iter()
+                .flatten()
+                .map(|&view| view_scores[view])
+                .fold(f32::NEG_INFINITY, f32::max),
+        };
+        if score >= min_score {
+            best = best.max(score);
+            scores.push((&memory.id, score));
+        }
+    }
+    if matches!(signal, SearchSignal::Text(_)) {
+        scores.retain(|(_, score)| *score >= best - 0.075);
+    }
+    // Stable sorting preserves archive order for equally strong matches.
+    scores.sort_by(|a, b| b.1.total_cmp(&a.1));
+    scores.into_iter().map(|(id, _)| id.clone()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires the pinned CLIP weights and orientation test photos"]
+    fn pinned_model_search_ranks_both_views_and_reuses_the_archive_cache() -> Result<()> {
+        let model_dir = PathBuf::from(std::env::var("BEREAL_CLIP_TEST_MODELS")?);
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/orientation-test");
+        let scratch = tempfile::tempdir()?;
+        let journal = cache_path(scratch.path(), "fixture");
+        let memories = || {
+            [
+                ("portrait", "portrait.jpg", None),
+                ("desk", "portrait.jpg", Some("desk.jpg")),
+                ("city", "scene.jpg", None),
+            ]
+            .into_iter()
+            .map(|(id, primary, secondary)| SearchMemory {
+                id: id.into(),
+                primary_path: Some(fixtures.join(primary)),
+                secondary_path: secondary.map(|path| fixtures.join(path)),
+            })
+            .collect()
+        };
+        let job = IndexJob {
+            id: "fixture".into(),
+            canceled: AtomicBool::new(false),
+        };
+        let progress = Channel::new(|_| Ok(()));
+        let index = RwLock::new(ArchiveIndex::default());
+        assert_eq!(
+            build_index(
+                &model_dir,
+                &journal,
+                memories(),
+                &progress,
+                &job,
+                &index,
+                false
+            )?
+            .indexed,
+            3
+        );
+        let mut text = TextEncoder::load(&model_dir)?;
+        let screen = SearchSignal::Text(text.encode("computer screen")?);
+        let river = SearchSignal::Text(text.encode("buildings along a river")?);
+        let cold = index.into_inner().unwrap();
+        assert_eq!(
+            cold.views.len(),
+            3,
+            "the shared portrait should be indexed once"
+        );
+        assert_eq!(rank(&cold, &screen)[0], "desk");
+        assert_eq!(rank(&cold, &river)[0], "city");
+
+        // Reopen with a deliberately missing model directory. An interrupted
+        // trailing record may be discarded, but all three views must survive.
+        let original_size = fs::metadata(&journal)?.len();
+        OpenOptions::new()
+            .append(true)
+            .open(&journal)?
+            .write_all(b"partial")?;
+        let warm = RwLock::new(ArchiveIndex::default());
+        assert_eq!(
+            build_index(
+                scratch.path(),
+                &journal,
+                memories(),
+                &progress,
+                &job,
+                &warm,
+                false
+            )?
+            .indexed,
+            3
+        );
+        assert_eq!(fs::metadata(&journal)?.len(), original_size);
+        assert_eq!(
+            rank(&warm.into_inner().unwrap(), &screen),
+            rank(&cold, &screen)
+        );
+        Ok(())
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    #[ignore = "requires the pinned FP16 model and a Windows DirectML adapter"]
+    fn directml_ranks_the_same_fixture_as_cpu() -> Result<()> {
+        let model_dir = PathBuf::from(std::env::var("BEREAL_CLIP_TEST_MODELS")?);
+        GPU_MODEL_FILE.verify(&model_dir.join(GPU_MODEL_FILE.name))?;
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/orientation-test");
+        let photos = ["desk.jpg", "portrait.jpg", "scene.jpg"].map(|file| {
+            photo_search::PreparedPhoto::open(&fixtures.join(file)).expect("test photo")
+        });
+        let mut encoder = VisionEncoder::load(&model_dir, true)?;
+        let vectors = encoder.encode(&photos.iter().collect::<Vec<_>>())?;
+        assert_eq!(encoder.device(), "gpu");
+        let mut text = TextEncoder::load(&model_dir)?;
+        for (phrase, expected) in [("computer screen", 0), ("buildings along a river", 2)] {
+            let query = text.encode(phrase)?;
+            let best = vectors
+                .iter()
+                .enumerate()
+                .max_by(|(_, a), (_, b)| {
+                    photo_search::dot(&a.embedding, &query)
+                        .total_cmp(&photo_search::dot(&b.embedding, &query))
+                })
+                .map(|(index, _)| index);
+            assert_eq!(best, Some(expected), "{phrase}");
+        }
+        Ok(())
+    }
+}

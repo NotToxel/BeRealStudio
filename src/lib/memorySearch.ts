@@ -1,0 +1,90 @@
+import type { ExplorerData, ExplorerMemory } from './types';
+
+const monthNames = 'january february march april may june july august september october november december'.split(' ');
+const seasons: Record<string, number[]> = { spring: [3, 4, 5], summer: [6, 7, 8], autumn: [9, 10, 11], fall: [9, 10, 11], winter: [12, 1, 2] };
+
+export interface MemoryQuery {
+  phrase: string;
+  place?: string;
+  year?: number;
+  months?: number[];
+  from?: string;
+  to?: string;
+  winter?: boolean;
+}
+
+const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+export function parseMemoryQuery(query: string, archive: ExplorerData | null, now = new Date()): MemoryQuery {
+  let phrase = query.trim().toLowerCase().replace(/\s+/g, ' ');
+  const result: MemoryQuery = { phrase: '' };
+  const remove = (match: RegExpExecArray) => {
+    phrase = (phrase.slice(0, match.index) + ' ' + phrase.slice(match.index + match[0].length)).replace(/\s+/g, ' ').trim();
+  };
+
+  const day = '\\d{4}-\\d{2}-\\d{2}';
+  const range = new RegExp(`(?:^|\\s)(?:on |from |between )?(${day})(?:\\s*(?:to|through|and|\\.\\.)\\s*(${day}))?(?=$|[\\s,])`).exec(phrase);
+  if (range) {
+    const dates = [range[1], range[2] ?? range[1]].sort();
+    [result.from, result.to] = dates;
+    remove(range);
+  }
+
+  const recurring = /(?:^|\s)(?:around |at )?this time of (?:the )?year\b/.exec(phrase);
+  if (recurring) {
+    result.months = [-1, 0, 1].map(offset => (now.getMonth() + offset + 12) % 12 + 1);
+    remove(recurring);
+  }
+
+  const when = /(?:^|\s)(?:(?:in|during|from)\s+)?(spring|summer|autumn|fall|winter|january|february|march|april|may|june|july|august|september|october|november|december)(?:\s+(\d{4}))?(?=$|\s+(?:in|near|at|during|from)\s)/.exec(phrase);
+  if (when && (when[2] || when.index === 0 || /^\s+(?:in|during|from)\s/.test(when[0]))) {
+    result.months = seasons[when[1]] ?? [monthNames.indexOf(when[1]) + 1];
+    result.winter = when[1] === 'winter';
+    if (when[2]) result.year = Number(when[2]);
+    remove(when);
+  }
+
+  const places = [...(archive?.uniqueCities ?? []), ...(archive?.uniqueSuburbs ?? []), ...(archive?.uniqueCountries ?? [])]
+    .map(place => place.toLowerCase()).sort((a, b) => b.length - a.length);
+  const explicit = /(?:^|\s)(?:in|city|place):(?:"([^"]+)"|([^\s,]+))/.exec(phrase);
+  if (explicit) {
+    result.place = explicit[1] ?? explicit[2];
+    remove(explicit);
+  } else {
+    for (const place of places) {
+      if (phrase === place) {
+        result.place = place;
+        phrase = '';
+        break;
+      }
+      const match = new RegExp(`(?:^|\\s)(?:in|near|at|around|from) ${escape(place)}(?=$|[\\s,])`).exec(phrase);
+      if (match) {
+        result.place = place;
+        remove(match);
+        break;
+      }
+    }
+  }
+
+  const year = /(?:^|\s)(?:(?:in|during|from)\s+)?((?:19|20)\d{2})$/.exec(phrase);
+  if (year && result.year === undefined) {
+    result.year = Number(year[1]);
+    remove(year);
+  }
+  result.phrase = phrase
+    .replace(/^(?:(?:show me|find|search for)\s+)?(?:photos|pictures|memories)(?:\s+of)?(?:\s+|$)/, '')
+    .replace(/^[\s,]+|[\s,]+$/g, '');
+  return result;
+}
+
+export function matchesMemoryQuery(memory: ExplorerMemory, query: MemoryQuery): boolean {
+  if (query.place && ![memory.city, memory.suburb, memory.country].some(place => place?.toLowerCase() === query.place)) return false;
+  if (query.months && !query.months.includes(memory.month)) return false;
+  const year = query.winter && memory.month < 3 ? memory.year - 1 : memory.year;
+  if (query.year !== undefined && year !== query.year) return false;
+  if (query.from && query.to) {
+    const date = `${memory.monthKey}-${String(memory.day).padStart(2, '0')}`;
+    return date >= query.from && date <= query.to;
+  }
+  return true;
+}

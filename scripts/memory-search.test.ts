@@ -1,0 +1,34 @@
+import { expect, test } from 'bun:test';
+import { matchesMemoryQuery, parseMemoryQuery } from '../src/lib/memorySearch';
+import type { ExplorerData, ExplorerMemory } from '../src/lib/types';
+
+const archive = { uniqueCities: ['London', 'St. Albans'], uniqueCountries: ['United Kingdom'] } as ExplorerData;
+const memory = (city: string, year: number, month: number, day = 1) => ({
+  city, year, month, day, monthKey: `${year}-${String(month).padStart(2, '0')}`,
+}) as ExplorerMemory;
+
+test('a scene can be combined with an archive place and a season', () => {
+  const query = parseMemoryQuery('dogs in St. Albans in summer 2024', archive);
+  expect(query.phrase).toBe('dogs');
+  expect(matchesMemoryQuery(memory('St. Albans', 2024, 7), query)).toBe(true);
+  expect(matchesMemoryQuery(memory('London', 2024, 7), query)).toBe(false);
+  expect(matchesMemoryQuery(memory('St. Albans', 2024, 12), query)).toBe(false);
+});
+
+test('winter crosses years and date ranges include their endpoints', () => {
+  const winter = parseMemoryQuery('snow in London in winter 2024', archive);
+  expect(matchesMemoryQuery(memory('London', 2025, 1), winter)).toBe(true);
+  expect(matchesMemoryQuery(memory('London', 2024, 1), winter)).toBe(false);
+  const dates = parseMemoryQuery('screens in London from 2024-03-01 to 2024-05-01', archive);
+  expect(dates.phrase).toBe('screens');
+  expect(matchesMemoryQuery(memory('London', 2024, 5), dates)).toBe(true);
+  expect(matchesMemoryQuery(memory('London', 2024, 5, 2), dates)).toBe(false);
+});
+
+test('this time of year spans adjacent months in any archive year', () => {
+  const query = parseMemoryQuery('street lights around this time of year', archive, new Date(2026, 0, 8));
+  expect(query.phrase).toBe('street lights');
+  expect(matchesMemoryQuery(memory('London', 2024, 12), query)).toBe(true);
+  expect(matchesMemoryQuery(memory('London', 2025, 2), query)).toBe(true);
+  expect(matchesMemoryQuery(memory('London', 2024, 8), query)).toBe(false);
+});

@@ -32,6 +32,7 @@ img-parts = "0.3"
 ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std", "download-binaries"] }
 sha2 = "0.10"
 tempfile = "3"
+tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
 
 # Date/time
 chrono = { version = "0.4", features = ["serde"] }
@@ -64,6 +65,9 @@ uuid = { version = "1", features = ["v4"] }
 base64 = "0.22"
 thiserror = "2"
 anyhow = "1"
+
+[target.'cfg(windows)'.dependencies]
+ort = { version = "=2.0.0-rc.10", default-features = false, features = ["directml"] }
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 rfd = { version = "0.16", default-features = false }
