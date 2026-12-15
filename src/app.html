@@ -9,16 +9,91 @@
     %sveltekit.head%
   </head>
   <body data-sveltekit-preload-data="hover">
-    <section id="startup-recovery" hidden aria-label="Startup recovery" style="max-width: 32rem; margin: 3rem auto; padding: 1rem; font: 1rem system-ui">
-      <h1>BeReal Studio is taking longer to open</h1>
-      <p>Reload the app to try opening it again.</p>
-      <a href="./" style="color: #8dc7ff">Reload BeReal Studio</a>
+    <section id="startup-recovery" hidden aria-label="BeReal Studio">
+      <div>
+        <img src="%sveltekit.assets%/favicon.png" width="68" height="68" alt="" />
+        <h1>BeReal Studio</h1>
+        <p role="status">Getting your studio ready…</p>
+        <div class="startup-track" aria-hidden="true"></div>
+        <button type="button" hidden>
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 4v6h6M3.3 10a9 9 0 1 1 1 7"/>
+          </svg>
+          Reload app
+        </button>
+      </div>
     </section>
+    <style>
+      #startup-recovery:not([hidden]) {
+        position: fixed; inset: 0; z-index: 9999; display: grid; place-items: center;
+        overflow: auto; padding: 24px; text-align: center; background: #0a0a0c;
+        color: #f8fafc; font: 15px/1.5 system-ui, sans-serif;
+      }
+      #startup-recovery img { display: block; margin: 0 auto 18px; border-radius: 16px; }
+      #startup-recovery h1 { margin: 0; font: 750 28px/1.2 system-ui; letter-spacing: -.035em; }
+      #startup-recovery p { max-width: 38ch; margin: 10px auto 0; color: #aaaab5; text-wrap: balance; }
+      .startup-track { margin: 24px auto 0; width: 144px; height: 3px; border-radius: 3px; background: #303038; }
+      .startup-track::after {
+        content: ''; display: block; width: 40%; height: 100%; border-radius: inherit;
+        background: #ffe600; animation: studio-slide 1.25s ease-in-out infinite alternate;
+      }
+      @keyframes studio-slide { to { transform: translateX(150%); } }
+      @media (prefers-reduced-motion: reduce) { .startup-track::after { animation: none; width: 100%; } }
+      #startup-recovery button:not([hidden]) {
+        display: inline-flex; align-items: center; gap: 9px; margin-top: 26px; padding: 0 20px;
+        min-height: 44px; border: 1px solid #393941; border-radius: 11px; cursor: pointer;
+        background: #1b1b20; color: #eee; font: 650 15px system-ui;
+      }
+      #startup-recovery.failed .startup-track { display: none; }
+      #startup-recovery.failed button { background: #ffe600; border-color: transparent; color: #101012; }
+      #startup-recovery button:hover { filter: brightness(1.15); }
+      #startup-recovery button:active { transform: translateY(1px); }
+      #startup-recovery button:focus-visible { outline: 3px solid white; outline-offset: 4px; }
+    </style>
     <script>
-      const recovery = document.getElementById('startup-recovery');
-      setTimeout(() => {
-        if (recovery?.isConnected) recovery.hidden = false;
-      }, 10000);
+      (() => {
+        const screen = document.getElementById('startup-recovery');
+        const message = screen.querySelector('p');
+        const reload = screen.querySelector('button');
+        reload.addEventListener('click', () => window.location.reload());
+
+        // A slow launch alone cannot tell us whether startup failed.
+        const timers = [
+          setTimeout(() => { screen.hidden = false; }, 450),
+          setTimeout(() => { message.textContent = 'Opening BeReal Studio for the first time can take a little longer.'; }, 10000),
+          setTimeout(() => {
+            message.textContent = 'Still opening… You can keep waiting or reload the app.';
+            reload.hidden = false;
+          }, 30000)
+        ];
+
+        function stopWatching() {
+          timers.forEach(id => clearTimeout(id));
+          window.removeEventListener('error', onError, true);
+          window.removeEventListener('unhandledrejection', failed);
+        }
+
+        function onError(event) {
+          // Missing images and other optional resources should not interrupt startup.
+          if (event.target === window || event.target instanceof HTMLScriptElement) failed();
+        }
+
+        function failed() {
+          stopWatching();
+          screen.classList.add('failed');
+          screen.querySelector('h1').textContent = 'BeReal Studio couldn’t open';
+          message.setAttribute('role', 'alert');
+          message.textContent = 'Something went wrong during startup. Reload the app to try again.';
+          screen.hidden = reload.hidden = false;
+        }
+
+        window.addEventListener('error', onError, true);
+        window.addEventListener('unhandledrejection', failed);
+        window.addEventListener('bereal-app-mounted', () => {
+          stopWatching();
+          screen.remove();
+        }, { once: true });
+      })();
     </script>
     <div style="display: contents">%sveltekit.body%</div>
   </body>

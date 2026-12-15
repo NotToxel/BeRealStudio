@@ -29,6 +29,15 @@
         ],
         "createdAt": "2026-11-11T21:17:20.298Z",
         "reason": "Agent decision: preserve the two pre-existing location-rule category accents; this request changes navigation behavior only."
+      },
+      {
+        "rule": "marquee",
+        "value": "*",
+        "files": [
+          "src/app.html"
+        ],
+        "createdAt": "2026-12-14T00:31:17.541Z",
+        "reason": "Codex review: only the empty startup progress indicator moves. Text stays visible and reduced motion disables animation."
       }
     ]
   }
