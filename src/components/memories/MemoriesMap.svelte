@@ -5,8 +5,8 @@
   import type { GeoJSONSource, Marker } from 'maplibre-gl';
   import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
   import 'maplibre-gl/dist/maplibre-gl.css';
-  import { activeExplorerView, explorerFilter, filteredMemories, mapFocusMemory, getMediaDataUrl, getSafeImageSrc, openFeedAt } from '$lib/memoriesStore';
-  import { getLocatedMemories, getMemoryCover, getMemoryPlaces, isInsideMapBounds, type LocatedMemory, type PlaceLevel } from '$lib/memoriesMap';
+  import { activeExplorerView, explorerFilter, filteredMemories, mapFocusMemory, getMediaDataUrl, getSafeImageSrc, openFeedAt, visualQuery } from '$lib/memoriesStore';
+  import { layoutMapPins, type MapObstacle, type PinCandidate, getLocatedMemories, getMemoryCover, getMemoryPlaces, isInsideMapBounds, type LocatedMemory, type PlaceLevel } from '$lib/memoriesMap';
   import MapPin from 'lucide-svelte/icons/map-pin';
   import Layers from 'lucide-svelte/icons/layers';
   import Scan from 'lucide-svelte/icons/scan';
@@ -28,7 +28,10 @@
   };
   const KEY_STORAGE = 'bereal_maptiler_key';
   const DETAIL_STORAGE = 'bereal_map_detail_enabled';
-  const MAX_PINS = 12;
+  let selectionRequest = 0;
+  let panelWidth = 0;
+  let panelScroll: HTMLDivElement;
+
   const MEMORY_FOCUS_ZOOM = 15;
   const MAP_MAX_ZOOM = 18;
 
@@ -36,7 +39,6 @@
   let map: maplibregl.Map | null = null;
   let markers = new Map<string, Marker>();
   let clusterMarkers = new Map<number, Marker>();
-  let focusedMarker: Marker | null = null;
   let groupedPoints = new Map<string, PointGroup>();
   let sourceItems: LocatedMemory[] | undefined;
   let visibleItems: LocatedMemory[] = [];
@@ -72,7 +74,21 @@
   }
   $: if (!$mapFocusMemory) lastFocusedMemoryId = null;
 
+  $: if (mapReady && map) {
+    renderMarkers(selectedGroup, panelOpen ? panelWidth : 0);
+    updateViewport();
+  }
   $: located = getLocatedMemories($filteredMemories);
+  $: panelItems = $visualQuery ? located : visibleItems;
+  let fittedQuery = '';
+  $: if (!$visualQuery) fittedQuery = '';
+  $: if (mapReady && $visualQuery && located.length && !$mapFocusMemory) {
+    const queryKey = JSON.stringify($explorerFilter);
+    if (queryKey !== fittedQuery) {
+      fittedQuery = queryKey;
+      fitItems(located);
+    }
+  }
   $: placeLevel = ($explorerFilter.selectedCountry === 'all' ? 'country' : $explorerFilter.selectedCity === 'all' ? 'city' : 'suburb') as PlaceLevel;
   $: places = panelOpen && panelMode === 'places' ? getMemoryPlaces(located, placeLevel) : [];
   $: unmappedCount = $filteredMemories.length - located.length;
@@ -93,6 +109,7 @@
       if (group) group.items.push(item);
       else groups.set(key, { key, items: [item], latitude: item.latitude, longitude: item.longitude });
     }
+    for (const group of groups.values()) group.items.sort(newestFirst);
     return groups;
   }
 
@@ -166,6 +183,8 @@
         const group = groupedPoints.get(String(feature?.properties?.key ?? ''));
         if (group) selectGroup(group);
       });
+      map.on('mouseenter', 'memory-single-hit', () => { if (map) map.getCanvas().style.cursor = 'pointer'; });
+      map.on('mouseleave', 'memory-single-hit', () => { if (map) map.getCanvas().style.cursor = ''; });
       map.on('mouseenter', 'memory-clusters', () => { if (map) map.getCanvas().style.cursor = 'pointer'; });
       map.on('mouseleave', 'memory-clusters', () => { if (map) map.getCanvas().style.cursor = ''; });
     }
@@ -173,11 +192,10 @@
 
   function updateSource() {
     if (!map || sourceItems === located) return;
+    selectionRequest++;
     sourceItems = located;
     groupedPoints = makeGroups(located);
     if (lastFocusedMemoryId && !located.some((item) => item.memory.id === lastFocusedMemoryId)) {
-      focusedMarker?.remove();
-      focusedMarker = null;
       lastFocusedMemoryId = null;
       mapFocusMemory.set(null);
     }
@@ -192,7 +210,11 @@
     clusterMarkers.clear();
     if (selectedGroup) {
       const ids = new Set(located.map((item) => item.memory.id));
-      const items = selectedGroup.items.filter((item) => ids.has(item.memory.id));
+      const preferredId = selectedGroup.items[0]?.memory.id;
+      const items = groupedPoints.get(selectedGroup.key)?.items.slice()
+        ?? selectedGroup.items.filter((item) => ids.has(item.memory.id));
+      const preferredIndex = items.findIndex(item => item.memory.id === preferredId);
+      if (preferredIndex > 0) items.unshift(...items.splice(preferredIndex, 1));
       selectedGroup = items.length ? { ...selectedGroup, items } : null;
       if (!selectedGroup && panelMode === 'group') panelMode = 'nearby';
     }
@@ -202,8 +224,9 @@
   function updateViewport() {
     if (!map) return;
     const bounds = map.getBounds();
+    const east = panelOpen ? map.unproject([usableWidth(), 0]).lng : bounds.getEast();
     visibleItems = located
-      .filter((item) => isInsideMapBounds(item, bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth()))
+      .filter((item) => isInsideMapBounds(item, bounds.getWest(), bounds.getSouth(), east, bounds.getNorth()))
       .sort((a, b) => b.memory.takenAt.localeCompare(a.memory.takenAt));
   }
 
@@ -271,57 +294,94 @@
     }
     button.addEventListener('click', (event) => {
       event.stopPropagation();
-      selectGroup(group);
+      selectGroup(group, group.items[0]);
     });
     return button;
   }
 
-  function selectGroup(group: PointGroup) {
-    selectedGroup = { ...group, items: [...group.items].sort((a, b) => b.memory.takenAt.localeCompare(a.memory.takenAt)) };
+  function newestFirst(a: LocatedMemory, b: LocatedMemory) {
+    return b.memory.takenAt.localeCompare(a.memory.takenAt) || a.memory.id.localeCompare(b.memory.id);
+  }
+
+  function selectGroup(group: PointGroup, preferred?: LocatedMemory) {
+    selectionRequest++;
+    if (preferred?.memory.id !== lastFocusedMemoryId) mapFocusMemory.set(null);
+    const items = [...group.items].sort(newestFirst);
+    const index = preferred ? items.findIndex(item => item.memory.id === preferred.memory.id) : -1;
+    if (index > 0) items.unshift(...items.splice(index, 1));
+    selectedGroup = { ...group, items };
     visibleGroupCount = 40;
     panelOpen = true;
     panelMode = 'group';
+    if (panelScroll) panelScroll.scrollTop = 0;
   }
 
   async function openCluster(source: GeoJSONSource, id: number, coordinates: [number, number]) {
     const instance = map;
     if (!instance) return;
+    const request = ++selectionRequest;
+    const stale = () => request !== selectionRequest || map !== instance || instance.getSource('memories') !== source;
     try {
       const zoom = await source.getClusterExpansionZoom(id);
-      if (map !== instance) return;
-      if (zoom <= 15 && instance.getZoom() < 15) {
-        instance.easeTo({ center: coordinates, zoom: Math.min(zoom, 16), offset: [mapPanelOffset(), 0], duration: 240 });
-        return;
+      if (stale()) return;
+      const items: LocatedMemory[] = [];
+      for (let offset = 0; ; offset += 512) {
+        const leaves = await source.getClusterLeaves(id, 512, offset);
+        if (stale()) return;
+        for (const leaf of leaves) {
+          const group = groupedPoints.get(String(leaf.properties?.key));
+          if (group) items.push(...group.items);
+        }
+        if (leaves.length < 512) break;
       }
-      const leaves = await source.getClusterLeaves(id, 10000, 0);
-      if (map !== instance) return;
-      const items = leaves.flatMap((feature) => groupedPoints.get(String(feature.properties?.key ?? ''))?.items ?? []);
-      if (items.length) selectGroup({ key: `cluster-${id}`, items, longitude: coordinates[0], latitude: coordinates[1] });
-    } catch { /* Source can be replaced while the map is moving. */ }
+      if (!items.length) return;
+      selectGroup({ key: 'cluster-' + id, items, longitude: coordinates[0], latitude: coordinates[1] });
+      instance.easeTo({
+        center: coordinates, zoom: Math.max(instance.getZoom(), Math.min(zoom, MAP_MAX_ZOOM)),
+        offset: [mapPanelOffset(), 0], duration: 240,
+      });
+    } catch (error) {
+      if (!stale()) console.warn('Could not open map cluster', error);
+    }
+  }
+
+  function usableWidth() {
+    return container.clientWidth - (panelOpen ? panelWidth + 16 : 0);
   }
 
   function mapPanelOffset(): number {
     return panelOpen ? (container.clientWidth <= 1100 ? -175 : -210) : 0;
   }
 
-  function renderMarkers() {
+  function renderMarkers(selection = selectedGroup, reservedWidth = panelOpen ? panelWidth : 0) {
     if (!map || !map.getLayer('memory-single-hit')) return;
     const canvas = map.getCanvas();
     const clusters = map.queryRenderedFeatures([[0, 0], [canvas.clientWidth, canvas.clientHeight]], { layers: ['memory-clusters'] });
+    const center = map.getCenter().lng;
+    const wrap = (lng: number) => lng + 360 * Math.round((center - lng) / 360);
+    const obstacles: MapObstacle[] = [];
     const clusterIds = new Set<number>();
     for (const feature of clusters) {
       const id = feature.properties?.cluster_id;
       if (typeof id !== 'number' || feature.geometry.type !== 'Point') continue;
+      if (clusterIds.has(id)) continue;
       clusterIds.add(id);
-      if (clusterMarkers.has(id)) continue;
+      const count = Number(feature.properties?.memoryTotal ?? feature.properties?.point_count ?? 0);
+      const size = count >= 200 ? 64 : count >= 50 ? 56 : count >= 10 ? 48 : 42;
+      const coordinates = feature.geometry.coordinates as [number, number];
+      const point = map.project([wrap(coordinates[0]), coordinates[1]]);
+      obstacles.push({ x: point.x, y: point.y, radius: size / 2 + 6 });
+      const previous = clusterMarkers.get(id);
+      const signature = [count, ...coordinates].join(',');
+      if (previous?.getElement().dataset.signature === signature) continue;
+      previous?.remove();
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'memory-map-cluster';
-      const count = Number(feature.properties?.memoryTotal ?? feature.properties?.point_count ?? 0);
+      button.dataset.signature = signature;
       button.textContent = count >= 1000 ? `${(count / 1000).toFixed(count < 10000 ? 1 : 0)}k` : String(count);
-      button.style.setProperty('--cluster-size', `${count >= 200 ? 64 : count >= 50 ? 56 : count >= 10 ? 48 : 42}px`);
+      button.style.setProperty('--cluster-size', size + 'px');
       button.setAttribute('aria-label', `Explore ${count} memories in this area`);
-      const coordinates = feature.geometry.coordinates as [number, number];
       button.addEventListener('click', () => {
         const source = map?.getSource('memories') as GeoJSONSource | undefined;
         if (source) openCluster(source, id, coordinates);
@@ -332,21 +392,43 @@
       if (!clusterIds.has(id)) { marker.remove(); clusterMarkers.delete(id); }
     }
     const features = map.queryRenderedFeatures([[0, 0], [canvas.clientWidth, canvas.clientHeight]], { layers: ['memory-single-hit'] });
-    const focusedCoordinates = focusedMarker?.getLngLat();
-    const focusedKey = focusedCoordinates
-      ? `${focusedCoordinates.lat.toFixed(5)},${focusedCoordinates.lng.toFixed(5)}`
-      : null;
-    const keys = [...new Set(features.map((feature) => String(feature.properties?.key ?? '')))]
-      .filter((key) => key && key !== focusedKey).slice(0, MAX_PINS);
-    const next = new Set(keys);
-    for (const [key, marker] of markers) {
-      if (!next.has(key)) { marker.remove(); markers.delete(key); }
-    }
+    const keys = new Set(features.map(feature => String(feature.properties?.key ?? '')));
+    if (selection && groupedPoints.has(selection.key)) keys.add(selection.key);
+    const candidates: PinCandidate[] = [];
     for (const key of keys) {
-      if (markers.has(key)) continue;
       const group = groupedPoints.get(key);
       if (!group) continue;
-      const marker = new maplibregl.Marker({ element: createPin(group), anchor: 'bottom', offset: [0, -13] })
+      const {x, y} = map.project([wrap(group.longitude), group.latitude]);
+      const selected = selection?.key === key;
+      const cover = (selected ? selection : group)!.items[0].memory;
+      candidates.push({key, x, y, count: group.items.length, selected, takenAt: cover.takenAt, hasPhoto: !!getMemoryCover(cover)});
+    }
+    // Controls float over the map. Crossing one must not reposition the photo.
+    const previous = new Map<string, number>();
+    for (const [key, marker] of markers) previous.set(key, Number(marker.getElement().dataset.offset));
+    const layout = layoutMapPins(candidates, obstacles, canvas.clientWidth - reservedWidth, canvas.clientHeight, previous);
+    for (const [key, marker] of markers) {
+      const element = marker.getElement();
+      const selected = selection?.key === key;
+      if (layout.get(key) !== Number(element.dataset.offset) || selected !== element.classList.contains('is-focused')
+        || (selected && element.dataset.cover !== selection?.items[0].memory.id)) {
+        marker.remove();
+        markers.delete(key);
+      }
+    }
+    for (const [key, offset] of layout) {
+      if (markers.has(key)) continue;
+      const group = selection?.key === key ? selection : groupedPoints.get(key);
+      if (!group) continue;
+      const element = createPin(group);
+      element.dataset.offset = String(offset);
+      element.dataset.cover = group.items[0].memory.id;
+      element.classList.toggle('is-below', offset > 0);
+      if (group === selection) {
+        element.classList.add('is-focused');
+        element.setAttribute('aria-label', 'Selected memory from ' + group.items[0].memory.dateFormatted + ' · ' + element.title);
+      }
+      const marker = new maplibregl.Marker({ element, anchor: offset > 0 ? 'top' : 'bottom', offset: [0, offset] })
         .setLngLat([group.longitude, group.latitude]).addTo(map);
       markers.set(key, marker);
     }
@@ -386,13 +468,7 @@
   function focusMemory(item: LocatedMemory) {
     if (!map) return;
     const group = groupedPoints.get(`${item.latitude.toFixed(5)},${item.longitude.toFixed(5)}`);
-    if (group) selectGroup(group);
-    focusedMarker?.remove();
-    const pin = createPin(group ?? { key: item.memory.id, items: [item], latitude: item.latitude, longitude: item.longitude });
-    pin.classList.add('is-focused');
-    pin.setAttribute('aria-label', `Selected memory from ${item.memory.dateFormatted}${group && group.items.length > 1 ? `; ${group.items.length} memories at this location` : ''}`);
-    focusedMarker = new maplibregl.Marker({ element: pin, anchor: 'bottom', offset: [0, -13] })
-      .setLngLat([item.longitude, item.latitude]).addTo(map);
+    if (group) selectGroup(group, item);
     map.easeTo({ center: [item.longitude, item.latitude], zoom: Math.max(map.getZoom(), MEMORY_FOCUS_ZOOM), offset: [mapPanelOffset(), 0], duration: 700 });
   }
 
@@ -472,8 +548,6 @@
     markers.clear();
     for (const marker of clusterMarkers.values()) marker.remove();
     clusterMarkers.clear();
-    focusedMarker?.remove();
-    focusedMarker = null;
     lastFocusedMemoryId = null;
     const instance = map;
     map = null;
@@ -649,28 +723,28 @@
     <div class="map-empty"><MapPin size={28} /><h3>No mapped memories</h3><p>{unmappedCount ? 'These memories have no GPS coordinates. Try another filter or browse them in Memories and Calendar.' : 'No memories match the current filters.'}</p></div>
   {/if}
 
-  <aside class:collapsed={!panelOpen} class:group-open={panelMode === 'group'} class="map-results">
+  <aside bind:clientWidth={panelWidth} class:collapsed={!panelOpen} class:group-open={panelMode === 'group'} class="map-results">
     <div class="panel-header">
-      <div><strong>Explore places</strong><span>{visibleItems.length} in view</span></div>
+      <div><strong>{$visualQuery ? 'Search results' : 'Explore places'}</strong><span>{panelItems.length} {$visualQuery ? 'mapped' : 'in view'}</span></div>
       <button type="button" on:click={() => (panelOpen = !panelOpen)} aria-label={panelOpen ? 'Collapse results panel' : 'Expand results panel'}><ChevronRight size={18} /></button>
     </div>
     {#if panelOpen}
       <div class="panel-tabs">
-        <button type="button" class:active={panelMode === 'nearby'} on:click={() => (panelMode = 'nearby')}>In this area</button>
+        <button type="button" class:active={panelMode === 'nearby'} on:click={() => (panelMode = 'nearby')}>{$visualQuery ? 'Matches' : 'In this area'}</button>
         <button type="button" class:active={panelMode === 'places'} on:click={() => (panelMode = 'places')}>Places</button>
         {#if selectedGroup}<button type="button" class:active={panelMode === 'group'} on:click={() => (panelMode = 'group')}>Photos ({selectedGroup.items.length})</button>{/if}
       </div>
-      <div class="panel-scroll" data-navigation-scroll="map-results">
+      <div bind:this={panelScroll} class="panel-scroll" data-navigation-scroll="map-results">
         {#if panelMode === 'nearby'}
-          {#if visibleItems.length === 0}<p class="panel-empty">Move the map to an area with memories.</p>{/if}
-          {#each visibleItems.slice(0, 100) as item (item.memory.id)}
+          {#if panelItems.length === 0}<p class="panel-empty">{$visualQuery ? 'No matching memories have a mapped location.' : 'Move the map to an area with memories.'}</p>{/if}
+          {#each panelItems.slice(0, 100) as item (item.memory.id)}
             <button type="button" class="result-row" on:click={() => focusMemory(item)} on:dblclick={() => openFeedAt(item.memory)} title="Show on map; double-click to open memory">
               <span class="row-thumbnail"><MemoryMapThumbnail memory={item.memory} /></span>
               <span><strong>{item.memory.dateFormatted}</strong><small>{item.memory.city || item.memory.locationName || 'Location recorded'}</small></span>
               <MapPin size={15} />
             </button>
           {/each}
-          {#if visibleItems.length > 100}<small class="more-count">Showing the newest 100 of {visibleItems.length} in view</small>{/if}
+          {#if panelItems.length > 100}<small class="more-count">Showing 100 of {panelItems.length} {$visualQuery ? 'mapped matches' : 'in view'}</small>{/if}
         {:else if panelMode === 'places'}
           <div class="place-breadcrumbs">
             <button type="button" on:click={() => clearPlaceTo('country')}>Countries</button>
@@ -682,7 +756,7 @@
             <button type="button" class="place-row" on:click={() => choosePlace(place)}><span class="row-thumbnail"><MemoryMapThumbnail memory={place.memories[0].memory} /></span><span class="place-name">{place.name}</span><strong>{place.count}</strong><ChevronRight size={14} /></button>
           {/each}
         {:else if selectedGroup}
-          <div class="selected-head"><strong>{selectedGroup.items.length === 1 ? '1 memory' : `${selectedGroup.items.length} memories`}</strong><button type="button" on:click={() => { selectedGroup = null; panelMode = 'nearby'; }} aria-label="Clear selection"><X size={15} /></button></div>
+          <div class="selected-head"><strong>{selectedGroup.items.length === 1 ? '1 memory' : `${selectedGroup.items.length} memories`}</strong><button type="button" on:click={() => { selectionRequest++; mapFocusMemory.set(null); selectedGroup = null; panelMode = 'nearby'; }} aria-label="Clear selection"><X size={15} /></button></div>
           <div class="group-gallery">
             {#each selectedGroup.items.slice(0, visibleGroupCount) as item (item.memory.id)}
               <button type="button" class="gallery-card" on:click={() => openFeedAt(item.memory)} aria-label={`Open memory from ${item.memory.dateFormatted}`}>
@@ -701,7 +775,7 @@
 
 <style>
   .memories-map-shell { flex: 1; min-height: 0; position: relative; overflow: hidden; border-radius: 14px; background: #121b2b; color: #f7f9fc; }
-  .map-canvas { position: absolute; inset: 0; }
+  .map-canvas { isolation: isolate; position: absolute; inset: 0; }
   .map-status-overlay { position: absolute; inset: 0; z-index: 5; display: flex; }
   .map-topline, .map-actions, .offline-label { position: absolute; z-index: 3; }
   .map-topline { left: 16px; top: 16px; display: flex; gap: 10px; align-items: center; padding: 9px 12px; border-radius: 10px; background: #111923e8; font-size: 12px; font-weight: 650; }
@@ -719,17 +793,29 @@
   .density-legend span:last-child { text-align: right; }
   .map-results { position: absolute; z-index: 3; right: 16px; top: 16px; bottom: 16px; width: 420px; display: flex; flex-direction: column; background: #101923f2; border: 1px solid #57718888; border-radius: 14px; overflow: hidden; }
   .map-results.group-open { width: 440px; }
-  .map-results.collapsed { bottom: auto; width: 190px; }
-  .panel-header { display: flex; align-items: center; justify-content: space-between; padding: 14px; }
+  .map-results.collapsed { bottom: auto; width: max-content; min-width: 190px; }
+  .panel-header { display: flex; flex: none; gap: 12px; align-items: center; justify-content: space-between; padding: 14px; }
   .panel-header div { display: flex; flex-direction: column; gap: 3px; }
   .panel-header strong { font-size: 14px; }
   .panel-header span { color: #acc4d1; font-size: 11px; }
+  .panel-header button { display:grid; place-items:center; flex:none; border-radius:7px; background:#ffffff0d; }
+  .panel-header button:hover { background:#ffffff20; }
   .panel-header button, .selected-head button, .close-button { color: #d6e6ef; background: transparent; border: 0; cursor: pointer; padding: 4px; }
   .collapsed .panel-header button { transform: rotate(180deg); }
   .panel-tabs { display: flex; padding: 0 12px 9px; gap: 5px; }
   .panel-tabs button { flex: 1; border: 0; border-radius: 7px; padding: 7px; background: #243749; color: #c0d4e0; font-size: 11px; cursor: pointer; }
   .panel-tabs button.active { background: #e7f4ff; color: #11283b; font-weight: 750; }
-  .panel-scroll { min-height: 0; overflow: auto; padding: 0 8px 10px; }
+  .panel-scroll {
+    min-height:0; overflow:auto; overscroll-behavior:contain; scrollbar-gutter:stable;
+    padding:0 9px 10px 12px; margin-right:5px;
+  }
+  .panel-scroll::-webkit-scrollbar { width:11px; }
+  .panel-scroll::-webkit-scrollbar-track { background:#24394b; border-radius:10px; }
+  .panel-scroll::-webkit-scrollbar-thumb { background:#9cc5de; border:2px solid #24394b; border-radius:10px; min-height:42px; }
+  .panel-scroll::-webkit-scrollbar-thumb:hover { background:#e3f5ff; }
+  @supports not selector(::-webkit-scrollbar) {
+    .panel-scroll { scrollbar-color:#9cc5de #24394b; }
+  }
   .result-row, .place-row { width: 100%; display: flex; align-items: center; gap: 9px; border: 0; border-radius: 9px; padding: 7px; background: transparent; color: #f1f7fb; text-align: left; cursor: pointer; }
   .result-row:hover, .place-row:hover { background: #29475c; }
   .row-thumbnail { display: block; width: 108px; aspect-ratio: 3 / 4; flex: none; overflow: hidden; border-radius: 8px; background: #294b63; --map-thumbnail-pip-border: 2.5px; --map-thumbnail-pip-radius: 9px; }
@@ -743,14 +829,14 @@
   .place-breadcrumbs button { border: 0; background: transparent; color: #9edaff; cursor: pointer; padding: 5px 2px; font-size: 11px; }
   .place-hint { margin: 5px 9px; color: #a9becc; font-size: 11px; }
   .selected-head { display: flex; align-items: center; justify-content: space-between; padding: 7px 9px; font-size: 11px; color: #a6dfff; }
-  .group-gallery { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 4px 7px; }
+  .group-gallery { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 4px 0; }
   .gallery-card { display: flex; flex-direction: column; overflow: hidden; padding: 0; border: 1px solid #3d5e72; border-radius: 9px; color: #eef8ff; background: #1b3041; text-align: left; cursor: pointer; }
   .gallery-card:hover { border-color: #9edaff; background: #25465c; }
   .gallery-thumbnail { display: block; width: 100%; aspect-ratio: 3 / 4; overflow: hidden; background: #294b63; }
-  .gallery-card > span:last-child { display: flex; flex-direction: column; gap: 3px; padding: 7px; min-width: 0; }
+  .gallery-card > span:last-child { display: flex; flex-direction: column; gap: 4px; padding: 9px; min-width: 0; width:100%; }
   .gallery-card strong, .gallery-card small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .gallery-card strong { font-size: 11px; }
-  .gallery-card small { font-size: 10px; color: #b9cedb; }
+  .gallery-card strong { font-size: 12px; font-weight:650; }
+  .gallery-card small { font-size: 11px; color: #c4dae8; }
   .show-more { display: block; width: calc(100% - 14px); margin: 8px 7px; border: 1px solid #638ca5; border-radius: 8px; padding: 9px; background: #1e3b50; color: #d9f1ff; font-size: 11px; cursor: pointer; }
   .more-count, .panel-empty { display: block; padding: 12px; font-size: 11px; color: #bed1dd; }
   .map-tile-settings { position: absolute; z-index: 5; top: 106px; left: 16px; width: min(320px, calc(100% - 34px)); padding: 16px; border-radius: 12px; background: #101923; border: 1px solid #69889d; box-shadow: 0 12px 28px #0009; }
@@ -770,6 +856,7 @@
   :global(.memory-map-pin.is-focused) { z-index: 2; border-color: #7dd3fc; box-shadow: 0 8px 22px #06111ed9, 0 0 0 4px #7dd3fc66; }
   :global(.memory-map-pin.is-focused::after) { background: #7dd3fc; }
   :global(.memory-map-pin::after) { content: ''; position: absolute; left: calc(50% - 10px); bottom: -13px; width: 20px; height: 13px; background: white; clip-path: polygon(0 0, 100% 0, 50% 100%); }
+  :global(.memory-map-pin.is-below::after) { top: -13px; bottom: auto; transform: rotate(180deg); }
   :global(.memory-map-pin-photo) { position: absolute; inset: 0; overflow: hidden; border-radius: 8px; }
   :global(.memory-map-pin-main) { display: block; width: 100%; height: 100%; object-fit: cover; }
   :global(.memory-map-pin-pip) { position: absolute; left: 4%; top: 4%; width: 40%; aspect-ratio: 3 / 4; border: 2px solid white; border-radius: 6px; object-fit: cover; box-shadow: 0 2px 7px #06111eb8; }

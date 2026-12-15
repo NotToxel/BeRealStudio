@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import puppeteer from 'puppeteer-core';
+import { launchTestBrowser } from './launch-test-browser.mjs';
 
 const browserPath = [
   process.env.SCREENSHOT_BROWSER_PATH,
@@ -17,7 +17,7 @@ const redactKey = (text) => mapTilerKey
   ? text.replaceAll(mapTilerKey, '[redacted]').replaceAll(encodeURIComponent(mapTilerKey), '[redacted]')
   : text;
 
-const browser = await puppeteer.launch({ executablePath: browserPath, headless: true, args: ['--no-sandbox'] });
+const { browser, closeBrowser } = await launchTestBrowser({ executablePath: browserPath, headless: true, args: ['--no-sandbox'] });
 try {
   const baseUrl = process.env.MAP_VERIFY_BASE_URL || 'http://127.0.0.1:1420';
   const page = await browser.newPage();
@@ -57,7 +57,7 @@ try {
     canvasWidth: document.querySelector('.maplibregl-canvas')?.clientWidth,
     canvasHeight: document.querySelector('.maplibregl-canvas')?.clientHeight,
   }));
-  const screenshot = path.resolve('docs/screenshots/06_memories_map.png');
+  const screenshot = path.resolve(process.env.MAP_SCREENSHOT_DIR || 'docs/screenshots', '06_memories_map.png');
   await page.screenshot({ path: screenshot });
   if (errors.length || !result.canvasWidth || !result.mapped?.includes('5 mapped') || !result.resultRows || result.rowCameraImages < 10) {
     throw new Error(JSON.stringify({ result, errors }));
@@ -77,6 +77,7 @@ try {
   if (Math.abs(thumbnailLayout.aspect - .75) > .02 || thumbnailLayout.frameWidth < 90 || Math.abs(thumbnailLayout.insetFraction - .42) > .02 || thumbnailLayout.insetWidth < 35 || Math.abs(thumbnailLayout.insetTop - .0378) > .02 || !thumbnailLayout.swapped) {
     throw new Error(`Map thumbnail is too small or has the wrong camera layout: ${JSON.stringify(thumbnailLayout)}`);
   }
+  const expectedCount = await page.$eval('.memory-map-cluster', el => Number(el.getAttribute('aria-label').match(/\d+/)[0]));
   const transitionSamples = await page.evaluate(async () => {
     document.querySelector('.memory-map-cluster')?.click();
     const samples = [];
@@ -95,13 +96,26 @@ try {
     throw new Error(`Photo pins did not split during zoom: ${JSON.stringify(transitionSamples)}`);
   }
   if (!expanded.pins) throw new Error(`Cluster did not expand to photo pins: ${JSON.stringify(expanded)}`);
+  const openedCount = await page.$eval('.selected-head', el => Number(el.textContent.match(/\d+/)[0]));
+  if (openedCount !== expectedCount) throw new Error('Cluster count and gallery size differ');
+  const overlaps = await page.evaluate(() => {
+    const targets = [...document.querySelectorAll('.memory-map-pin, .memory-map-cluster, .map-results')];
+    return targets.filter(pin => pin.matches('.memory-map-pin')).some(pin => {
+      const a = pin.getBoundingClientRect();
+      return targets.some(other => {
+        const b = other.getBoundingClientRect();
+        return other !== pin && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+      });
+    });
+  });
+  if (overlaps) throw new Error('Map preview overlaps a count, another preview or results panel');
   const mapPinLayout = await page.evaluate(() => {
     const pin = document.querySelector('.memory-map-pin');
     const frame = pin.getBoundingClientRect();
     const inset = pin.querySelector('.memory-map-pin-pip')?.getBoundingClientRect();
-    return { width: frame.width, height: frame.height, insetWidth: inset?.width, insetHeight: inset?.height, pointerBottom: getComputedStyle(pin, '::after').bottom };
+    return { width: frame.width, height: frame.height, insetWidth: inset?.width, insetHeight: inset?.height, pointerEdge: getComputedStyle(pin, '::after')[pin.classList.contains('is-below') ? 'top' : 'bottom'] };
   });
-  if (Math.abs(mapPinLayout.width / mapPinLayout.height - .75) > .01 || mapPinLayout.width < 90 || (mapPinLayout.insetWidth ?? 0) < 34 || mapPinLayout.pointerBottom !== '-13px') {
+  if (Math.abs(mapPinLayout.width / mapPinLayout.height - .75) > .01 || mapPinLayout.width < 90 || (mapPinLayout.insetWidth ?? 0) < 34 || mapPinLayout.pointerEdge !== '-13px') {
     throw new Error(`Map photo pin has the wrong BeReal proportions: ${JSON.stringify(mapPinLayout)}`);
   }
   const markerBeforePan = await page.evaluate(() => {
@@ -118,7 +132,7 @@ try {
   await new Promise((resolve) => setTimeout(resolve, 750));
   const markerAfterPan = await page.evaluate(() => document.querySelector('.memory-map-pin')?.style.transform);
   if (!markerAfterPan || markerAfterPan === markerBeforePan.transform) throw new Error('Photo pin did not move with the map pan.');
-  const detailScreenshot = path.resolve('docs/screenshots/07_memories_map_detail.png');
+  const detailScreenshot = path.resolve(process.env.MAP_SCREENSHOT_DIR || 'docs/screenshots', '07_memories_map_detail.png');
   await page.screenshot({ path: detailScreenshot });
   await page.evaluate(() => document.querySelector('.memory-map-pin')?.click());
   const selected = await page.evaluate(() => document.querySelector('.selected-head')?.textContent?.trim() || '');
@@ -167,7 +181,7 @@ try {
   });
   await page.waitForFunction(() => document.querySelector('.map-topline')?.textContent?.includes('125 mapped'));
   await new Promise((resolve) => setTimeout(resolve, 1800));
-  const densityScreenshot = path.resolve('docs/screenshots/09_memories_map_density.png');
+  const densityScreenshot = path.resolve(process.env.MAP_SCREENSHOT_DIR || 'docs/screenshots', '09_memories_map_density.png');
   await page.screenshot({ path: densityScreenshot });
   let clusterGalleryCount = 0;
   for (let attempt = 0; attempt < 8 && clusterGalleryCount < 120; attempt++) {
@@ -209,10 +223,22 @@ try {
     throw new Error('Gallery cards do not show both BeReal cameras.');
   }
   await new Promise((resolve) => setTimeout(resolve, 1000));
-  const denseScreenshot = path.resolve('docs/screenshots/08_memories_map_dense_gallery.png');
+  const denseScreenshot = path.resolve(process.env.MAP_SCREENSHOT_DIR || 'docs/screenshots', '08_memories_map_dense_gallery.png');
   await page.screenshot({ path: denseScreenshot });
   await page.evaluate(() => document.querySelector('.show-more')?.click());
   if (await page.evaluate(() => document.querySelectorAll('.group-gallery .gallery-card').length) !== 80) throw new Error('Dense gallery pagination failed.');
+  const focusDate = await page.evaluate(async () => {
+    const { filteredMemories, showMemoryOnMap } = await import('/src/lib/memoriesStore.ts');
+    let target;
+    filteredMemories.subscribe(items => { target = items.find(item => item.id === 'dense-7'); })();
+    showMemoryOnMap(target);
+    return target.dateFormatted;
+  });
+  await page.waitForSelector('.memory-map-pin.is-focused[data-cover="dense-7"]', {timeout: 5000});
+  const firstCard = await page.$eval('.gallery-card', el => el.getAttribute('aria-label'));
+  if (!firstCard.includes(focusDate)) throw new Error('Selected map preview differs from the first gallery photo');
+  await page.click('[aria-label="Clear selection"]');
+  await page.waitForSelector('.memory-map-pin.is-focused', {hidden:true, timeout: 3000});
   if (mapTilerKey) {
     await page.goto(`${baseUrl}/?demo=1&view=memories`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.segment-btn');
@@ -241,5 +267,5 @@ try {
   }
   console.log(JSON.stringify({ result, thumbnailLayout, transitionSamples, wheelSamples, expanded, mapPinLayout, markerBeforePan, markerAfterPan, selected, feedOpened, clusterGalleryCount, countries, cities, suburbs, denseGallery, screenshot, detailScreenshot, denseScreenshot, densityScreenshot, errors }, null, 2));
 } finally {
-  await browser.close();
+  await closeBrowser();
 }
