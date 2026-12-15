@@ -8,9 +8,7 @@
     isMemoryVideo,
     getSafeImageSrc,
     globalPerspective,
-    type PhotoExportPreferences,
     type VideoExportPreferences,
-    type BtsExportPreferences,
     getFormattedExportFilename,
     memoryExportSavePath,
   } from '$lib/memoriesStore';
@@ -38,7 +36,7 @@
   import Toggle from '$components/Toggle.svelte';
   import ExportCaptureTimezone from './ExportCaptureTimezone.svelte';
   import { getSystemTimezone } from '$lib/timezones';
-  import { activePhotoArchive, defaultPhotoEdits, getPhotoEdits, getSavedPhotoEdit, openOrientationEditor, photoEditKey, rememberViewerCameraSwap, savedPhotoEdits, viewerCameraSwaps, viewerInsetCorners } from '$lib/photoEdits';
+  import { defaultPhotoEdits, getPhotoEdits, getSavedPhotoEdit, openOrientationEditor, savedPhotoEdits } from '$lib/photoEdits';
 
   let isExporting = false;
   let exportSuccess = false;
@@ -79,9 +77,8 @@
   $: isPipApplicable = (selectedType === 'combined_pip' || selectedType === 'motion_photo' || selectedType === 'apple_live_photo' || selectedType === 'apple_live_photo_pvt') && !!memory?.secondaryPath;
   $: isEditablePhoto = !isVideo && ['combined_pip', 'combined_sidebyside', 'primary_only', 'secondary_only'].includes(selectedType);
   $: photoEdits = $savedPhotoEdits && memory ? getPhotoEdits(memory.primaryPath || '') : { ...defaultPhotoEdits };
-  $: viewerKey = memory?.primaryPath ? photoEditKey(memory.primaryPath, $activePhotoArchive) : undefined;
-  $: viewerCorner = viewerKey ? $viewerInsetCorners[viewerKey] : undefined;
-  $: exportSwapped = isEditablePhoto && !!memory?.secondaryPath && ((viewerKey ? $viewerCameraSwaps[viewerKey] : undefined) ?? ($globalPerspective === 'secondary'));
+  let swapOverride: boolean | undefined;
+  $: exportSwapped = isEditablePhoto && !!memory?.secondaryPath && (swapOverride ?? ($globalPerspective === 'secondary'));
   $: exportPrimaryPath = exportSwapped ? memory?.secondaryPath : memory?.primaryPath;
   $: exportSecondaryPath = exportSwapped ? memory?.primaryPath : memory?.secondaryPath;
   $: primaryRotation = (photoEdits.primaryRotation + primaryRotationOffset) % 360;
@@ -96,18 +93,22 @@
     effectivePhotoEdits.frame !== 'auto' || selectedCorner !== 'top-left';
   $: if (state?.isOpen && memory && $savedPhotoEdits) {
     const savedCorner = getSavedPhotoEdit(memory.primaryPath || '')?.edits.pipCorner;
-    if (!isVideo && savedCorner && !state.initialCorner && !viewerCorner) selectedCorner = savedCorner;
+    if (!isVideo && savedCorner && !state.initialCorner) selectedCorner = savedCorner;
   }
 
   // Sync state when modal is opened for a specific memory
   $: if (!state?.isOpen) initializedMemoryId = undefined;
   $: if (state?.isOpen && memory && initializedMemoryId !== memory.id) {
     initializedMemoryId = memory.id;
+    exportError = '';
+    exportSuccess = false;
+    isExporting = false;
     frameOverride = null;
     primaryRotationOffset = 0;
     secondaryRotationOffset = 0;
     fallbackTimezone = getSystemTimezone();
-    const initialCorner = state.initialCorner ?? viewerCorner;
+    swapOverride = state.initialSwapped;
+    const initialCorner = state.initialCorner;
     const savedCorner = getSavedPhotoEdit(memory.primaryPath || '')?.edits.pipCorner;
     if (initialCorner) {
       selectedCorner = initialCorner;
@@ -154,7 +155,7 @@
 
   function swapExportCameras() {
     if (memory?.primaryPath && memory.secondaryPath) {
-      rememberViewerCameraSwap(memory.primaryPath, $activePhotoArchive, !exportSwapped);
+      swapOverride = !exportSwapped;
     }
   }
 
@@ -172,12 +173,13 @@
     frameOverride = 'auto';
     selectedCorner = 'top-left';
     if (exportSwapped && memory?.primaryPath) {
-      rememberViewerCameraSwap(memory.primaryPath, $activePhotoArchive, false);
+      swapOverride = false;
     }
   }
 
   async function handleConfirmExport() {
     if (!memory || !exportPrimaryPath) return;
+    const session = state;
     const editsSnapshot = { ...effectivePhotoEdits };
     const primaryPath = exportPrimaryPath;
     const secondaryPath = exportSecondaryPath;
@@ -186,31 +188,6 @@
       isExporting = true;
       exportSuccess = false;
       exportError = '';
-
-      // Save preference partitioned specifically by media kind
-      if (selectedType === 'bts_only') {
-        btsExportPreferences.set({
-          exportType: 'bts_only',
-          isDefaultSet: makeDefault,
-        });
-      } else if (isVideo) {
-        videoExportPreferences.set({
-          exportType: selectedType as any,
-          embedGps,
-          isDefaultSet: makeDefault,
-          pipCorner: selectedCorner,
-        });
-      } else {
-        photoExportPreferences.set({
-          exportType: selectedType as any,
-          format: selectedFormat,
-          quality: imageQuality,
-          embedExif,
-          embedGps,
-          isDefaultSet: makeDefault,
-          pipCorner: selectedCorner,
-        });
-      }
 
       const isVideoExport = isVideo || selectedType === 'bts_only';
       const ext = selectedType === 'apple_live_photo_pvt' ? 'pvt' : isVideoExport ? 'mp4' : selectedFormat.toLowerCase() === 'png' ? 'png' : selectedFormat.toLowerCase() === 'webp' ? 'webp' : 'jpg';
@@ -230,6 +207,7 @@
         filters,
       });
 
+      if (state !== session) return;
       if (!savePath) {
         isExporting = false;
         return;
@@ -254,21 +232,38 @@
         photoEdits: editsSnapshot,
       });
 
+      if (state !== session) return;
+      // A cancelled or failed save must not change one-click download defaults.
+      // Keep a viewer-only corner local unless the user explicitly makes it a default.
+      if (selectedType === 'bts_only') {
+        btsExportPreferences.set({ exportType: 'bts_only', isDefaultSet: makeDefault });
+      } else if (isVideo) {
+        videoExportPreferences.set({
+          exportType: selectedType as VideoExportPreferences['exportType'], embedGps, isDefaultSet: makeDefault,
+          pipCorner: makeDefault ? selectedCorner : $videoExportPreferences.pipCorner,
+        });
+      } else {
+        photoExportPreferences.set({
+          exportType: selectedType, format: selectedFormat, quality: imageQuality,
+          embedExif, embedGps, isDefaultSet: makeDefault,
+          pipCorner: makeDefault ? selectedCorner : $photoExportPreferences.pipCorner,
+        });
+      }
       exportSuccess = true;
       setTimeout(() => {
+        if (state !== session) return;
         closeExportModal();
         exportSuccess = false;
       }, 600);
     } catch (err) {
+      if (state !== session) return;
       console.error('Failed to export memory:', err);
       exportError = `Export failed: ${err instanceof Error ? err.message : String(err)}`;
     } finally {
-      isExporting = false;
+      if (state === session) isExporting = false;
     }
   }
 </script>
-
-<svelte:window on:keydown={(e) => e.key === 'Escape' && closeExportModal()} />
 
 {#if state.isOpen && memory}
   <div
@@ -526,8 +521,8 @@
             <div class="corner-selector-container">
               <!-- Interactive Visual Mini Canvas -->
               <div class="mini-canvas-card">
-                {#if memory.primaryPath}
-                  {@render cornerPreviewMedia(memory.primaryPath, primaryIsVideo, 'mini-primary-media')}
+                {#if exportPrimaryPath}
+                  {@render cornerPreviewMedia(exportPrimaryPath, primaryIsVideo, 'mini-primary-media')}
                 {:else}
                   <div class="mini-empty-bg"></div>
                 {/if}
@@ -549,8 +544,8 @@
                   >
                     {#if selectedCorner === corner}
                       <div class="mini-pip-preview">
-                        {#if memory.secondaryPath}
-                          {@render cornerPreviewMedia(memory.secondaryPath, secondaryIsVideo)}
+                        {#if exportSecondaryPath}
+                          {@render cornerPreviewMedia(exportSecondaryPath, secondaryIsVideo)}
                         {/if}
                       </div>
                     {:else}

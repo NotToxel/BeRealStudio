@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { exportMedia } from '$lib/downloadMemory';
   import { onDestroy } from 'svelte';
   import { openOrientationEditor } from "$lib/photoEdits";
   import { isMemoryVideo } from "$lib/memoriesStore";
@@ -8,7 +9,6 @@
     closeContextMenu,
     openFeedAt,
     openExportModal,
-    photoExportPreferences,
     selectedMemoryIds,
     selectedCount,
     toggleMemorySelection,
@@ -99,14 +99,16 @@
   }
 
   async function handleExport(exportType: 'combined_pip' | 'combined_sidebyside' | 'primary_only' | 'secondary_only' | 'bts_only' | 'motion_photo' | 'apple_live_photo' | 'apple_live_photo_pvt') {
+    const post = memory;
     closeContextMenu();
-    if (!memory || !memory.primaryPath) return;
+    if (!post || !post.primaryPath) return;
 
     try {
       isExporting = true;
-      const isVideo = exportType === 'bts_only';
+      const media = exportMedia(post, post.primaryPath, exportType);
+      const isVideo = isMemoryVideo(post) || exportType === 'bts_only';
       const ext = isVideo ? 'mp4' : exportType === 'apple_live_photo_pvt' ? 'pvt' : 'jpg';
-      const defaultFilename = getFormattedExportFilename(memory, exportType, ext);
+      const defaultFilename = getFormattedExportFilename(post, exportType, ext);
       const filters = isVideo
         ? [{ name: 'MP4 Video', extensions: ['mp4'] }]
         : exportType === 'apple_live_photo_pvt'
@@ -124,24 +126,22 @@
       }
 
       await exportSingleMemory({
-        memoryIndex: memory.index,
-        primaryPath: memory.primaryPath,
-        secondaryPath: memory.secondaryPath,
-        btsPath: memory.btsPath,
+        memoryIndex: post.index,
+        ...media,
+        btsPath: post.btsPath,
         outputPath: savePath,
         exportType,
         format: 'Jpeg',
         quality: 92,
         embedExif: true,
-        takenAt: memory.takenAt,
-        fallbackTimezone: memory.timezoneOverride,
-        latitude: memory.location ? memory.location.latitude : undefined,
-        longitude: memory.location ? memory.location.longitude : undefined,
-        caption: memory.caption,
-        pipCorner: $photoExportPreferences.pipCorner || 'top-left',
+        takenAt: post.takenAt,
+        fallbackTimezone: post.timezoneOverride,
+        latitude: post.location ? post.location.latitude : undefined,
+        longitude: post.location ? post.location.longitude : undefined,
+        caption: post.caption,
       });
     } catch (err) {
-      console.error('Failed to export memory from context menu:', err);
+      console.error('Failed to export post from context menu:', err);
     } finally {
       isExporting = false;
     }
@@ -343,6 +343,17 @@
 
     <!-- Copy Group -->
     <div class="menu-section-label">COPY INFO</div>
+
+    {#if memory.social?.music?.trim()}
+      <button
+        type="button"
+        class="menu-item"
+        on:click={() => handleCopy(memory?.social?.music?.trim() || '', 'song')}
+      >
+        <Copy size={13} class="menu-item-icon" />
+        <span>Copy Song</span>
+      </button>
+    {/if}
 
     {#if memory.caption}
       <button

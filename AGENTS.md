@@ -109,6 +109,16 @@ BeRealStudio/
 
 ---
 
+## Studio interface conventions
+
+- Start with the nearest finished Studio view and the tokens in `src/styles/global.css`. Reuse shared components, Inter type styles, surface colors, radii, borders, focus rings, and the existing Lucide icon scale. Style headings, supporting text, numbers, and empty states explicitly.
+- Use Studio pickers, buttons, toggles, and dialogs. Avoid browser-default selects, disclosure triangles, unstyled text actions, and bare form controls. Keep semantic HTML, accessible names, keyboard operation, visible focus, and disabled states.
+- Place actions beside the content they affect or in a consistent header, toolbar, or footer. Keep related controls aligned and grouped. Reserve floating controls for overlays with a clear anchor and purpose.
+- Opening a picker or reviewing a long list should preserve the surrounding viewport and scroll position. Fit menus to the nearest clipping container and the window. Keep the scrollbar, checkmarks, and count badges visible at both edges. Scroll long content inside the surface.
+- Use the shared dual-camera rendering and portrait proportions for BeReals. Keep captions and dates associated with their photo. Show the originating post from a reaction and make linked archive sources clear. Filter badges count distinct posts per option.
+- Keep map previews anchored while panning. Let them pass behind floating controls and partially cross the viewport edge. Keep controls legible and clickable.
+- Check affected states in a headless browser at compact and wide sizes. Exercise long labels, open menus at the right edge, scrolling, keyboard dismissal, empty results, and populated views as relevant.
+
 ## 🛠️ Development & Build Commands (Powered by Bun)
 
 - **Development Server:** `bun run tauri dev`

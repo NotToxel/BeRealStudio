@@ -1,19 +1,18 @@
 <script lang="ts">
+  import { createViewerLayout } from '$lib/viewerLayout';
   import { tick, onDestroy } from 'svelte';
   import { fade, scale } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
   import type { ExplorerMemory } from '$lib/types';
   import {
+    exportModalState,
+    globalPerspective,
+    activeExplorerView,
     activeFeedMemory,
     activeFeedIndex,
     closeFeed,
     filteredMemories,
     explorerData,
-    openExportModal,
-    exportPreferences,
-    photoExportPreferences,
-    videoExportPreferences,
-    isMemoryVideo,
     memoryHeaderSettings,
     showMemoryDebugBadges,
     formatMemoryLocation,
@@ -21,18 +20,46 @@
     isLateBeReal,
     formatMemoryCaptureTime,
     showMemoryOnMap,
-    getFormattedExportFilename,
-    memoryExportSavePath,
   } from '$lib/memoriesStore';
-  import { exportSingleMemory } from '$lib/tauri';
-  import { save } from '@tauri-apps/plugin-dialog';
+  import { handleQuickDownload } from '$lib/downloadMemory';
+  import { details, interactions, libraryOwner, profile } from '$lib/morphe';
+  import MusicLine from './MusicLine.svelte';
+  import ReactionStack from './ReactionStack.svelte';
   import DualCameraFrame from './DualCameraFrame.svelte';
   import MemoryActionMenu from './MemoryActionMenu.svelte';
   import PerspectiveSwitcher from './PerspectiveSwitcher.svelte';
   import ArrowLeft from 'lucide-svelte/icons/arrow-left';
+  import Info from 'lucide-svelte/icons/info';
+  import MessageSquare from 'lucide-svelte/icons/message-square';
   import Download from 'lucide-svelte/icons/download';
 
-  const CARD_HEIGHT = 750; // Reference height for virtual spacers
+  const { layouts, perspective, forExport } = createViewerLayout();
+
+  const gap = 18;
+  let measured = new Map<string, number>();
+  let feedWidth = 0;
+  $: { feedWidth; $interactions; $activeFeedMemory; measured = new Map(); }
+  $: offsets = cardOffsets($filteredMemories, measured, $interactions);
+  function cardOffsets(items: ExplorerMemory[], heights: Map<string, number>, show: boolean) {
+    const positions = [0];
+    for (const item of items) {
+      const comments = show ? Math.min(item.social?.comments.length || 0, 3) : 0;
+      const estimate = 735 + (comments ? 35 + comments * 23 : 0);
+      positions.push(positions[positions.length - 1] + (heights.get(item.id) ?? estimate) + gap);
+    }
+    return positions;
+  }
+  function measure(node: HTMLElement, id: string) {
+    const observer = new ResizeObserver(() => {
+      if (node.offsetHeight && measured.get(id) !== node.offsetHeight)
+        measured = measured.set(id, node.offsetHeight);
+    });
+    observer.observe(node);
+    return { destroy: () => observer.disconnect() };
+  }
+  function center(idx:number, vh:number) {
+    return Math.max(0, offsets[idx] - Math.max(0, (vh - (offsets[idx + 1] - offsets[idx])) / 2));
+  }
 
   let scrollContainer: HTMLElement | null = null;
   let activeIndex = 0;
@@ -45,8 +72,8 @@
   $: windowEnd = Math.min($filteredMemories.length, activeIndex + 3);
   $: visibleSlice = $filteredMemories.slice(windowStart, windowEnd);
 
-  $: topSpacerHeight = windowStart * CARD_HEIGHT;
-  $: bottomSpacerHeight = Math.max(0, ($filteredMemories.length - windowEnd) * CARD_HEIGHT);
+  $: topSpacerHeight = offsets[windowStart] || 0;
+  $: bottomSpacerHeight = Math.max(0, offsets[offsets.length - 1] - offsets[windowEnd] - gap);
 
   $: currentMemory = $filteredMemories[activeIndex] || $activeFeedMemory;
 
@@ -67,8 +94,7 @@
 
     // Approximate initial scroll position
     const vh = scrollContainer.clientHeight || 750;
-    const centerOffset = Math.max(0, (vh - CARD_HEIGHT) / 2);
-    const targetScroll = Math.max(0, targetIdx * CARD_HEIGHT - centerOffset);
+    const targetScroll = center(targetIdx, vh);
     scrollContainer.scrollTop = targetScroll;
     scrollTop = targetScroll;
 
@@ -97,10 +123,13 @@
     if (!el) return;
     scrollTop = el.scrollTop;
     if (!isJumping) {
-      const newIdx = Math.min(
-        $filteredMemories.length - 1,
-        Math.max(0, Math.round((scrollTop + CARD_HEIGHT * 0.35) / CARD_HEIGHT))
-      );
+      const middle = scrollTop + el.clientHeight / 2;
+      let newIdx = 0, hi = offsets.length - 2;
+      while (newIdx < hi) {
+        const mid = (newIdx + hi) >> 1;
+        if (offsets[mid + 1] <= middle) newIdx = mid + 1;
+        else hi = mid;
+      }
       if (newIdx !== activeIndex) {
         activeIndex = newIdx;
       }
@@ -125,13 +154,12 @@
       }
     }
     const vh = scrollContainer.clientHeight || 750;
-    const centerOffset = Math.max(0, (vh - CARD_HEIGHT) / 2);
-    const targetScroll = Math.max(0, idx * CARD_HEIGHT - centerOffset);
+    const targetScroll = center(idx, vh);
     scrollContainer.scrollTo({ top: targetScroll, behavior: 'smooth' });
   }
 
   function handleKeydown(e: KeyboardEvent) {
-    if (!$activeFeedMemory) return;
+    if (!$activeFeedMemory || $details || $exportModalState.isOpen) return;
     if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || (e.target as HTMLElement)?.closest('input, textarea, select, [contenteditable="true"]')) return;
     if (e.key === 'Escape') {
       handleClose();
@@ -148,63 +176,23 @@
     }
   }
 
-  async function handleQuickDownload(mem: ExplorerMemory) {
-    if (!mem.primaryPath) return;
-    const isVideo = isMemoryVideo(mem);
-    const prefs = isVideo ? $videoExportPreferences : $photoExportPreferences;
-    
-    if (!prefs.isDefaultSet) {
-      openExportModal(mem);
-      return;
-    }
-
-    try {
-      const ext = prefs.exportType === 'apple_live_photo_pvt' ? 'pvt' : isVideo ? 'mp4' : (prefs as any).format?.toLowerCase() === 'png' ? 'png' : (prefs as any).format?.toLowerCase() === 'webp' ? 'webp' : 'jpg';
-      const defaultFilename = getFormattedExportFilename(mem, prefs.exportType, ext);
-
-      const savePath = await save({
-        defaultPath: await memoryExportSavePath(defaultFilename),
-        filters: isVideo ? [{ name: 'MP4 Video', extensions: ['mp4'] }] : [{ name: ext === 'pvt' ? 'Apple Live Photo package' : 'Image', extensions: [ext] }],
-      });
-
-      if (!savePath) return;
-
-      await exportSingleMemory({
-        memoryIndex: mem.index,
-        primaryPath: mem.primaryPath,
-        secondaryPath: mem.secondaryPath,
-        btsPath: mem.btsPath,
-        outputPath: savePath,
-        exportType: prefs.exportType,
-        format: isVideo ? 'Jpeg' : (prefs as any).format || 'Jpeg',
-        quality: isVideo ? 95 : (prefs as any).quality || 95,
-        embedExif: isVideo ? true : (prefs as any).embedExif ?? true,
-        takenAt: mem.takenAt,
-        fallbackTimezone: mem.timezoneOverride,
-        latitude: prefs.embedGps && mem.location ? mem.location.latitude : undefined,
-        longitude: prefs.embedGps && mem.location ? mem.location.longitude : undefined,
-        caption: mem.caption,
-        pipCorner: prefs.pipCorner || 'top-left',
-      });
-    } catch (e) {
-      console.error('Quick download failed:', e);
-      openExportModal(mem);
-    }
-  }
-
   function handleClose() {
     lastJumpedId = null;
     closeFeed();
   }
 
-  $: if (!$activeFeedMemory) lastJumpedId = null;
+  $: if (!$activeFeedMemory) {
+    lastJumpedId = null;
+    layouts.clear();
+    perspective.set(undefined);
+  }
 
   function handleShowOnMap(memory: ExplorerMemory) {
     handleClose();
     showMemoryOnMap(memory);
   }
 
-  $: userName = $explorerData?.userName || 'toxel';
+  $: userName = $explorerData?.userName || ($explorerData?.enhanced ? $libraryOwner || 'You' : 'toxel');
   $: profilePic = $explorerData?.profilePictureDataUrl || '';
 </script>
 
@@ -241,14 +229,23 @@
 
         <div class="top-date-indicator">
           <span class="top-date-text">{currentMemory.dateFormatted}</span>
-          <span class="top-index-text">{activeIndex + 1} of {$filteredMemories.length}</span>
+          <span class="top-index-text">{activeIndex + 1} of {$filteredMemories.length}
+            {#if $explorerData?.enhanced?.original}
+              {@const library = $explorerData.enhanced}
+              <!-- Import keeps GDPR rows in place and appends sidecar-only posts. -->
+              {#if library.matched != null && library.retained != null}
+                · {currentMemory.index >= library.matched + library.retained ? 'Morphe only' : currentMemory.social ? 'GDPR + Morphe' : 'GDPR only'}
+              {/if}
+            {/if}
+          </span>
         </div>
 
         <div class="top-actions">
+          <PerspectiveSwitcher variant="toolbar" perspective={$perspective ?? $globalPerspective} onChange={perspective.set} />
           <button
             type="button"
             class="quick-download-btn"
-            on:click={() => handleQuickDownload(currentMemory)}
+            on:click={() => handleQuickDownload(currentMemory, forExport(currentMemory.primaryPath))}
             title="Export / Download this memory"
             aria-label="Download memory"
           >
@@ -261,6 +258,7 @@
       <!-- High-Performance Windowed Infinite Scroll Viewport -->
       <div
         bind:this={scrollContainer}
+        bind:clientWidth={feedWidth}
         data-navigation-scroll="memory-feed"
         class="feed-scroll-viewport custom-thick-scrollbar"
         on:scroll={handleScroll}
@@ -270,13 +268,13 @@
           <div class="virtual-spacer" style="height: {topSpacerHeight}px;"></div>
         {/if}
 
-        <div class="feed-cards-container">
+        <div class="feed-cards-container" style:gap={gap + "px"}>
           {#each visibleSlice as memory (memory.id)}
             {@const locText = formatMemoryLocation(memory, $memoryHeaderSettings)}
             {@const timeText = formatMemoryTimeTag(memory, $memoryHeaderSettings)}
             {@const isLate = isLateBeReal(memory)}
 
-            <article id="feed-card-{memory.id}" class="feed-post-card">
+            <article id="feed-card-{memory.id}" class="feed-post-card" use:measure={memory.id}>
               <!-- Post Header Row with Avatar, Name, Location/Time, Download & Action Menu -->
               <div class="post-header-row">
                 <div class="user-avatar-wrap">
@@ -294,7 +292,9 @@
                     <span class="user-name">{userName}</span>
                   </div>
 
-                  {#if locText || timeText}
+                  {#if memory.social?.music}
+                    <MusicLine music={memory.social.music} location={[locText,timeText].filter(Boolean).join(' · ')}/>
+                  {:else if locText || timeText}
                     <div class="user-subtitle-row">
                       {#if locText}
                         {#if memory.location}
@@ -322,10 +322,13 @@
 
                 <!-- Action Buttons directly on each memory post -->
                 <div class="post-header-actions">
+                  {#if memory.social}
+                    <button class="quick-download-btn" aria-label="Memory details" title="Memory details" on:click={()=>details.set({memory,tab:'details'})}><Info size={15}/></button>
+                  {/if}
                   <button
                     type="button"
                     class="quick-download-btn"
-                    on:click|stopPropagation={() => handleQuickDownload(memory)}
+                    on:click|stopPropagation={() => handleQuickDownload(memory, forExport(memory.primaryPath))}
                     title="Export / Download this memory"
                     aria-label="Download memory"
                   >
@@ -359,7 +362,26 @@
                   rawJson={memory.rawJson}
                   debugInfo={memory.debugInfo}
                 />
+                {#if memory.social}<ReactionStack {memory}/>{/if}
               </div>
+              {#if memory.social?.comments.length && $interactions}
+                <div class="thread">
+                  <button class="thread-link" on:click={() => details.set({memory, tab: 'comments'})}>
+                    <MessageSquare size={16} fill="currentColor" aria-hidden="true" />
+                    {#if memory.social.comments.length === 1}View comment{:else}View all {memory.social.comments.length} comments{/if}
+                  </button>
+                  {#each [...memory.social.comments].sort((a,b)=>Date.parse(a.postedAt)-Date.parse(b.postedAt)).slice(-3) as c}
+                    <p>
+                      <button class="author" title={c.username} on:click={() => {
+                        profile.set(c.username);
+                        activeExplorerView.set('people');
+                        closeFeed();
+                      }}>{c.username}</button>
+                      <button class="comment-text" on:click={() => details.set({memory, tab: 'comments'})}>{c.text}</button>
+                    </p>
+                  {/each}
+                </div>
+              {/if}
 
               <!-- Dev Debug JSON & Extraction Inspector (Hidden behind $showMemoryDebugBadges flag) -->
               {#if $showMemoryDebugBadges && (memory.rawJson || memory.debugInfo)}
@@ -401,8 +423,7 @@
         {/if}
       </div>
 
-      <!-- Always Visible Pinned Bottom-Left Perspective Toggle (Cannot be scrolled off) -->
-      <PerspectiveSwitcher variant="floating-modal" />
+
     </div>
   </div>
 {/if}
@@ -452,9 +473,9 @@
   .feed-top-bar {
     position: sticky;
     top: 0;
-    display: flex;
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
     align-items: center;
-    justify-content: space-between;
     padding: 8px 16px;
     min-height: 48px;
     height: 48px;
@@ -482,7 +503,6 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 32px;
     width: 100%;
   }
 
@@ -512,7 +532,7 @@
   .feed-card-divider {
     height: 1px;
     background: rgba(255, 255, 255, 0.08);
-    margin-top: 20px;
+    margin-top: 4px;
     width: 100%;
   }
 
@@ -559,7 +579,9 @@
     line-height: 1.2;
   }
 
+  .back-nav-btn { justify-self: start; }
   .top-actions {
+    justify-self: end;
     display: flex;
     align-items: center;
     gap: 6px;
@@ -696,7 +718,16 @@
     word-break: break-word;
   }
 
+  .thread { width: 100%; min-width: 0; padding-inline: 8px; font-size: 14px; line-height: 23px; text-align: left; }
+  .thread-link { display: flex; gap: 8px; align-items: center; color: #aaaab4; cursor: pointer; margin-bottom: 3px; }
+  .thread button:hover, .thread button:focus-visible { color: var(--text-main); }
+  .thread p { display: flex; gap: 5px; margin: 0; }
+  .thread p button { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; line-height: inherit; cursor: pointer; }
+  .author { max-width: 45%; font-weight: 700; }
+  .author:hover, .author:focus-visible { text-decoration: underline; }
+  .comment-text { flex: 1; min-width: 0; }
   .dual-frame-wrapper {
+    position:relative;
     width: 100%;
     display: flex;
     justify-content: center;
