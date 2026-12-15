@@ -121,6 +121,8 @@ pub struct DestinationStatus {
 pub struct ToolkitConfig {
     #[serde(default, skip_serializing)]
     pub photo_edits: HashMap<String, super::photo_edits::PhotoEdits>,
+    #[serde(default, skip_serializing)]
+    pub capture_timezones: HashMap<String, String>,
     pub input_path: String,
     pub output_path: String,
     pub date_range_start: Option<String>, // ISO 8601 date, e.g. "2024-01-01"
@@ -154,6 +156,7 @@ impl Default for ToolkitConfig {
     fn default() -> Self {
         Self {
             photo_edits: HashMap::new(),
+            capture_timezones: HashMap::new(),
             input_path: String::new(),
             output_path: String::new(),
             date_range_start: None,
@@ -196,6 +199,12 @@ pub struct RecapperConfig {
     pub font_path: String,
     pub font_size: u32,
     pub shadow_strength: u32,
+    #[serde(default = "default_recap_text_color")]
+    pub text_color: String,
+    #[serde(default = "default_recap_outline_color")]
+    pub outline_color: String,
+    #[serde(default = "default_recap_outline_width")]
+    pub outline_width: u32,
     pub location_enabled: bool,
     pub location_position: TextPosition,
     pub location_offset: (i32, i32),
@@ -203,6 +212,18 @@ pub struct RecapperConfig {
     pub geocoding_mode: GeocodingMode,
     pub min_duration_secs: Option<f64>,
     pub max_duration_secs: Option<f64>,
+}
+
+fn default_recap_text_color() -> String {
+    "#ffffff".into()
+}
+
+fn default_recap_outline_color() -> String {
+    "#000000".into()
+}
+
+fn default_recap_outline_width() -> u32 {
+    4
 }
 
 impl Default for RecapperConfig {
@@ -225,6 +246,9 @@ impl Default for RecapperConfig {
             font_path: String::new(),
             font_size: 100,
             shadow_strength: 5,
+            text_color: default_recap_text_color(),
+            outline_color: default_recap_outline_color(),
+            outline_width: default_recap_outline_width(),
             location_enabled: true,
             location_position: TextPosition::BelowDate,
             location_offset: (0, 0),
@@ -235,7 +259,7 @@ impl Default for RecapperConfig {
                     format: "{city}, {country}".to_string(),
                 },
             ],
-            geocoding_mode: GeocodingMode::Online,
+            geocoding_mode: GeocodingMode::Offline,
             min_duration_secs: None,
             max_duration_secs: None,
         }
@@ -299,9 +323,11 @@ pub enum SpeedMode {
     Wave,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub enum GeocodingMode {
+    #[serde(rename = "Nominatim")]
     Online,
+    #[serde(alias = "Online")]
     Offline,
 }
 
@@ -425,12 +451,24 @@ pub struct RetakeStats {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ArchivePhotoPreview {
+    pub primary: String,
+    pub secondary: Option<String>,
+    pub combined_pip: Option<String>,
+    pub reversed_pip: Option<String>,
+    pub combined_side_by_side: Option<String>,
+    pub reversed_side_by_side: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ArchiveInfo {
     pub is_valid: bool,
     pub archive_type: String, // "Zip" | "Directory"
     pub user_name: Option<String>,
     pub user_fullname: Option<String>,
     pub profile_picture_data_url: Option<String>,
+    pub photo_preview: Option<ArchivePhotoPreview>,
     pub entry_count: usize,
     pub valid_post_count: usize,
     pub corrupted_post_count: usize,
@@ -477,6 +515,7 @@ impl Default for ArchiveInfo {
             user_name: None,
             user_fullname: None,
             profile_picture_data_url: None,
+            photo_preview: None,
             entry_count: 0,
             valid_post_count: 0,
             corrupted_post_count: 0,
@@ -582,6 +621,25 @@ pub enum LogLevel {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct CaptureDateRange {
+    pub start: chrono::NaiveDate,
+    pub end: chrono::NaiveDate,
+}
+
+impl CaptureDateRange {
+    pub fn include(range: &mut Option<Self>, date: chrono::NaiveDate) {
+        match range {
+            Some(range) => {
+                range.start = range.start.min(date);
+                range.end = range.end.max(date);
+            }
+            None => *range = Some(Self { start: date, end: date }),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ProcessingResult {
     pub entries_processed: usize,
     pub files_converted: usize,
@@ -594,6 +652,12 @@ pub struct ProcessingResult {
     pub errors: Vec<String>,
     pub duration_secs: f64,
     pub output_path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capture_range: Option<CaptureDateRange>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub video_duration_secs: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub photos_exported: Option<usize>,
 }
 
 // ─── Font Info ────────────────────────────────────────────────────────────────

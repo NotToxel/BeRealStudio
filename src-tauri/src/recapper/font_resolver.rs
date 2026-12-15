@@ -1,6 +1,5 @@
 use ab_glyph::FontArc;
 use anyhow::{Context, Result};
-use std::path::Path;
 
 use crate::pipeline::types::FontInfo;
 
@@ -71,7 +70,11 @@ pub fn list_system_fonts() -> Vec<FontInfo> {
 
 /// Load a font by its built-in ID ("inter", "outfit", etc.) or from a file path on disk.
 pub fn load_font(font_id_or_path: &str) -> Result<FontArc> {
-    let lower = font_id_or_path.to_lowercase();
+    let lower = if font_id_or_path.is_empty() {
+        "inter".into()
+    } else {
+        font_id_or_path.to_lowercase()
+    };
 
     // Check built-in fonts by ID or name
     for f in BUILTIN_FONTS {
@@ -81,15 +84,7 @@ pub fn load_font(font_id_or_path: &str) -> Result<FontArc> {
         }
     }
 
-    // Try loading from file path if it exists on disk
-    if Path::new(font_id_or_path).exists() {
-        let bytes = std::fs::read(font_id_or_path)
-            .with_context(|| format!("Cannot read font file: {}", font_id_or_path))?;
-        if let Ok(font) = FontArc::try_from_vec(bytes) {
-            return Ok(font);
-        }
-    }
-
-    // Default fallback: Inter
-    FontArc::try_from_slice(BUILTIN_FONTS[0].bytes).context("Failed to load default Inter font")
+    let bytes = std::fs::read(font_id_or_path)
+        .with_context(|| format!("Cannot read font file: {}", font_id_or_path))?;
+    FontArc::try_from_vec(bytes).with_context(|| format!("Cannot use font file: {}", font_id_or_path))
 }

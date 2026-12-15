@@ -18,6 +18,15 @@ pub fn silent_command<S: AsRef<std::ffi::OsStr>>(program: S) -> Command {
 }
 
 pub(crate) fn bounded_output(command: &mut Command, seconds: u64) -> io::Result<Output> {
+    bounded_output_until(command, seconds, || false)
+}
+
+pub(crate) fn bounded_output_until(
+    command: &mut Command, seconds: u64, is_cancelled: impl Fn() -> bool,
+) -> io::Result<Output> {
+    if is_cancelled() {
+        return Err(io::Error::new(io::ErrorKind::Interrupted, "External media tool cancelled"));
+    }
     let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
     let mut stdout = child.stdout.take().expect("piped stdout");
     let mut stderr = child.stderr.take().expect("piped stderr");
@@ -32,6 +41,11 @@ pub(crate) fn bounded_output(command: &mut Command, seconds: u64) -> io::Result<
         });
         let started = Instant::now();
         let status = loop {
+            if is_cancelled() {
+                let _ = child.kill();
+                let _ = child.wait();
+                break Err(io::Error::new(io::ErrorKind::Interrupted, "External media tool cancelled"));
+            }
             match child.try_wait() {
                 Ok(Some(status)) => break Ok(status),
                 Ok(None) if started.elapsed() < Duration::from_secs(seconds) => {

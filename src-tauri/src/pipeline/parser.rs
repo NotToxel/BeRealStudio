@@ -1,5 +1,7 @@
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
+use image::{DynamicImage, ImageDecoder, ImageReader};
+use std::io::{Cursor, Read};
 use std::{
     collections::{HashMap, HashSet},
     fs::File,
@@ -7,7 +9,10 @@ use std::{
 };
 use zip::ZipArchive;
 
-use crate::pipeline::types::{ArchiveInfo, BeRealPost, MediaAsset, MissingFileInfo, MonthCount, RetakeStats};
+use crate::pipeline::{
+    image_ops::{compose_pip, compose_side_by_side},
+    types::{ArchiveInfo, ArchivePhotoPreview, BeRealPost, MediaAsset, MissingFileInfo, MonthCount, PipCorner, RetakeStats},
+};
 
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -88,6 +93,10 @@ fn bytes_to_data_url(bytes: &[u8], ext: &str) -> String {
 
 /// Scan an input path (ZIP archive or unzipped directory) and return detailed BeReal archive metadata & validation.
 pub fn scan_archive(path: &str) -> Result<ArchiveInfo> {
+    scan_archive_with_preview(path, false)
+}
+
+pub(crate) fn scan_archive_with_preview(path: &str, include_preview: bool) -> Result<ArchiveInfo> {
     let input_path = Path::new(path);
     if !input_path.exists() {
         return Ok(ArchiveInfo {
@@ -101,14 +110,14 @@ pub fn scan_archive(path: &str) -> Result<ArchiveInfo> {
         || input_path.extension().map(|e| e.eq_ignore_ascii_case("zip")).unwrap_or(false);
 
     if is_zip {
-        scan_zip_archive(input_path)
+        scan_zip_archive(input_path, include_preview)
     } else {
-        scan_directory_archive(input_path)
+        scan_directory_archive(input_path, include_preview)
     }
 }
 
 /// Scan a BeReal export ZIP file in-memory.
-fn scan_zip_archive(zip_path: &Path) -> Result<ArchiveInfo> {
+fn scan_zip_archive(zip_path: &Path, include_preview: bool) -> Result<ArchiveInfo> {
     let file = match File::open(zip_path) {
         Ok(f) => f,
         Err(e) => {
@@ -159,7 +168,7 @@ fn scan_zip_archive(zip_path: &Path) -> Result<ArchiveInfo> {
 
             if let Some(fname) = Path::new(&norm).file_name() {
                 let fname_str = fname.to_string_lossy().to_string();
-                zip_entries_by_filename.insert(fname_str.to_lowercase(), norm.clone());
+                zip_entries_by_filename.insert(fname_str.to_lowercase(), name);
             }
             zip_filenames.insert(norm_lower);
         }
@@ -417,12 +426,28 @@ fn scan_zip_archive(zip_path: &Path) -> Result<ArchiveInfo> {
 
     let is_valid = validation_errors.is_empty() && !valid_posts.is_empty();
 
+    let photo_preview = if include_preview && is_valid {
+        build_photo_preview(&valid_posts, |asset| {
+            let raw = asset.path.trim_start_matches('/').replace('\\', "/");
+            let file_name = Path::new(&raw).file_name()?.to_str()?.to_lowercase();
+            let name = if archive.index_for_name(&raw).is_some() {
+                raw.as_str()
+            } else {
+                zip_entries_by_filename.get(&file_name)?.as_str()
+            };
+            read_preview_image(archive.by_name(name).ok()?)
+        })
+    } else {
+        None
+    };
+
     Ok(ArchiveInfo {
         is_valid,
         archive_type: "Zip".into(),
         user_name,
         user_fullname,
         profile_picture_data_url,
+        photo_preview,
         entry_count: valid_posts.len(),
         valid_post_count: valid_posts.len(),
         corrupted_post_count: corrupted_posts,
@@ -577,7 +602,7 @@ pub(crate) fn read_directory_profile(
     (user_name, user_fullname, profile_picture_data_url, has_user_json)
 }
 
-fn scan_directory_archive(base_dir: &Path) -> Result<ArchiveInfo> {
+fn scan_directory_archive(base_dir: &Path, include_preview: bool) -> Result<ArchiveInfo> {
     let posts_json_res = find_posts_json(base_dir);
     let mut validation_errors = Vec::new();
     let mut warnings = Vec::new();
@@ -623,9 +648,19 @@ fn scan_directory_archive(base_dir: &Path) -> Result<ArchiveInfo> {
                 let earliest_date = earliest.map(|d| d.format("%Y-%m-%d").to_string());
                 let latest_date = latest.map(|d| d.format("%Y-%m-%d").to_string());
 
+                let photo_preview = if include_preview {
+                    base_dir.canonicalize().ok().and_then(|root| {
+                        images.iter().find_map(|path| read_preview_file(path, &root))
+                            .and_then(|primary| encode_photo_preview(primary, None))
+                    })
+                } else {
+                    None
+                };
+
                 return Ok(ArchiveInfo {
                     is_valid: true,
                     archive_type: "ImageFolder".into(),
+                    photo_preview,
                     entry_count: images.len(),
                     valid_post_count: images.len(),
                     corrupted_post_count: 0,
@@ -831,12 +866,24 @@ fn scan_directory_archive(base_dir: &Path) -> Result<ArchiveInfo> {
 
     let is_valid = validation_errors.is_empty() && !valid_posts.is_empty();
 
+    let photo_preview = if include_preview && is_valid {
+        base_dir.canonicalize().ok().and_then(|root| {
+            build_photo_preview(&valid_posts, |asset| {
+                let path=resolve_media_path(asset, &media_base)?;
+                read_preview_file(&path, &root)
+            })
+        })
+    } else {
+        None
+    };
+
     Ok(ArchiveInfo {
         is_valid,
         archive_type: "Directory".into(),
         user_name,
         user_fullname,
         profile_picture_data_url,
+        photo_preview,
         entry_count: valid_posts.len(),
         valid_post_count: valid_posts.len(),
         corrupted_post_count: corrupted_posts,
@@ -867,6 +914,91 @@ fn scan_directory_archive(base_dir: &Path) -> Result<ArchiveInfo> {
         posts_json_path: posts_json_path.to_string_lossy().to_string(),
         media_base_path: media_base.to_string_lossy().to_string(),
     })
+}
+
+fn read_preview_file(path: &Path, root: &Path) -> Option<DynamicImage> {
+    let path = path.canonicalize().ok()?;
+    if !path.starts_with(root) || !path.is_file() {
+        return None;
+    }
+    read_preview_image(File::open(path).ok()?)
+}
+
+fn read_preview_image(reader: impl Read) -> Option<DynamicImage> {
+    const MAX_BYTES: u64 = 24 * 1024 * 1024;
+    let mut bytes = Vec::new();
+    reader.take(MAX_BYTES + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return None;
+    }
+
+    let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
+    limits.max_alloc = Some(128 * 1024 * 1024);
+    reader.limits(limits);
+    let mut decoder = reader.into_decoder().ok()?;
+    let orientation = decoder.orientation().ok()?;
+    let mut image = DynamicImage::from_decoder(decoder).ok()?;
+    image.apply_orientation(orientation);
+    Some(image.thumbnail(480, 480))
+}
+
+fn build_photo_preview(
+    posts: &[BeRealPost],
+    mut load: impl FnMut(&MediaAsset) -> Option<DynamicImage>,
+) -> Option<ArchivePhotoPreview> {
+    posts.iter().find_map(|post| {
+        let primary = [post.primary.as_ref(), post.primary_placeholder.as_ref()]
+            .into_iter()
+            .flatten()
+            .filter(|asset| !asset.is_video())
+            .find_map(&mut load)?;
+        let secondary = [post.secondary.as_ref(), post.secondary_placeholder.as_ref()]
+            .into_iter()
+            .flatten()
+            .filter(|asset| !asset.is_video())
+            .find_map(&mut load);
+        encode_photo_preview(primary, secondary)
+    })
+}
+
+fn encode_photo_preview(primary: DynamicImage, secondary: Option<DynamicImage>) -> Option<ArchivePhotoPreview> {
+    fn as_jpeg(image: &DynamicImage) -> Option<String> {
+        let mut bytes = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 78)
+            .encode_image(image).ok()?;
+        Some(bytes_to_data_url(&bytes, "jpg"))
+    }
+
+    fn side_by_side(left: DynamicImage, right: DynamicImage) -> Option<String> {
+        // A narrow panorama can grow dramatically when matched to the other camera's height.
+        let right_width = u64::from(right.width()) * u64::from(left.height()) / u64::from(right.height().max(1));
+        if u64::from(left.width()) + right_width > 1920 {
+            return None;
+        }
+        compose_side_by_side(left, right).ok().and_then(|image| as_jpeg(&image))
+    }
+
+    let mut preview = ArchivePhotoPreview {
+        primary: as_jpeg(&primary)?,
+        secondary: None,
+        combined_pip: None,
+        reversed_pip: None,
+        combined_side_by_side: None,
+        reversed_side_by_side: None,
+    };
+    if let Some(secondary) = secondary {
+        preview.secondary = as_jpeg(&secondary);
+        preview.combined_pip = compose_pip(primary.clone(), secondary.clone(), PipCorner::TopLeft)
+            .ok().and_then(|image| as_jpeg(&image));
+        preview.reversed_pip = compose_pip(secondary.clone(), primary.clone(), PipCorner::TopLeft)
+            .ok().and_then(|image| as_jpeg(&image));
+        preview.combined_side_by_side = side_by_side(primary.clone(), secondary.clone());
+        preview.reversed_side_by_side = side_by_side(secondary, primary);
+    }
+    Some(preview)
 }
 
 fn check_zip_media_presence(
@@ -1337,7 +1469,7 @@ mod tests {
             zip.finish().unwrap();
         }
 
-        let info = scan_archive(&tmp_zip_path.to_string_lossy()).unwrap();
+        let info = scan_archive_with_preview(&tmp_zip_path.to_string_lossy(), true).unwrap();
         assert!(info.is_valid);
         assert_eq!(info.archive_type, "Zip");
         assert_eq!(info.user_name.as_deref(), Some("tester"));
@@ -1346,6 +1478,7 @@ mod tests {
         assert_eq!(info.found_media_count, 1);
         assert_eq!(info.missing_media_count, 1); // photo2 is missing
         assert_eq!(info.warnings.len(), 1); // warning about missing photo2
+        assert!(info.photo_preview.is_none()); // a corrupt image doesn't invalidate the archive
 
         let _ = std::fs::remove_file(&tmp_zip_path);
 
@@ -1353,6 +1486,38 @@ mod tests {
         let bad_info = scan_archive("non_existent_archive_path.zip").unwrap();
         assert!(!bad_info.is_valid);
         assert_eq!(bad_info.validation_errors.len(), 1);
+    }
+
+    #[test]
+    fn archive_preview_uses_the_first_readable_camera_pair() {
+        use std::io::Write;
+        use zip::write::SimpleFileOptions;
+
+        let path = std::env::temp_dir().join(format!("bereal_preview_{}.zip", std::process::id()));
+        let mut zip = zip::ZipWriter::new(File::create(&path).unwrap());
+        let options = SimpleFileOptions::default();
+        zip.start_file("export/posts.json", options).unwrap();
+        zip.write_all(br#"[
+            {"primary":{"path":"missing.png","mediaType":"image"}},
+            {"primary":{"path":"/Photos/primary.png","mediaType":"image"},
+             "secondary":{"path":"/Photos/secondary.png","mediaType":"image"}}
+        ]"#).unwrap();
+        for (name, color) in [("primary", [220, 0, 0]), ("secondary", [0, 0, 220])] {
+            zip.start_file(format!("export/Photos/{name}.png"), options).unwrap();
+            let image = DynamicImage::ImageRgb8(image::RgbImage::from_pixel(48, 64, image::Rgb(color)));
+            let mut bytes = Cursor::new(Vec::new());
+            image.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+            zip.write_all(bytes.get_ref()).unwrap();
+        }
+        drop(zip.finish().unwrap());
+
+        let result = scan_archive_with_preview(path.to_str().unwrap(), true);
+        let _ = std::fs::remove_file(path);
+        let preview = result.unwrap().photo_preview.unwrap();
+        assert!(preview.primary.starts_with("data:image/jpeg;base64,"));
+        assert!(preview.secondary.is_some());
+        assert_ne!(preview.combined_pip, preview.reversed_pip);
+        assert_ne!(preview.combined_side_by_side, preview.reversed_side_by_side);
     }
 
     #[test]

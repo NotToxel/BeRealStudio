@@ -1,5 +1,6 @@
 use anyhow::{Context, Result};
-use image::{DynamicImage, GenericImageView, ImageFormat, Rgba};
+use fast_image_resize::{images::{Image, ImageRef}, PixelType, ResizeOptions, Resizer};
+use image::{DynamicImage, GenericImage, GenericImageView, ImageFormat, Rgba};
 use std::path::Path;
 
 use crate::pipeline::types::{OutputFormat, PipCorner};
@@ -13,7 +14,7 @@ pub fn convert_image(
     quality: u8,
 ) -> Result<()> {
     let img = photo_edits::open_upright(input)?;
-    let rgb = img.to_rgb8();
+    let rgb = img.into_rgb8();
     save_rgb_image(&rgb, output, format, quality)?;
     Ok(())
 }
@@ -36,6 +37,7 @@ pub fn save_rgb_image(
             );
             let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality);
             encoder.encode_image(img)?;
+            std::io::Write::flush(&mut out)?;
         }
         OutputFormat::WebP => {
             image::DynamicImage::ImageRgb8(img.clone())
@@ -100,14 +102,13 @@ pub fn compose_pip(primary: DynamicImage, secondary: DynamicImage, corner: PipCo
     let inner_h = (h - 2.0 * border).max(1.0);
     let inner_radius = (radius - border).max(0.0);
 
-    let secondary_resized = secondary
-        .resize_exact(
-            inner_w.round() as u32,
-            inner_h.round() as u32,
-            image::imageops::FilterType::Lanczos3,
-        )
-        .to_rgba8();
-    let mut canvas = primary.to_rgba8();
+    let inset_w = inner_w.round() as u32;
+    let inset_h = inner_h.round() as u32;
+    let source = secondary.into_rgba8();
+    let resized = resize_lanczos(source.as_raw(), sw, sh, inset_w, inset_h, PixelType::U8x4)?;
+    let secondary_resized = image::RgbaImage::from_raw(inset_w, inset_h, resized)
+        .context("Invalid resized inset")?;
+    let mut canvas = primary.into_rgba8();
     let x_start = ((x - 1.0).floor().max(0.0) as u32).min(pw);
     let y_start = ((y - 1.0).floor().max(0.0) as u32).min(ph);
     let x_end = ((x + w + 1.0).ceil().max(0.0) as u32).min(pw);
@@ -123,12 +124,24 @@ pub fn compose_pip(primary: DynamicImage, secondary: DynamicImage, corner: PipCo
             }
             let inner_alpha =
                 rounded_rect_coverage(px, py, inner_x, inner_y, inner_w, inner_h, inner_radius);
+            if inner_alpha == 0.0 {
+                let dst = canvas.get_pixel_mut(cx, cy);
+                for channel in 0..3 {
+                    dst[channel] = (dst[channel] as f64 * (1.0 - outer_alpha)).round() as u8;
+                }
+                dst[3] = 255;
+                continue;
+            }
             let dst = canvas.get_pixel(cx, cy);
             let sx = (((px - inner_x) / inner_w * secondary_resized.width() as f64).floor() as i64)
                 .clamp(0, secondary_resized.width() as i64 - 1) as u32;
             let sy = (((py - inner_y) / inner_h * secondary_resized.height() as f64).floor() as i64)
                 .clamp(0, secondary_resized.height() as i64 - 1) as u32;
             let src = secondary_resized.get_pixel(sx, sy);
+            if inner_alpha == 1.0 {
+                canvas.put_pixel(cx, cy, Rgba([src[0], src[1], src[2], 255]));
+                continue;
+            }
             let mut out = [0u8; 4];
             for channel in 0..3 {
                 let black_with_primary = dst[channel] as f64 * (1.0 - outer_alpha);
@@ -164,18 +177,31 @@ pub fn compose_side_by_side(primary: DynamicImage, secondary: DynamicImage) -> R
 
     // Scale secondary to same height as primary
     let new_sw = (sw.saturating_mul(target_h) / sh.max(1)).max(1);
-    let secondary_resized = secondary
-        .resize_exact(new_sw, target_h, image::imageops::FilterType::Lanczos3)
-        .to_rgb8();
-    let primary_rgb = primary.to_rgb8();
+    let secondary_resized = if (sw, sh) == (new_sw, target_h) {
+        secondary.into_rgb8()
+    } else {
+        let source = secondary.into_rgb8();
+        let resized = resize_lanczos(source.as_raw(), sw, sh, new_sw, target_h, PixelType::U8x3)?;
+        image::RgbImage::from_raw(new_sw, target_h, resized).context("Invalid resized photo")?
+    };
+    let primary_rgb = primary.into_rgb8();
 
     // Create wide canvas
     let total_w = pw.saturating_add(new_sw);
     let mut canvas = image::RgbImage::new(total_w, target_h);
-    image::imageops::overlay(&mut canvas, &primary_rgb, 0, 0);
-    image::imageops::overlay(&mut canvas, &secondary_resized, pw as i64, 0);
+    canvas.copy_from(&primary_rgb, 0, 0)?;
+    canvas.copy_from(&secondary_resized, pw, 0)?;
 
     Ok(DynamicImage::ImageRgb8(canvas))
+}
+
+fn resize_lanczos(
+    pixels: &[u8], width: u32, height: u32, target_width: u32, target_height: u32, pixel_type: PixelType,
+) -> Result<Vec<u8>> {
+    let source = ImageRef::new(width, height, pixels, pixel_type)?;
+    let mut destination = Image::new(target_width, target_height, pixel_type);
+    Resizer::new().resize(&source, &mut destination, &ResizeOptions::new().use_alpha(false))?;
+    Ok(destination.into_vec())
 }
 
 /// Shared by previews and every still-photo export. Camera edits always precede
@@ -207,6 +233,9 @@ fn rounded_rect_coverage(px: f64, py: f64, x: f64, y: f64, w: f64, h: f64, r: f6
     let r = r.min(w / 2.0).min(h / 2.0);
     let qx = (px - (x + w / 2.0)).abs() - (w / 2.0 - r);
     let qy = (py - (y + h / 2.0)).abs() - (h / 2.0 - r);
+    if qx <= 0.0 || qy <= 0.0 {
+        return (0.5 + r - qx.max(qy)).clamp(0.0, 1.0);
+    }
     let distance = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - r;
     (0.5 - distance).clamp(0.0, 1.0)
 }

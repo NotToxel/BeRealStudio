@@ -76,9 +76,9 @@ pub fn filter_images_by_date(
                 .map(|e| e.path())
                 .filter(|p| {
                     p.is_file()
-                        && p.extension()
-                            .map(|e| matches!(e.to_str(), Some("jpg" | "jpeg" | "png" | "webp")))
-                            .unwrap_or(false)
+                        && p.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| {
+                            ["jpg", "jpeg", "png", "webp"].iter().any(|supported| ext.eq_ignore_ascii_case(supported))
+                        })
                 })
                 .collect()
         } else {
@@ -121,7 +121,10 @@ pub fn filter_images_by_date(
     let mut paths: Vec<PathBuf> = raw_images
         .into_iter()
         .filter(|p| {
-            let dt = extract_date_from_path(p);
+            if start_dt.is_none() && end_dt.is_none() {
+                return true;
+            }
+            let dt = image_capture_date(p);
             let after_start = start_dt.map(|s| dt.map(|d| d >= s).unwrap_or(true)).unwrap_or(true);
             let before_end = end_dt.map(|e| dt.map(|d| d <= e).unwrap_or(true)).unwrap_or(true);
             after_start && before_end
@@ -148,20 +151,17 @@ fn parse_date_bound(s: &str, is_end: bool) -> Option<DateTime<Utc>> {
 /// Try to extract a DateTime from a filename like "2024-03-15T14-30-00_primary.jpg".
 pub fn extract_date_from_path(path: &Path) -> Option<DateTime<Utc>> {
     let stem = path.file_stem()?.to_str()?;
-    // Take the first 19 chars: "2024-03-15T14-30-00"
-    if stem.len() < 19 {
-        return None;
-    }
-    let prefix = &stem[..19];
-    // Replace hyphens after T with colons for time portion
-    let normalized = if prefix.len() >= 11 {
-        let date_part = &prefix[..10];
-        let time_part = prefix[11..].replace('-', ":");
-        format!("{}T{}Z", date_part, time_part)
-    } else {
-        return None;
-    };
+    let date_part = stem.get(..10)?;
+    let time_part = stem.get(11..19)?.replace('-', ":");
+    let normalized = format!("{date_part}T{time_part}Z");
     parse_taken_at(&normalized)
+}
+
+pub fn image_capture_date(path: &Path) -> Option<DateTime<Utc>> {
+    extract_date_from_path(path).or_else(|| {
+        let modified = path.metadata().ok()?.modified().ok()?;
+        Some(modified.into())
+    })
 }
 
 #[cfg(test)]

@@ -4,6 +4,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { openPath, openUrl } from '@tauri-apps/plugin-opener';
 import { getPhotoEdits, photoEditsForArchive } from './photoEdits';
+import { captureTimezonesForArchive } from './memoryTimezones';
 import type { PhotoEdits, PhotoInspection, PipCorner, OrientationModelStatus } from './types';
 export { openPath, openUrl, convertFileSrc };
 import type {
@@ -11,6 +12,8 @@ import type {
   ToolkitConfig,
   RecapperConfig,
   RecapPhoto,
+  RecapRenderPreview,
+  RecapSourceInfo,
   ProcessingResult,
   AppSettings,
   FontInfo,
@@ -42,8 +45,8 @@ export async function safeInvoke<T>(cmd: string, args?: Record<string, unknown>)
 }
 
 // Archive & Scanning
-export async function scanArchive(path: string): Promise<ArchiveInfo> {
-  const info = await safeInvoke<ArchiveInfo>('scan_archive', { path });
+export async function scanArchive(path: string, includePreview = false): Promise<ArchiveInfo> {
+  const info = await safeInvoke<ArchiveInfo>('scan_archive', { path, includePreview });
   const warnings = [...info.validationErrors, ...info.warnings];
   recordActivity({
     type: 'archive',
@@ -85,6 +88,8 @@ export async function exportSingleMemory(opts: ExportSinglePostOptions): Promise
     type: 'memory-export',
     title: 'Memory Export',
     outputPath,
+    outputKind: opts.exportType === 'apple_live_photo' ? 'live-photo-pair'
+      : opts.exportType === 'apple_live_photo_pvt' ? 'folder' : 'file',
     inputPath: '',
     durationSecs: 0,
     status: 'success',
@@ -104,14 +109,14 @@ export async function exportSelectedMemories(opts: BatchExportOptions, exportId?
   const snapshot = { ...opts, items: opts.items.map(item => ({ ...item, photoEdits: item.photoEdits ?? getPhotoEdits(item.primaryPath) })) };
   const result = await safeInvoke<BatchExportResult>('export_selected_memories', { opts: snapshot, ...batchExportProgress(exportId, onProgress) });
   const formats = new Set(result.exportedPaths.map(exportExtension).filter(Boolean));
-  recordBatchExport(result, opts.outputDir, opts.items, [...formats].join(' / '));
+  recordBatchExport(result, opts.outputDir, 'folder', opts.items, [...formats].join(' / '));
   return result;
 }
 
 export async function exportSelectedMemoriesZip(opts: BatchZipExportOptions, exportId?: string, onProgress?: (completed: number | null) => void): Promise<BatchExportResult> {
   const snapshot = { ...opts, items: opts.items.map(item => ({ ...item, photoEdits: item.photoEdits ?? getPhotoEdits(item.primaryPath) })) };
   const result = await safeInvoke<BatchExportResult>('export_selected_memories_zip', { opts: snapshot, ...batchExportProgress(exportId, onProgress) });
-  recordBatchExport(result, opts.outputZipPath, opts.items, 'ZIP');
+  recordBatchExport(result, opts.outputZipPath, 'file', opts.items, 'ZIP');
   return result;
 }
 
@@ -128,6 +133,7 @@ function formatActivityDateRange(start?: string, end?: string) {
 function recordBatchExport(
   result: BatchExportResult,
   outputPath: string,
+  outputKind: 'file' | 'folder',
   items: BatchExportOptions['items'],
   format: string,
 ) {
@@ -136,6 +142,7 @@ function recordBatchExport(
     type: 'memory-export',
     title: 'Memories Export',
     outputPath: result.successCount ? outputPath : '',
+    outputKind,
     inputPath: '',
     durationSecs: 0,
     status: result.cancelled ? 'cancelled' : !result.successCount ? 'error' : result.errorCount ? 'warning' : 'success',
@@ -193,8 +200,8 @@ export function onOrientationModelProgress(callback: (progress: { downloaded: nu
   return listen('orientation-model-progress', event => callback(event.payload as { downloaded: number; total: number }));
 }
 
-export function renderPhotoPreview(primaryPath: string, secondaryPath: string | undefined, kind: string, edits: PhotoEdits, corner: PipCorner = 'top-left'): Promise<{ dataUrl: string; width: number; height: number }> {
-  return safeInvoke('render_photo_preview', { primaryPath, secondaryPath, kind, edits, corner });
+export function renderPhotoPreview(primaryPath: string, secondaryPath: string | undefined, kind: string, edits: PhotoEdits, corner: PipCorner = 'top-left', fullResolution = false): Promise<{ dataUrl: string; width: number; height: number }> {
+  return safeInvoke('render_photo_preview', { primaryPath, secondaryPath, kind, edits, corner, fullResolution });
 }
 
 export async function listCommonTimezones(): Promise<TimezoneOption[]> {
@@ -203,11 +210,20 @@ export async function listCommonTimezones(): Promise<TimezoneOption[]> {
 
 // Processing
 export async function startToolkit(config: ToolkitConfig, jobId?: string): Promise<ProcessingResult> {
-  return await safeInvoke<ProcessingResult>('start_toolkit', { config: { ...config, photoEdits: photoEditsForArchive(config.inputPath) }, jobId });
+  return await safeInvoke<ProcessingResult>('start_toolkit', {
+    config: {
+      ...config,
+      photoEdits: photoEditsForArchive(config.inputPath),
+      captureTimezones: captureTimezonesForArchive(config.inputPath),
+    },
+    jobId,
+  });
 }
 
 export async function checkToolkitConflicts(config: ToolkitConfig): Promise<DestinationStatus> {
-  return await safeInvoke<DestinationStatus>('check_toolkit_conflicts', { config });
+  return await safeInvoke<DestinationStatus>('check_toolkit_conflicts', {
+    config: { ...config, captureTimezones: captureTimezonesForArchive(config.inputPath) },
+  });
 }
 
 export async function cancelToolkit(): Promise<void> {
@@ -218,8 +234,24 @@ export async function startRecapper(config: RecapperConfig, jobId?: string, phot
   return await safeInvoke<ProcessingResult>('start_recapper', { config, jobId, photos });
 }
 
+export function scanRecapFolder(path: string): Promise<RecapSourceInfo> {
+  return safeInvoke('scan_recap_folder', { path });
+}
+
+export function scanRecapSelection(photos: RecapPhoto[]): Promise<RecapSourceInfo> {
+  return safeInvoke('scan_recap_selection', { photos });
+}
+
 export async function cancelRecapper(): Promise<void> {
   return await safeInvoke<void>('cancel_recapper');
+}
+
+export function renderRecapOverlays(
+  config: RecapperConfig,
+  sampleTimestamp: string,
+  location: string,
+): Promise<{ image: string; caption: string; usedFallbackFont: boolean }> {
+  return safeInvoke('render_recap_overlays', { config, sampleTimestamp, location });
 }
 
 export async function cancelJob(jobId: string, deleteFiles: boolean): Promise<boolean> {
@@ -442,6 +474,10 @@ export async function onJobProgress(
   cb: (event: ProgressEvent) => void
 ): Promise<UnlistenFn> {
   return await subscribeToEvent<ProgressEvent>(`job-progress-${jobId}`, cb);
+}
+
+export function onJobPreview(jobId: string, cb: (preview: RecapRenderPreview) => void): Promise<UnlistenFn> {
+  return subscribeToEvent<RecapRenderPreview>(`job-preview-${jobId}`, cb);
 }
 
 export async function onJobLog(

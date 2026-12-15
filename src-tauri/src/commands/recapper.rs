@@ -1,10 +1,22 @@
-use std::{path::{Path, PathBuf}, time::Instant};
-use tauri::{AppHandle, State};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
+};
+use base64::Engine;
+use chrono::{DateTime, Utc};
+use rayon::prelude::*;
+use std::fmt::Write as _;
+use tauri::{AppHandle, Emitter, State};
 
 use crate::{
     pipeline::{
         date_filter,
         exif_writer,
+        image_ops,
+        photo_edits::{self, PhotoEdits, PhotoFrame},
         types::*,
         parser::parse_taken_at,
     },
@@ -19,11 +31,277 @@ use crate::{
     state::{AppState, ProgressEmitter},
 };
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecapOverlayPreview {
+    image: String,
+    caption: String,
+    used_fallback_font: bool,
+}
+
+fn validate_recap_date_format(config: &RecapperConfig) -> Result<(), String> {
+    if config.date_enabled && write!(
+        String::new(),
+        "{}",
+        DateTime::<Utc>::UNIX_EPOCH.format(&config.date_format)
+    ).is_err() {
+        return Err("The date format contains an unsupported token. Choose a preset or edit the pattern.".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn render_recap_overlays(
+    config: RecapperConfig,
+    sample_timestamp: String,
+    location: String,
+) -> Result<RecapOverlayPreview, String> {
+    let (width, height) = config.resolution;
+    if width == 0 || height == 0 || width > 4096 || height > 4096 {
+        return Err("The selected video resolution cannot be previewed.".into());
+    }
+    validate_recap_date_format(&config)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let date = if config.date_enabled {
+            DateTime::parse_from_rfc3339(&sample_timestamp)
+                .map_err(|error| error.to_string())?
+                .format(&config.date_format)
+                .to_string()
+        } else {
+            String::new()
+        };
+        let location = if config.location_enabled { location } else { String::new() };
+        let requested_font = font_resolver::load_font(&config.font_path);
+        let used_fallback_font = requested_font.is_err();
+        let font = requested_font.or_else(|_| font_resolver::load_font("inter"))
+            .map_err(|error| error.to_string())?;
+        let overlay = frame_renderer::preview_overlays(&config, &date, &location, &font);
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(overlay)
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .map_err(|error| error.to_string())?;
+        Ok(RecapOverlayPreview {
+            image: format!(
+                "data:image/png;base64,{}",
+                base64::engine::general_purpose::STANDARD.encode(bytes.into_inner())
+            ),
+            caption: [date, location].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · "),
+            used_fallback_font,
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecapPhoto {
     path: PathBuf,
     taken_at: String,
+    secondary_path: Option<PathBuf>,
+    photo_edits: Option<PhotoEdits>,
+    timezone: Option<String>,
+    metadata_path: Option<PathBuf>,
+    location: Option<Location>,
+}
+
+struct RecapImage {
+    path: PathBuf,
+    secondary_path: Option<PathBuf>,
+    edits: PhotoEdits,
+    captured: Option<DateTime<Utc>>,
+    timezone: Option<chrono_tz::Tz>,
+    metadata_path: Option<PathBuf>,
+    location: Option<Location>,
+    source_index: usize,
+    framing: RecapFraming,
+}
+
+#[derive(Clone, Copy, Default)]
+enum RecapFraming {
+    #[default]
+    Selected,
+    OriginalPortrait,
+    AlternatePortrait,
+    FitLandscape,
+}
+
+impl RecapImage {
+    fn metadata_path(&self) -> &Path {
+        self.metadata_path.as_deref().unwrap_or(&self.path)
+    }
+
+    fn render_background(&self) -> anyhow::Result<image::DynamicImage> {
+        image_ops::render_photo(
+            &self.path,
+            self.secondary_path.as_deref(),
+            "combined_pip",
+            self.edits,
+            PipCorner::TopLeft,
+            None,
+        )
+    }
+}
+
+#[derive(serde::Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RecapSourceInfo {
+    entry_count: usize,
+    portrait_fallback_count: usize,
+    landscape_fit_count: usize,
+    unreadable_count: usize,
+    earliest_date: Option<String>,
+    latest_date: Option<String>,
+    monthly_histogram: Vec<MonthCount>,
+    daily_counts: BTreeMap<String, usize>,
+    preview: Option<RecapPreview>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RecapPreview {
+    index: usize,
+    path: PathBuf,
+    captured_at: Option<String>,
+    photo_edits: PhotoEdits,
+    swap_cameras: bool,
+    fit_landscape: bool,
+}
+
+fn selected_images(photos: Vec<RecapPhoto>) -> Vec<RecapImage> {
+    photos.into_iter().enumerate().map(|(source_index, photo)| RecapImage {
+        path: photo.path,
+        secondary_path: photo.secondary_path,
+        edits: photo.photo_edits.unwrap_or_default(),
+        captured: parse_taken_at(&photo.taken_at),
+        timezone: photo.timezone.and_then(|timezone| timezone.parse().ok()),
+        metadata_path: photo.metadata_path,
+        location: photo.location.filter(|location| {
+            (-90.0..=90.0).contains(&location.latitude) && (-180.0..=180.0).contains(&location.longitude)
+        }),
+        source_index,
+        framing: RecapFraming::Selected,
+    }).collect()
+}
+
+fn folder_images(path: &Path, start: Option<&str>, end: Option<&str>) -> anyhow::Result<Vec<RecapImage>> {
+    std::fs::read_dir(path)?;
+    Ok(date_filter::filter_images_by_date(path, start, end)?
+        .into_iter().enumerate().map(|(source_index, path)| RecapImage {
+            captured: date_filter::image_capture_date(&path),
+            path,
+            secondary_path: None,
+            edits: PhotoEdits::default(),
+            timezone: None,
+            metadata_path: None,
+            location: None,
+            source_index,
+            framing: RecapFraming::Selected,
+        }).collect())
+}
+
+fn is_portrait(photo: &photo_edits::PhotoInspection, rotation: u16) -> bool {
+    if matches!(rotation, 90 | 270) {
+        photo.height < photo.width
+    } else {
+        photo.width < photo.height
+    }
+}
+
+fn prepare_image(mut photo: RecapImage) -> Option<RecapImage> {
+    let primary = photo_edits::inspect(&photo.path.to_string_lossy());
+    let secondary = photo.secondary_path.as_ref()
+        .map(|path| photo_edits::inspect(&path.to_string_lossy()));
+    if primary.error.is_some() || secondary.as_ref().is_some_and(|info| info.error.is_some()) {
+        return None;
+    }
+    let main_is_portrait = is_portrait(&primary, photo.edits.primary_rotation);
+    if photo.edits.frame == PhotoFrame::Portrait
+        || (photo.edits.frame == PhotoFrame::Auto && main_is_portrait)
+    {
+        return Some(photo);
+    }
+
+    // Override the display choices for this video only. EXIF orientation is
+    // always honored and the saved Memories settings stay with the originals.
+    photo.edits.frame = PhotoFrame::Auto;
+    if main_is_portrait || is_portrait(&primary, 0) {
+        if !main_is_portrait {
+            photo.edits.primary_rotation = 0;
+        }
+        photo.framing = RecapFraming::OriginalPortrait;
+    } else if let Some(secondary) = secondary.filter(|info|
+        is_portrait(info, 0) || is_portrait(info, photo.edits.secondary_rotation)
+    ) {
+        let alternate_path = photo.secondary_path.take().expect("inspected secondary");
+        let original_path = std::mem::replace(&mut photo.path, alternate_path);
+        photo.metadata_path.get_or_insert_with(|| original_path.clone());
+        photo.secondary_path = Some(original_path);
+        let alternate_rotation = photo.edits.secondary_rotation;
+        photo.edits.secondary_rotation = photo.edits.primary_rotation;
+        photo.edits.primary_rotation = if is_portrait(&secondary, alternate_rotation) {
+            alternate_rotation
+        } else {
+            0
+        };
+        photo.framing = RecapFraming::AlternatePortrait;
+    } else {
+        photo.framing = RecapFraming::FitLandscape;
+    }
+    Some(photo)
+}
+
+fn prepare_images(images: Vec<RecapImage>) -> (Vec<RecapImage>, RecapSourceInfo) {
+    let inspected: Vec<_> = images.into_par_iter().map(prepare_image).collect();
+    let mut summary = RecapSourceInfo::default();
+    let mut images = Vec::with_capacity(inspected.len());
+    for image in inspected {
+        let Some(image) = image else {
+            summary.unreadable_count += 1;
+            continue;
+        };
+        match image.framing {
+            RecapFraming::OriginalPortrait | RecapFraming::AlternatePortrait => summary.portrait_fallback_count += 1,
+            RecapFraming::FitLandscape => summary.landscape_fit_count += 1,
+            RecapFraming::Selected => {}
+        }
+        images.push(image);
+    }
+    images.sort_by(|a, b| (a.captured, &a.path).cmp(&(b.captured, &b.path)));
+    let mut months = BTreeMap::new();
+    for date in images.iter().filter_map(|image| image.captured) {
+        let date_text = date.format("%Y-%m-%d").to_string();
+        summary.earliest_date.get_or_insert_with(|| date_text.clone());
+        summary.latest_date = Some(date_text.clone());
+        *summary.daily_counts.entry(date_text).or_insert(0) += 1;
+        *months.entry(date.format("%Y-%m").to_string()).or_insert(0) += 1;
+    }
+    summary.monthly_histogram = months.into_iter().map(|(month, count)| MonthCount { month, count }).collect();
+    summary.entry_count = images.len();
+    summary.preview = images.first().map(|image| RecapPreview {
+        index: image.source_index,
+        path: image.path.clone(),
+        captured_at: image.captured.map(|captured| captured.with_timezone(&image.timezone.unwrap_or(chrono_tz::UTC)).to_rfc3339()),
+        photo_edits: image.edits,
+        swap_cameras: matches!(image.framing, RecapFraming::AlternatePortrait),
+        fit_landscape: matches!(image.framing, RecapFraming::FitLandscape),
+    });
+    (images, summary)
+}
+
+#[tauri::command]
+pub async fn scan_recap_folder(path: PathBuf) -> Result<RecapSourceInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        folder_images(&path, None, None)
+            .map(|images| prepare_images(images).1)
+            .map_err(|error| error.to_string())
+    }).await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn scan_recap_selection(photos: Vec<RecapPhoto>) -> Result<RecapSourceInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || prepare_images(selected_images(photos)).1)
+        .await.map_err(|error| error.to_string())
 }
 
 /// Main Tauri command: run the Recapper video generation pipeline.
@@ -35,6 +313,7 @@ pub async fn start_recapper(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<ProcessingResult, String> {
+    validate_recap_date_format(&config)?;
     config.font_size = config.font_size.clamp(30, 200);
     let destination = config.output_path.clone();
     crate::job_output::run(
@@ -50,6 +329,29 @@ pub async fn start_recapper(
 pub async fn cancel_recapper(state: State<'_, AppState>) -> Result<(), String> {
     state.request_abort();
     Ok(())
+}
+
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RecapRenderPreview {
+    image_url: String,
+    position_secs: f64,
+}
+
+fn render_preview(frame: &image::RgbImage, position_secs: f64) -> image::ImageResult<RecapRenderPreview> {
+    let (width, height) = frame.dimensions();
+    let scale = (480.0 / f64::from(width.max(height))).min(1.0);
+    let thumbnail = image::imageops::thumbnail(
+        frame,
+        (f64::from(width) * scale).round().max(1.0) as u32,
+        (f64::from(height) * scale).round().max(1.0) as u32,
+    );
+    let mut bytes = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 75).encode_image(&thumbnail)?;
+    Ok(RecapRenderPreview {
+        image_url: format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)),
+        position_secs,
+    })
 }
 
 fn run_recapper(
@@ -70,31 +372,28 @@ fn run_recapper(
         current_file: None,
     });
 
-    let (image_paths, capture_dates) = if let Some(photos) = photos {
-        let mut selected: Vec<_> = photos.into_iter()
-            .map(|photo| (photo.path, parse_taken_at(&photo.taken_at)))
-            .collect();
-        for (path, _) in &selected {
-            if !path.is_file() {
-                anyhow::bail!("Selected photo is unavailable: {}", path.display());
-            }
-        }
-        selected.sort_by_key(|(_, date)| *date);
-        let (paths, dates): (Vec<_>, Vec<_>) = selected.into_iter().unzip();
-        (paths, Some(dates))
+    let candidates = if let Some(photos) = photos {
+        selected_images(photos)
     } else {
-        let paths = date_filter::filter_images_by_date(
+        folder_images(
             Path::new(&config.input_folder),
             config.date_range_start.as_deref(),
             config.date_range_end.as_deref(),
-        )?;
-        (paths, None)
+        )?
     };
 
-    if image_paths.is_empty() {
-        anyhow::bail!("No images found in '{}' for the selected date range.", config.input_folder);
+    let (images, source_info) = prepare_images(candidates);
+    anyhow::ensure!(!images.is_empty(), "No readable photos were found in the selected source and date range.");
+    if source_info.portrait_fallback_count > 0 {
+        emitter.info(format!("Used a portrait view for {} photos with a landscape layout.", source_info.portrait_fallback_count));
     }
-    emitter.info(format!("Found {} images for the recap.", image_paths.len()));
+    if source_info.landscape_fit_count > 0 {
+        emitter.info(format!("Fit {} landscape photos inside the video frame.", source_info.landscape_fit_count));
+    }
+    if source_info.unreadable_count > 0 {
+        emitter.warn(format!("Skipped {} unreadable photos.", source_info.unreadable_count));
+    }
+    emitter.info(format!("Found {} photos for the recap.", images.len()));
 
     // ── Step 2: Load audio duration ───────────────────────────────────────────
     emitter.emit_progress(&ProgressEvent {
@@ -131,63 +430,106 @@ fn run_recapper(
     // ── Step 3: Calculate per-image durations ─────────────────────────────────
     let durations = timing::calculate_durations(
         audio_duration,
-        image_paths.len(),
+        images.len(),
         config.start_padding.max(0.0),
         config.end_padding.max(0.0),
         &config.speed_mode,
     );
 
     if durations.is_empty() {
-        anyhow::bail!("Failed to calculate slideshow frame durations for {} images over {:.1}s.", image_paths.len(), audio_duration);
+        anyhow::bail!("Failed to calculate slideshow frame durations for {} images over {:.1}s.", images.len(), audio_duration);
+    }
+    let fps = config.fps;
+    anyhow::ensure!(fps > 0, "The video frame rate must be greater than zero.");
+    let mut end_seconds = 0.0;
+    let mut total_video_frames = 0u64;
+    let frame_jobs: Vec<_> = durations.iter().enumerate().filter_map(|(index, duration)| {
+        end_seconds += duration;
+        let end_frame = (end_seconds * f64::from(fps)).round() as u64;
+        let frames = end_frame - total_video_frames;
+        total_video_frames = end_frame;
+        (frames > 0).then_some((index, frames as f64 / f64::from(fps)))
+    }).collect();
+    anyhow::ensure!(total_video_frames > 0, "The selected duration is shorter than a video frame.");
+    if frame_jobs.len() < images.len() {
+        emitter.info(format!(
+            "{} photos fell between video frames at the selected duration and frame rate.",
+            images.len() - frame_jobs.len()
+        ));
     }
 
     // ── Step 4: Geocode if needed (sequential due to rate limit) ─────────────
-    let total = image_paths.len();
+    let total = images.len();
     let mut location_warning = None;
     let mut location_strings: Vec<String> = vec![String::new(); total];
 
     if config.location_enabled {
+        let geocode_total = frame_jobs.len();
         emitter.emit_progress(&ProgressEvent {
             job_id: None,
             stage: ProcessingStage::Geocoding,
             current: 0,
-            total,
+            total: geocode_total,
             percentage: 8.0,
             current_file: None,
         });
 
         let is_offline = config.geocoding_mode == GeocodingMode::Offline;
         if is_offline {
-            if let Err(e) = geocoder::load_spatial_grid(&emitter.app) {
-                emitter.warn(format!("Could not pre-load offline geodata: {}", e));
+            if geocoder::spatial_grid_city_count() == 0 && geocoder::check_offline_geodb_status(&emitter.app).is_installed {
+                if let Err(error) = geocoder::load_spatial_grid_until(&emitter.app, || emitter.is_aborted()) {
+                    anyhow::ensure!(!emitter.is_aborted(), "Recap video generation cancelled by user.");
+                    emitter.warn(format!("Could not load the downloaded offline database: {error}"));
+                }
+            }
+            let count = geocoder::spatial_grid_city_count();
+            if count > 0 {
+                emitter.info(format!("Using the offline GeoNames database ({count} cities indexed)."));
             } else {
-                let count = geocoder::spatial_grid_city_count();
-                emitter.info(format!("Loaded offline GeoNames database ({} cities in RAM) for instantaneous reverse geocoding.", count));
+                emitter.info("Using the built-in offline place index.");
             }
         } else {
             emitter.info("Using online Nominatim reverse geocoder (1 req/sec rate limit)...");
         }
 
         // 1. Batch extract GPS from all images in a single call using ExifTool
-        let gps_map = if let Some(tool) = exif_writer::detect_exiftool() {
+        let metadata_paths: Vec<_> = frame_jobs.iter()
+            .map(|(i, _)| &images[*i])
+            .filter(|image| image.location.is_none())
+            .map(|image| image.metadata_path().to_path_buf()).collect();
+        let gps_map = if let Some(tool) = (!metadata_paths.is_empty()).then(exif_writer::detect_exiftool).flatten() {
             emitter.info("Extracting GPS coordinates from image EXIF metadata...");
-            exif_writer::extract_gps_batch(&tool, &image_paths)
+            exif_writer::extract_gps_batch(&tool, &metadata_paths, || emitter.is_aborted())
         } else {
             std::collections::HashMap::new()
         };
+        anyhow::ensure!(!emitter.is_aborted(), "Recap video generation cancelled by user.");
 
-        if !gps_map.is_empty() {
-            emitter.info(format!("Found GPS metadata on {} of {} images.", gps_map.len(), total));
+        let location_count = frame_jobs.iter().filter(|(i, _)| {
+            let image = &images[*i];
+            image.location.is_some() || gps_map.contains_key(image.metadata_path())
+        }).count();
+        if location_count > 0 {
+            emitter.info(format!("Found GPS coordinates for {location_count} of {geocode_total} images."));
         }
 
         // 2. Resolve locations instantly (sub-millisecond RAM lookups)
         let mut lookup_failures = 0;
         let mut consecutive_failures = 0;
-        for (i, img_path) in image_paths.iter().enumerate() {
-            if emitter.is_aborted() { break; }
+        let mut last_progress = Instant::now();
+        for (current, (i, _)) in frame_jobs.iter().enumerate() {
+            anyhow::ensure!(!emitter.is_aborted(), "Recap video generation cancelled by user.");
 
-            if let Some(&(lat, lon)) = gps_map.get(img_path) {
-                match geocoder::try_resolve_location(lat, lon, &config.location_rules, &config.geocoding_mode, Some(&emitter.app)) {
+            let i = *i;
+            let image = &images[i];
+            let coordinates = image.location.as_ref()
+                .map(|location| (location.latitude, location.longitude))
+                .or_else(|| gps_map.get(image.metadata_path()).copied());
+            if let Some((lat, lon)) = coordinates {
+                let result = geocoder::try_resolve_location(lat, lon, &config.location_rules, &config.geocoding_mode,
+                    None, || emitter.is_aborted());
+                anyhow::ensure!(!emitter.is_aborted(), "Recap video generation cancelled by user.");
+                match result {
                     Ok(location) => {
                         consecutive_failures = 0;
                         location_strings[i] = location;
@@ -203,15 +545,19 @@ fn run_recapper(
                 }
             }
 
-            let pct = 8.0 + (i as f32 / total as f32) * 12.0;
-            emitter.emit_progress(&ProgressEvent {
-                job_id: None,
-                stage: ProcessingStage::Geocoding,
-                current: i + 1,
-                total,
-                percentage: pct,
-                current_file: img_path.file_name().map(|n| n.to_string_lossy().to_string()),
-            });
+            let processed = current + 1;
+            if processed == geocode_total || last_progress.elapsed() >= Duration::from_millis(100) {
+                let pct = 8.0 + (processed as f32 / geocode_total as f32) * 12.0;
+                emitter.emit_progress(&ProgressEvent {
+                    job_id: None,
+                    stage: ProcessingStage::Geocoding,
+                    current: processed,
+                    total: geocode_total,
+                    percentage: pct,
+                    current_file: image.path.file_name().map(|n| n.to_string_lossy().to_string()),
+                });
+                last_progress = Instant::now();
+            }
         }
         if lookup_failures > 0 {
             location_warning = Some(if consecutive_failures >= 3 {
@@ -219,26 +565,23 @@ fn run_recapper(
             } else {
                 format!("Could not resolve {lookup_failures} location labels.")
             });
-        } else if gps_map.is_empty() {
-            location_warning = Some("No readable GPS metadata was available for location labels.".into());
+        } else if location_count == 0 {
+            location_warning = Some("No GPS coordinates were available for location labels.".into());
         }
     }
 
+    anyhow::ensure!(!emitter.is_aborted(), "Recap video generation cancelled by user.");
     // ── Step 5 & 6: On-Demand Streaming Frame Rendering & Hardware Video Encoding ──
-    let font = font_resolver::load_font(&config.font_path)
-        .or_else(|_| font_resolver::load_font("inter"))?;
+    let font = font_resolver::load_font(&config.font_path).or_else(|error| {
+        emitter.warn(format!("{error}. Using Inter for recap captions."));
+        font_resolver::load_font("inter")
+    })?;
 
     let out_path = Path::new(&config.output_path);
     if let Some(parent) = out_path.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| anyhow::anyhow!("Cannot create directory '{}' ({}). Please check folder write permissions or select an alternative output directory.", parent.display(), e))?;
     }
-
-    let fps = config.fps;
-    let total_video_frames: u64 = durations
-        .iter()
-        .map(|dur| (dur * fps as f64).round() as u64)
-        .sum();
 
     emitter.info("Preparing the video encoder…");
 
@@ -251,61 +594,109 @@ fn run_recapper(
         current_file: None,
     });
 
-    let mut current_img_idx = 0usize;
     let mut render_errors = Vec::new();
-    let emitter_clone = emitter.clone();
-    let res = video_encoder::encode_slideshow_streaming(
-        total_video_frames,
-        || {
-            if emitter_clone.is_aborted() || current_img_idx >= total {
-                return Ok(None);
-            }
-            let i = current_img_idx;
-            current_img_idx += 1;
-
-            let img_path = &image_paths[i];
-            let duration = durations[i];
-
-            let date_str = if config.date_enabled {
-                capture_dates.as_ref().and_then(|dates| dates[i])
-                    .or_else(|| extract_date_from_filename(img_path))
-                    .map(|dt| dt.format(&config.date_format).to_string())
-                    .unwrap_or_default()
-            } else {
-                String::new()
-            };
-            let loc_str = &location_strings[i];
-
-            let frame = match frame_renderer::render_frame_with_font(img_path, &config, &date_str, loc_str, &font) {
-                Ok(f) => f,
-                Err(e) => {
-                    let message = format!("Frame render error for {}: {}", img_path.display(), e);
-                    emitter_clone.warn(&message);
-                    render_errors.push(message);
-                    let (w, h) = config.resolution;
-                    image::RgbImage::new(w, h)
+    let mut capture_range = None;
+    let emitted_frames = frame_jobs.len();
+    let res = thread::scope(|scope| {
+        // Keep the next few photos rendering while FFmpeg encodes the current ones.
+        // A bounded channel prevents large archives from filling all available memory.
+        let batch_size = rayon::current_num_threads().clamp(1, 6);
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let render_config = &config;
+        let render_emitter = &emitter;
+        let render = scope.spawn(move || {
+            for batch in frame_jobs.chunks(batch_size) {
+                if render_emitter.is_aborted() {
+                    break;
                 }
-            };
+                let frames: Vec<_> = batch.par_iter().map(|&(i, duration)| {
+                    let source = &images[i];
+                    let date = if render_config.date_enabled {
+                        source.captured.map(|date| {
+                            if let Some(zone) = source.timezone {
+                                date.with_timezone(&zone).format(&render_config.date_format).to_string()
+                            } else {
+                                date.format(&render_config.date_format).to_string()
+                            }
+                        }).unwrap_or_default()
+                    } else {
+                        String::new()
+                    };
+                    let frame = source.render_background().map(|image| frame_renderer::render_framed_image_with_font(
+                        image, render_config, &date, &location_strings[i], &font,
+                        matches!(source.framing, RecapFraming::FitLandscape),
+                    )).map_err(|error| format!("Frame render error for {}: {error}", source.path.display()));
+                    let captured = source.captured.map(|date| match source.timezone {
+                        Some(zone) => date.with_timezone(&zone).date_naive(),
+                        None => date.date_naive(),
+                    });
+                    (frame, duration, captured)
+                }).collect();
+                if sender.send(frames).is_err() {
+                    break;
+                }
+            }
+        });
 
-            Ok(Some((frame, duration)))
-        },
-        Path::new(&config.music_path),
-        out_path,
-        &config,
-        |stream_pct| {
-            let encode_pct = 20.0 + stream_pct * 79.0;
-            let current_frames = (stream_pct * total_video_frames as f32) as usize;
-            emitter_clone.emit_progress(&ProgressEvent {
-                job_id: None,
-                stage: ProcessingStage::EncodingVideo,
-                current: current_frames,
-                total: total_video_frames as usize,
-                percentage: encode_pct,
-                current_file: None,
-            });
-        },
-        || emitter.is_aborted(),
-    );
+        let mut rendered = receiver.iter().flatten();
+        let preview_event = emitter.job_id.as_ref().map(|id| format!("job-preview-{id}"));
+        let mut next_preview = Instant::now();
+        let mut position_secs = 0.0;
+        let result = video_encoder::encode_slideshow_streaming(
+            total_video_frames,
+            || {
+                if emitter.is_aborted() {
+                    return Ok(None);
+                }
+                let Some((frame, duration, captured)) = rendered.next() else {
+                    return Ok(None);
+                };
+                let frame = match frame {
+                    Ok(frame) => {
+                        if let Some(date) = captured {
+                            CaptureDateRange::include(&mut capture_range, date);
+                        }
+                        if let Some(event) = &preview_event {
+                            if Instant::now() >= next_preview {
+                                if let Ok(preview) = render_preview(&frame, position_secs) {
+                                    let _ = emitter.app.emit(event, preview);
+                                }
+                                next_preview = Instant::now() + Duration::from_millis(500);
+                            }
+                        }
+                        frame
+                    }
+                    Err(message) => {
+                        emitter.warn(&message);
+                        render_errors.push(message);
+                        let (w, h) = config.resolution;
+                        image::RgbImage::new(w, h)
+                    }
+                };
+                position_secs += duration;
+                Ok(Some((frame, duration)))
+            },
+            Path::new(&config.music_path),
+            out_path,
+            &config,
+            |stream_pct| {
+                let encode_pct = 20.0 + stream_pct * 79.0;
+                let current_frames = (stream_pct * total_video_frames as f32) as usize;
+                emitter.emit_progress(&ProgressEvent {
+                    job_id: None,
+                    stage: ProcessingStage::EncodingVideo,
+                    current: current_frames,
+                    total: total_video_frames as usize,
+                    percentage: encode_pct,
+                    current_file: None,
+                });
+            },
+            || emitter.is_aborted(),
+        );
+        drop(receiver);
+        render.join().map_err(|_| anyhow::anyhow!("Recap frame rendering stopped unexpectedly"))?;
+        result
+    });
 
     if emitter.is_aborted() || res.is_err() {
         if out_path.exists() {
@@ -332,7 +723,13 @@ fn run_recapper(
         current_file: None,
     });
 
-    let mut result = make_result(total, &config.output_path, start.elapsed().as_secs_f64(), render_errors);
+    let mut result = make_result(emitted_frames, &config.output_path, start.elapsed().as_secs_f64(), render_errors);
+    result.capture_range = capture_range;
+    result.video_duration_secs = Some(total_video_frames as f64 / f64::from(fps));
+    result.files_skipped += source_info.unreadable_count;
+    if source_info.unreadable_count > 0 {
+        result.errors.push(format!("Skipped {} unreadable source photos.", source_info.unreadable_count));
+    }
     result.errors.extend(location_warning);
     Ok(result)
 }
@@ -349,15 +746,114 @@ fn make_result(entries: usize, output_path: &str, duration: f64, errors: Vec<Str
         errors,
         duration_secs: duration,
         output_path: output_path.to_string(),
+        capture_range: None,
+        video_duration_secs: None,
+        photos_exported: None,
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{Rgb, RgbImage};
 
+    #[test]
+    fn render_preview_keeps_the_framing_and_timestamp() {
+        let frame = RgbImage::from_pixel(540, 960, Rgb([30, 40, 50]));
+        let preview = render_preview(&frame, 1.5).unwrap();
+        let encoded = preview.image_url.strip_prefix("data:image/jpeg;base64,").unwrap();
+        let bytes = base64::engine::general_purpose::STANDARD.decode(encoded).unwrap();
+        let thumbnail = image::load_from_memory(&bytes).unwrap();
+        assert_eq!((thumbnail.width(), thumbnail.height()), (270, 480));
+        assert_eq!(preview.position_secs, 1.5);
+    }
 
-fn extract_date_from_filename(path: &Path) -> Option<chrono::DateTime<chrono::Utc>> {
-    let stem = path.file_stem()?.to_str()?;
-    if stem.len() < 19 { return None; }
-    let prefix = &stem[..19];
-    let normalized = format!("{}T{}Z", &prefix[..10], prefix[11..].replace('-', ":"));
-    parse_taken_at(&normalized)
+    #[test]
+    fn folder_timeline_includes_landscapes_and_omits_unreadable_photos() {
+        let dir = std::env::temp_dir().join(format!("bereal-recap-{}", uuid::Uuid::new_v4()));
+        let combined = dir.join("combined");
+        std::fs::create_dir_all(&combined).unwrap();
+        RgbImage::new(4, 3).save(combined.join("2024-01-02T00-00-00_landscape.png")).unwrap();
+        RgbImage::new(3, 4).save(combined.join("2024-02-10T00-00-00_portrait.png")).unwrap();
+        RgbImage::new(3, 4).save(combined.join("2024-03-12T00-00-00_portrait.png")).unwrap();
+        std::fs::write(combined.join("bad.png"), b"corrupt").unwrap();
+
+        let (_, summary) = prepare_images(folder_images(&dir, None, None).unwrap());
+        let (filtered, _) = prepare_images(folder_images(&dir, Some("2024-03-01"), None).unwrap());
+        std::fs::remove_dir_all(dir).unwrap();
+
+        assert_eq!(summary.entry_count, 3);
+        assert_eq!(summary.landscape_fit_count, 1);
+        assert_eq!(summary.unreadable_count, 1);
+        assert_eq!(summary.earliest_date.as_deref(), Some("2024-01-02"));
+        assert_eq!(summary.latest_date.as_deref(), Some("2024-03-12"));
+        assert_eq!(summary.monthly_histogram.len(), 3);
+        assert_eq!(summary.daily_counts.get("2024-03-12"), Some(&filtered.len()));
+        assert!(summary.preview.unwrap().fit_landscape);
+        assert_eq!(filtered.len(), 1);
+    }
+
+    #[test]
+    fn selected_memory_composites_both_cameras_after_saved_rotation() {
+        let dir = std::env::temp_dir().join(format!("bereal-recap-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let primary = dir.join("primary.png");
+        let secondary = dir.join("secondary.png");
+        RgbImage::from_pixel(144, 108, Rgb([240, 10, 10])).save(&primary).unwrap();
+        RgbImage::from_pixel(108, 144, Rgb([10, 10, 240])).save(&secondary).unwrap();
+        let photos = vec![RecapPhoto {
+            path: primary,
+            taken_at: "2024-03-01T00:00:00Z".into(),
+            secondary_path: Some(secondary),
+            photo_edits: Some(PhotoEdits { primary_rotation: 90, ..Default::default() }),
+            timezone: None,
+            metadata_path: None,
+            location: None,
+        }];
+        let (images, summary) = prepare_images(selected_images(photos));
+        let rendered = images[0].render_background().unwrap().into_rgb8();
+        std::fs::remove_dir_all(dir).unwrap();
+
+        assert_eq!(summary.entry_count, 1);
+        assert_eq!(rendered.dimensions(), (108, 144));
+        assert_eq!(*rendered.get_pixel(12, 12), Rgb([10, 10, 240]));
+        assert_eq!(*rendered.get_pixel(80, 100), Rgb([240, 10, 10]));
+    }
+
+    #[test]
+    fn recap_restores_portrait_layout_without_changing_either_source() {
+        let dir = std::env::temp_dir().join(format!("bereal-recap-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let landscape = dir.join("landscape.png");
+        let portrait = dir.join("portrait.png");
+        RgbImage::from_pixel(144, 108, Rgb([240, 10, 10])).save(&landscape).unwrap();
+        RgbImage::from_pixel(108, 144, Rgb([10, 10, 240])).save(&portrait).unwrap();
+        let original_bytes = std::fs::read(&portrait).unwrap();
+        let layout = PhotoEdits { primary_rotation: 90, frame: PhotoFrame::Landscape, ..Default::default() };
+        let photos = |main: &Path, inset: &Path, edits| selected_images(vec![RecapPhoto {
+            path: main.to_owned(),
+            taken_at: "2024-03-01T00:00:00Z".into(),
+            secondary_path: Some(inset.to_owned()),
+            photo_edits: Some(edits),
+            timezone: None,
+            metadata_path: None,
+            location: None,
+        }]);
+
+        let (images, summary) = prepare_images(photos(&portrait, &landscape, layout));
+        assert_eq!(summary.portrait_fallback_count, 1);
+        let preview = summary.preview.unwrap();
+        assert_eq!(preview.photo_edits.frame, PhotoFrame::Auto);
+        assert_eq!(preview.photo_edits.primary_rotation, 0);
+        assert!(!preview.swap_cameras);
+        assert_eq!(images[0].render_background().unwrap().into_rgb8().get_pixel(80, 100).0, [10, 10, 240]);
+
+        let (images, summary) = prepare_images(photos(&landscape, &portrait, PhotoEdits::default()));
+        assert_eq!(summary.portrait_fallback_count, 1);
+        assert!(summary.preview.unwrap().swap_cameras);
+        assert_eq!(images[0].metadata_path(), landscape.as_path());
+        assert_eq!(images[0].render_background().unwrap().into_rgb8().get_pixel(80, 100).0, [10, 10, 240]);
+        assert_eq!(std::fs::read(&portrait).unwrap(), original_bytes);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

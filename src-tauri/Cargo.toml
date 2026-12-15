@@ -31,6 +31,7 @@ ab_glyph = "0.2"
 img-parts = "0.3"
 ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std", "download-binaries"] }
 sha2 = "0.10"
+tempfile = "3"
 
 # Date/time
 chrono = { version = "0.4", features = ["serde"] }
@@ -51,7 +52,6 @@ env_logger = "0.11"
 
 # HTTP (geocoding & downloads)
 reqwest = { version = "0.12", features = ["json"] }
-ureq = { version = "2.10", features = ["json"] }
 
 # Audio (Recapper)
 symphonia = { version = "0.5", features = ["mp3", "aac", "flac", "ogg", "wav"] }

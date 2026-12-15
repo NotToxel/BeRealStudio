@@ -337,6 +337,7 @@ pub async fn render_photo_preview(
     kind: String,
     edits: PhotoEdits,
     corner: PipCorner,
+    full_resolution: Option<bool>,
 ) -> Result<PhotoPreview, String> {
     tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<PhotoPreview> {
         let image = image_ops::render_photo(
@@ -345,7 +346,7 @@ pub async fn render_photo_preview(
             &kind,
             edits,
             corner,
-            Some(900),
+            if full_resolution.unwrap_or(false) { None } else { Some(900) },
         )?;
         let mut bytes = Cursor::new(Vec::new());
         image

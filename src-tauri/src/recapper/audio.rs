@@ -2,12 +2,8 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use symphonia::core::{
-    audio::{AudioBufferRef, Signal},
-    codecs::DecoderOptions,
-    formats::FormatOptions,
-    io::MediaSourceStream,
-    meta::MetadataOptions,
-    probe::Hint,
+    audio::SampleBuffer, codecs::DecoderOptions, formats::FormatOptions, io::MediaSourceStream,
+    meta::MetadataOptions, probe::Hint,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -16,10 +12,18 @@ pub struct AudioAnalysis {
     pub duration: f64,
     pub sample_rate: u32,
     pub channels: u32,
-    pub waveform: Vec<f32>,
+    pub waveform: Vec<WaveformBin>,
+    pub bpm: Option<u16>,
 }
 
-/// Load an audio file, analyze duration, and compute a normalized peak amplitude waveform.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WaveformBin {
+    pub min: f32,
+    pub max: f32,
+    pub rms: f32,
+}
+
+/// Decode the track into signed peaks and RMS levels on a fixed full-scale axis.
 pub fn analyze_audio(path: &Path, buckets: usize) -> Result<AudioAnalysis> {
     let file = std::fs::File::open(path)
         .with_context(|| format!("Cannot open audio file: {}", path.display()))?;
@@ -38,18 +42,30 @@ pub fn analyze_audio(path: &Path, buckets: usize) -> Result<AudioAnalysis> {
         .context("Unsupported audio format. Supported: MP3, WAV, M4A, AAC, FLAC, OGG")?;
 
     let mut format = probed.format;
-    let track = format.tracks().first().context("No audio tracks found")?.clone();
+    let track = format
+        .tracks()
+        .first()
+        .context("No audio tracks found")?
+        .clone();
     let sample_rate = track.codec_params.sample_rate.unwrap_or(44100).max(1);
-    let channels = track.codec_params.channels.map(|c| c.count() as u32).unwrap_or(2).max(1);
+    let channels = track
+        .codec_params
+        .channels
+        .map(|c| c.count() as u32)
+        .unwrap_or(2)
+        .max(1);
 
     let mut decoder = symphonia::default::get_codecs()
         .make(&track.codec_params, &DecoderOptions::default())
         .context("Could not create audio decoder")?;
 
-    let bucket_count = buckets.max(30).min(500);
-    // Bounded sample buffer: never consume more than 20,000 floats (~80 KB RAM) even for multi-hour audio files
-    const MAX_STORED_SAMPLES: usize = 20_000;
-    let mut raw_samples: Vec<f32> = Vec::with_capacity(MAX_STORED_SAMPLES);
+    let bucket_count = buckets.clamp(30, 500);
+    let block_frames = (sample_rate / 100).max(1) as usize;
+    let mut samples: Option<SampleBuffer<f32>> = None;
+    let mut waveform = Waveform::default();
+    let mut block = SampleWindow::default();
+    let mut tempo_levels = Vec::with_capacity(TEMPO_BLOCK_LIMIT);
+    let mut block_position = 0;
     let mut total_frames = 0u64;
     let mut packet_count = 0u64;
     const MAX_PACKETS: u64 = 2_000_000; // Guard against malicious infinite streams
@@ -78,38 +94,30 @@ pub fn analyze_audio(path: &Path, buckets: usize) -> Result<AudioAnalysis> {
             Ok(buf_ref) => {
                 total_frames += buf_ref.frames() as u64;
 
-                // Extract channel 0 samples for waveform if buffer capacity remains
-                if raw_samples.len() < MAX_STORED_SAMPLES {
-                    match buf_ref {
-                        AudioBufferRef::F32(buf) => {
-                            for &s in buf.chan(0).iter().step_by(32) {
-                                if raw_samples.len() < MAX_STORED_SAMPLES {
-                                    raw_samples.push(s.abs());
-                                }
-                            }
+                let channel_count = buf_ref.spec().channels.count().max(1);
+                let capacity = buf_ref.capacity() * channel_count;
+                if samples
+                    .as_ref()
+                    .is_none_or(|buffer| buffer.capacity() < capacity)
+                {
+                    samples = Some(SampleBuffer::new(
+                        buf_ref.capacity() as u64,
+                        *buf_ref.spec(),
+                    ));
+                }
+                let samples = samples.as_mut().expect("sample buffer allocated");
+                samples.copy_interleaved_ref(buf_ref);
+                for frame in samples.samples().chunks_exact(channel_count) {
+                    for &sample in frame {
+                        block.add(sample);
+                    }
+                    block_position += 1;
+                    if block_position == block_frames {
+                        if tempo_levels.len() < TEMPO_BLOCK_LIMIT {
+                            tempo_levels.push(block.rms());
                         }
-                        AudioBufferRef::S16(buf) => {
-                            for &s in buf.chan(0).iter().step_by(32) {
-                                if raw_samples.len() < MAX_STORED_SAMPLES {
-                                    raw_samples.push((s as f32 / 32768.0).abs());
-                                }
-                            }
-                        }
-                        AudioBufferRef::S32(buf) => {
-                            for &s in buf.chan(0).iter().step_by(32) {
-                                if raw_samples.len() < MAX_STORED_SAMPLES {
-                                    raw_samples.push((s as f32 / 2147483648.0).abs());
-                                }
-                            }
-                        }
-                        AudioBufferRef::U8(buf) => {
-                            for &s in buf.chan(0).iter().step_by(32) {
-                                if raw_samples.len() < MAX_STORED_SAMPLES {
-                                    raw_samples.push(((s as f32 - 128.0) / 128.0).abs());
-                                }
-                            }
-                        }
-                        _ => {}
+                        waveform.push(std::mem::take(&mut block));
+                        block_position = 0;
                     }
                 }
             }
@@ -123,38 +131,165 @@ pub fn analyze_audio(path: &Path, buckets: usize) -> Result<AudioAnalysis> {
         anyhow::bail!("Audio file reported non-finite or invalid duration");
     }
 
-    // Resample raw samples into fixed number of normalized peak buckets
-    let mut waveform = vec![0.05f32; bucket_count];
-    if !raw_samples.is_empty() {
-        let chunk_size = (raw_samples.len() as f32 / bucket_count as f32).max(1.0);
-        let mut max_peak = 0.001f32;
-
-        for (i, slot) in waveform.iter_mut().enumerate() {
-            let start_idx = (i as f32 * chunk_size) as usize;
-            let end_idx = (((i + 1) as f32 * chunk_size) as usize).min(raw_samples.len());
-
-            if start_idx < raw_samples.len() {
-                let slice = &raw_samples[start_idx..end_idx.max(start_idx + 1)];
-                let peak = slice.iter().copied().fold(0.0f32, f32::max);
-                *slot = peak;
-                if peak > max_peak {
-                    max_peak = peak;
-                }
-            }
-        }
-
-        // Normalize peaks 0.05 to 1.0 for aesthetic display
-        for v in waveform.iter_mut() {
-            *v = ((*v / max_peak).max(0.04) * 0.95 + 0.05).min(1.0);
-        }
+    if block_position > 0 {
+        waveform.push(block);
     }
+    let waveform = waveform.finish(bucket_count);
+    let bpm = estimate_tempo(&tempo_levels, sample_rate as f64 / block_frames as f64);
 
     Ok(AudioAnalysis {
         duration,
         sample_rate,
         channels,
         waveform,
+        bpm,
     })
+}
+
+// 90 seconds of 10 ms energy measurements is enough for an approximate tempo.
+const TEMPO_BLOCK_LIMIT: usize = 9_000;
+
+fn estimate_tempo(levels: &[f32], blocks_per_second: f64) -> Option<u16> {
+    if (levels.len() as f64) < 8.0 * blocks_per_second {
+        return None;
+    }
+    let onsets: Vec<_> = levels
+        .windows(3)
+        .map(|window| (window[2] - window[0]).max(0.0))
+        .collect();
+    let shortest = (blocks_per_second * 60.0 / 190.0).round() as usize;
+    let longest = (blocks_per_second * 60.0 / 60.0).round() as usize;
+    let correlations: Vec<f32> = (shortest..=longest)
+        .map(|lag| {
+            let (dot, energy_a, energy_b) = onsets.iter().zip(&onsets[lag..]).fold(
+                (0.0, 0.0, 0.0),
+                |(dot, energy_a, energy_b), (a, b)| {
+                    (dot + a * b, energy_a + a * a, energy_b + b * b)
+                },
+            );
+            dot / (energy_a * energy_b).sqrt().max(1e-6)
+        })
+        .collect();
+    let best = correlations.iter().copied().fold(0.0_f32, f32::max);
+    if best < 0.2 {
+        return None;
+    }
+    // Prefer a strong early peak over a multiple of the same beat period.
+    let index = correlations.iter().enumerate().position(|(i, &score)| {
+        score >= best * 0.92
+            && i.checked_sub(1)
+                .is_none_or(|previous| score >= correlations[previous])
+            && correlations.get(i + 1).is_none_or(|next| score >= *next)
+    })?;
+    Some((60.0 * blocks_per_second / (shortest + index) as f64).round() as u16)
+}
+
+#[derive(Clone, Copy)]
+struct SampleWindow {
+    min: f32,
+    max: f32,
+    square_sum: f64,
+    samples: u64,
+}
+
+impl Default for SampleWindow {
+    fn default() -> Self {
+        Self {
+            min: 1.0,
+            max: -1.0,
+            square_sum: 0.0,
+            samples: 0,
+        }
+    }
+}
+
+impl SampleWindow {
+    fn add(&mut self, sample: f32) {
+        let sample = if sample.is_nan() {
+            0.0
+        } else {
+            sample.clamp(-1.0, 1.0)
+        };
+        self.min = self.min.min(sample);
+        self.max = self.max.max(sample);
+        self.square_sum += f64::from(sample) * f64::from(sample);
+        self.samples += 1;
+    }
+
+    fn merge(self, other: Self) -> Self {
+        Self {
+            min: self.min.min(other.min),
+            max: self.max.max(other.max),
+            square_sum: self.square_sum + other.square_sum,
+            samples: self.samples + other.samples,
+        }
+    }
+
+    fn rms(self) -> f32 {
+        (self.square_sum / self.samples.max(1) as f64).sqrt() as f32
+    }
+}
+
+struct Waveform {
+    windows: Vec<SampleWindow>,
+    blocks_per_window: usize,
+    pending_blocks: usize,
+    pending: SampleWindow,
+}
+
+impl Default for Waveform {
+    fn default() -> Self {
+        Self {
+            windows: Vec::new(),
+            blocks_per_window: 1,
+            pending_blocks: 0,
+            pending: SampleWindow::default(),
+        }
+    }
+}
+
+impl Waveform {
+    fn push(&mut self, block: SampleWindow) {
+        self.pending = self.pending.merge(block);
+        self.pending_blocks += 1;
+        if self.pending_blocks != self.blocks_per_window {
+            return;
+        }
+
+        self.windows.push(std::mem::take(&mut self.pending));
+        self.pending_blocks = 0;
+
+        // Combine equal-width time windows as needed to bound memory on long tracks.
+        if self.windows.len() == 32_768 {
+            for i in 0..self.windows.len() / 2 {
+                self.windows[i] = self.windows[i * 2].merge(self.windows[i * 2 + 1]);
+            }
+            self.windows.truncate(self.windows.len() / 2);
+            self.blocks_per_window *= 2;
+        }
+    }
+
+    fn finish(mut self, count: usize) -> Vec<WaveformBin> {
+        if self.pending_blocks > 0 {
+            self.windows.push(self.pending);
+        }
+        let count = count.min(self.windows.len());
+        (0..count)
+            .map(|i| {
+                let start = i * self.windows.len() / count;
+                let end = (i + 1) * self.windows.len() / count;
+                let bin = self.windows[start..end]
+                    .iter()
+                    .copied()
+                    .fold(SampleWindow::default(), SampleWindow::merge);
+                WaveformBin {
+                    min: bin.min,
+                    max: bin.max,
+                    rms: bin.rms(),
+                }
+            })
+            .collect()
+    }
 }
 
 /// Load an audio file and return its duration in seconds.
@@ -201,10 +336,12 @@ pub fn get_audio_duration(path: &Path) -> Result<f64> {
     decode_for_duration(format)
 }
 
-fn decode_for_duration(
-    mut format: Box<dyn symphonia::core::formats::FormatReader>,
-) -> Result<f64> {
-    let track = format.tracks().first().context("No audio tracks found")?.clone();
+fn decode_for_duration(mut format: Box<dyn symphonia::core::formats::FormatReader>) -> Result<f64> {
+    let track = format
+        .tracks()
+        .first()
+        .context("No audio tracks found")?
+        .clone();
     let mut decoder = symphonia::default::get_codecs()
         .make(&track.codec_params, &DecoderOptions::default())
         .context("Could not create audio decoder")?;
@@ -237,4 +374,60 @@ fn decode_for_duration(
     }
 
     Ok(total_frames as f64 / sample_rate as f64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn estimates_tempo_from_a_regular_pulse_and_rejects_silence() {
+        let mut levels = vec![0.0; 1_000];
+        assert_eq!(estimate_tempo(&levels, 100.0), None);
+        for beat in levels.iter_mut().step_by(50) {
+            *beat = 1.0;
+        }
+        assert_eq!(estimate_tempo(&levels, 100.0), Some(120));
+    }
+
+    #[test]
+    fn keeps_signed_peaks_and_energy_after_long_waveform_compaction() {
+        let mut waveform = Waveform::default();
+        let mut quiet = SampleWindow::default();
+        quiet.add(-0.05);
+        quiet.add(0.1);
+        for _ in 0..66_000 {
+            waveform.push(quiet);
+        }
+        let mut accent = SampleWindow::default();
+        accent.add(-0.8);
+        accent.add(1.0);
+        waveform.push(accent);
+
+        let bins = waveform.finish(100);
+        assert_eq!(bins.len(), 100);
+        assert_eq!((bins[0].min, bins[0].max), (-0.05, 0.1));
+        assert_eq!((bins[99].min, bins[99].max), (-0.8, 1.0));
+        assert!((bins[0].rms - 0.07906).abs() < 1e-5);
+        assert!(bins[99].rms > bins[0].rms);
+        assert!(bins[99].rms < 0.1);
+    }
+
+    #[test]
+    fn distinguishes_quiet_and_sustained_audio_with_the_same_peak() {
+        let mut sparse = SampleWindow::default();
+        let mut sustained = SampleWindow::default();
+        for i in 0..100 {
+            let sample = if i % 2 == 0 { 1.0 } else { -1.0 };
+            sparse.add(if i < 2 { sample } else { 0.0 });
+            sustained.add(sample);
+        }
+        let mut waveform = Waveform::default();
+        waveform.push(sparse);
+        waveform.push(sustained);
+        let bins = waveform.finish(100);
+        assert_eq!((bins[0].min, bins[0].max), (bins[1].min, bins[1].max));
+        assert!((bins[0].rms - 0.14142).abs() < 1e-5);
+        assert_eq!(bins[1].rms, 1.0);
+    }
 }

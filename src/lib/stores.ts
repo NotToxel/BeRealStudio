@@ -5,6 +5,7 @@ import type {
   ToolkitConfig,
   RecapperConfig,
   RecapPhoto,
+  RecapRenderPreview,
   ArchiveInfo,
   ProcessingResult,
   ProgressEvent,
@@ -57,6 +58,9 @@ export const defaultRecapperConfig: RecapperConfig = {
   fontPath: '',
   fontSize: 100,
   shadowStrength: 5,
+  textColor: '#ffffff',
+  outlineColor: '#000000',
+  outlineWidth: 4,
   locationEnabled: true,
   locationPosition: 'BelowDate',
   locationOffset: [0, 0],
@@ -67,7 +71,7 @@ export const defaultRecapperConfig: RecapperConfig = {
       format: '{city}, {country}',
     },
   ],
-  geocodingMode: 'Online',
+  geocodingMode: 'Offline',
   minDurationSecs: 0,
   maxDurationSecs: 0,
 };
@@ -86,16 +90,18 @@ currentView.subscribe((view) => {
 // Config Stores
 export const toolkitConfig = writable<ToolkitConfig>({ ...defaultToolkitConfig });
 export const recapPhotos = writable<RecapPhoto[]>([]);
+export const recapSwapCameras = writable(false);
+export const recapFolderRefresh = writable(0);
 export const recapperConfig = writable<RecapperConfig>({ ...defaultRecapperConfig });
 
-export function getPreferredRecapInputFolder(toolkitOutputPath: string, createCombined: boolean = true): string {
+export function getPreferredRecapInputFolder(toolkitOutputPath: string, createCombined = true, createReversed = false): string {
   if (!toolkitOutputPath) return '';
   const sep = toolkitOutputPath.includes('\\') ? '\\' : '/';
   const clean = toolkitOutputPath.replace(/\\/g, '/').replace(/\/+$/, '');
   if (clean.endsWith('/combined') || clean.endsWith('/singles') || clean.endsWith('/combined_reversed')) {
     return toolkitOutputPath;
   }
-  const sub = createCombined ? 'combined' : 'singles';
+  const sub = createCombined ? 'combined' : createReversed ? 'combined_reversed' : 'singles';
   return `${toolkitOutputPath.replace(/[\\/]+$/, '')}${sep}${sub}`;
 }
 
@@ -120,7 +126,7 @@ toolkitConfig.subscribe((tk) => {
       let updated = false;
       let newRc = { ...rc };
       if (!rc.inputFolder) {
-        newRc.inputFolder = getPreferredRecapInputFolder(tk.outputPath, tk.createCombined);
+        newRc.inputFolder = getPreferredRecapInputFolder(tk.outputPath, tk.createCombined, tk.createReversed);
         updated = true;
       }
       if (!rc.outputPath && newRc.inputFolder) {
@@ -166,7 +172,9 @@ export const completion = writable<{
   result: ProcessingResult;
   logs: LogEvent[];
   createCombined?: boolean;
+  recapPreview?: RecapRenderPreview;
 } | null>(null);
+export const recapRenderPreviews = writable<Record<string, RecapRenderPreview>>({});
 export const cancellingJobs = writable<ReadonlySet<string>>(new Set());
 
 export function clearCancellationRequest(jobId: string) {

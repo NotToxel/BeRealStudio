@@ -193,7 +193,8 @@ pub async fn check_toolkit_conflicts(config: ToolkitConfig) -> Result<Destinatio
                 Err(_) => continue,
             },
         };
-        let localized = timezone::localize_post_time_with_fallback(&dt, post.location.as_ref(), config.adjust_timezone, config.fallback_timezone.as_deref());
+        let capture_timezone = capture_timezone_for_post(&config, post);
+        let localized = timezone::localize_post_time_with_fallback(&dt, post.location.as_ref(), config.adjust_timezone, capture_timezone.or(config.fallback_timezone.as_deref()));
         let time_str = &localized.filename_prefix;
 
         // 1. Singles
@@ -423,6 +424,9 @@ fn run_toolkit(
             errors: vec![],
             duration_secs: start.elapsed().as_secs_f64(),
             output_path: config.output_path.clone(),
+            capture_range: None,
+            video_duration_secs: None,
+            photos_exported: Some(0),
         });
     }
 
@@ -447,19 +451,25 @@ fn run_toolkit(
             .map_err(|e| anyhow::anyhow!("Cannot create directory '{}' ({}). Please check folder write permissions or select an alternative output directory.", dir_live_photos.display(), e))?;
     }
     emitter.info(format!("Output: {}", out_base.display()));
+    let metadata = ToolkitMetadata {
+        exiftool: config.embed_exif.then(exif_writer::detect_exiftool).flatten(),
+        writes: std::sync::Mutex::new(Vec::new()),
+        config: &config,
+    };
 
     // ── Stage 4: Process each entry (parallel) ───────────────────────────────
     let total = posts.len();
     let counter = Arc::new(AtomicUsize::new(0));
     let errors: Arc<std::sync::Mutex<Vec<String>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
     let files_converted = Arc::new(AtomicUsize::new(0));
+    let photos_exported = AtomicUsize::new(0);
     let combined_created = Arc::new(AtomicUsize::new(0));
     let reversed_created = Arc::new(AtomicUsize::new(0));
     let motion_photos_created = Arc::new(AtomicUsize::new(0));
     let live_photos_created = Arc::new(AtomicUsize::new(0));
     let files_skipped = Arc::new(AtomicUsize::new(0));
     // Collect pairs for combination phase
-    let pairs: Arc<std::sync::Mutex<Vec<(PathBuf, PathBuf, DateTime<chrono::Utc>, Option<Location>, Option<String>, Option<PathBuf>, PhotoEdits)>>> =
+    let pairs: Arc<std::sync::Mutex<Vec<(PathBuf, PathBuf, DateTime<chrono::Utc>, Option<Location>, Option<String>, Option<PathBuf>, PhotoEdits, Option<&str>)>>> =
         Arc::new(std::sync::Mutex::new(Vec::new()));
 
     emitter.info("Processing individual files...");
@@ -490,7 +500,8 @@ fn run_toolkit(
                 return;
             }
         };
-        let localized = timezone::localize_post_time_with_fallback(&dt, post.location.as_ref(), config.adjust_timezone, config.fallback_timezone.as_deref());
+        let capture_timezone = capture_timezone_for_post(&config, post);
+        let localized = timezone::localize_post_time_with_fallback(&dt, post.location.as_ref(), config.adjust_timezone, capture_timezone.or(config.fallback_timezone.as_deref()));
         let time_str = &localized.filename_prefix;
 
         let edit_key = post.primary.as_ref().and_then(|p| Path::new(&p.path).file_name()).and_then(|n| n.to_str()).unwrap_or("");
@@ -536,7 +547,7 @@ fn run_toolkit(
                         let ft = filetime::FileTime::from_unix_time(dt.timestamp(), 0);
                         let _ = filetime::set_file_times(&dest, ft, ft);
                         if config.embed_exif {
-                            let _ = exif_writer::write_metadata_full(&dest, &dt, post.location.as_ref(), post.caption.as_deref(), None, config.adjust_timezone, config.fallback_timezone.as_deref());
+                            let _ = metadata.write(&dest, &dt, post.location.as_ref(), post.caption.as_deref(), capture_timezone, true);
                         }
                         dest.clone()
                     })
@@ -545,12 +556,12 @@ fn run_toolkit(
                 let ext = config.convert_format.extension();
                 let dest = dir_singles.join(format!("{}.{}", filename_base, ext));
                 photo_edits::open_edited(&src, if role == "primary" { edits.primary_rotation } else if role == "secondary" { edits.secondary_rotation } else { 0 }, PhotoFrame::Auto)
-                    .and_then(|image| image_ops::save_rgb_image(&image.to_rgb8(), &dest, &config.convert_format, config.quality))
+                    .and_then(|image| image_ops::save_rgb_image(&image.into_rgb8(), &dest, &config.convert_format, config.quality))
                     .map(|_| {
                         let ft = filetime::FileTime::from_unix_time(dt.timestamp(), 0);
                         let _ = filetime::set_file_times(&dest, ft, ft);
                         if config.embed_exif && matches!(config.convert_format, OutputFormat::Jpeg) {
-                            if let Err(e) = exif_writer::write_metadata_full(&dest, &dt, post.location.as_ref(), post.caption.as_deref(), None, config.adjust_timezone, config.fallback_timezone.as_deref()) {
+                            if let Err(e) = metadata.write(&dest, &dt, post.location.as_ref(), post.caption.as_deref(), capture_timezone, true) {
                                 emitter.warn(format!("EXIF write error for {}: {}", dest.display(), e));
                             }
                         }
@@ -561,6 +572,9 @@ fn run_toolkit(
             match result {
                 Ok(out_path) => {
                     files_converted.fetch_add(1, Ordering::Relaxed);
+                    if !asset.is_video() {
+                        photos_exported.fetch_add(1, Ordering::Relaxed);
+                    }
                     match role {
                         "primary" => prim_out = Some(out_path),
                         "secondary" => sec_out = Some(out_path),
@@ -580,7 +594,7 @@ fn run_toolkit(
         // Collect pairs for combination phase
         if let (Some(p), Some(s)) = (prim_out, sec_out) {
             if let Ok(mut pairs_lock) = pairs.lock() {
-                pairs_lock.push((p, s, dt, post.location.clone(), post.caption.clone(), bts_out, PhotoEdits { primary_rotation: 0, secondary_rotation: 0, ..edits }));
+                pairs_lock.push((p, s, dt, post.location.clone(), post.caption.clone(), bts_out, PhotoEdits { primary_rotation: 0, secondary_rotation: 0, ..edits }, capture_timezone));
             }
         }
 
@@ -596,6 +610,7 @@ fn run_toolkit(
         });
     });
 
+    metadata.flush(&emitter);
     if emitter.is_aborted() {
         if is_temp_dir {
             let _ = std::fs::remove_dir_all(&working_dir);
@@ -605,7 +620,7 @@ fn run_toolkit(
     }
 
     // ── Stage 5: Create combined images ──────────────────────────────────────
-    let pairs_vec = pairs.lock().unwrap().clone();
+    let pairs_vec = std::mem::take(&mut *pairs.lock().unwrap());
     let combo_total = pairs_vec.len();
 
     if (config.create_combined || config.create_reversed) && !pairs_vec.is_empty() {
@@ -621,18 +636,19 @@ fn run_toolkit(
             current_file: None,
         });
 
-        pairs_vec.par_iter().for_each(|(prim_path, sec_path, dt, location, caption, bts_path, edits)| {
+        pairs_vec.par_iter().for_each(|(prim_path, sec_path, dt, location, caption, bts_path, edits, capture_timezone)| {
             if emitter.is_aborted() {
                 return;
             }
 
-            let localized = timezone::localize_post_time_with_fallback(dt, location.as_ref(), config.adjust_timezone, config.fallback_timezone.as_deref());
+            let fallback_timezone = capture_timezone.or(config.fallback_timezone.as_deref());
+            let localized = timezone::localize_post_time_with_fallback(dt, location.as_ref(), config.adjust_timezone, fallback_timezone);
             let timestamp = &localized.filename_prefix;
 
             if config.create_combined {
                 let ext = config.convert_format.extension();
                 let dest = dir_combined.join(format!("{}_combined.{}", timestamp, ext));
-                match combine_and_save(prim_path, sec_path, &dest, &config, dt, location.as_ref(), caption.as_deref(), *edits) {
+                match combine_and_save(prim_path, sec_path, &dest, &metadata, dt, location.as_ref(), caption.as_deref(), *edits, *capture_timezone) {
                     Ok(actual_dest) => {
                         combined_created.fetch_add(1, Ordering::Relaxed);
                         // Samsung/Google Motion photo
@@ -656,13 +672,13 @@ fn run_toolkit(
                                         live_photo::create_apple_live_photo_package(
                                             &actual_dest, bts, &dir_live_photos.join(format!("{}.pvt", base_name)),
                                             dt, location.as_ref(), caption.as_deref(),
-                                            config.fallback_timezone.as_deref(),
+                                            fallback_timezone,
                                         ).map(|_| ())
                                     } else {
                                         live_photo::create_apple_live_photo_pair(
                                             &actual_dest, bts, &dir_live_photos, &base_name,
                                             dt, location.as_ref(), caption.as_deref(),
-                                            config.fallback_timezone.as_deref(),
+                                            fallback_timezone,
                                         ).map(|_| ())
                                     };
                                     match result {
@@ -684,7 +700,7 @@ fn run_toolkit(
             if config.create_reversed {
                 let ext = config.convert_format.extension();
                 let dest = dir_reversed.join(format!("{}_combined_reversed.{}", timestamp, ext));
-                match combine_and_save(sec_path, prim_path, &dest, &config, dt, location.as_ref(), caption.as_deref(), *edits) {
+                match combine_and_save(sec_path, prim_path, &dest, &metadata, dt, location.as_ref(), caption.as_deref(), *edits, *capture_timezone) {
                     Ok(actual_dest) => {
                         reversed_created.fetch_add(1, Ordering::Relaxed);
                         // Apple Live Photos for reversed composite
@@ -696,13 +712,13 @@ fn run_toolkit(
                                         live_photo::create_apple_live_photo_package(
                                             &actual_dest, bts, &dir_live_photos.join(format!("{}.pvt", base_name)),
                                             dt, location.as_ref(), caption.as_deref(),
-                                            config.fallback_timezone.as_deref(),
+                                            fallback_timezone,
                                         ).map(|_| ())
                                     } else {
                                         live_photo::create_apple_live_photo_pair(
                                             &actual_dest, bts, &dir_live_photos, &base_name,
                                             dt, location.as_ref(), caption.as_deref(),
-                                            config.fallback_timezone.as_deref(),
+                                            fallback_timezone,
                                         ).map(|_| ())
                                     };
                                     match result {
@@ -734,6 +750,7 @@ fn run_toolkit(
         });
     }
 
+    metadata.flush(&emitter);
     // ── Stage 6: Cleanup ──────────────────────────────────────────────────────
     if config.cleanup_intermediates {
         emitter.info("Cleaning up intermediate files...");
@@ -748,7 +765,7 @@ fn run_toolkit(
         let _ = std::fs::remove_dir_all(&working_dir);
     }
 
-    let result = make_result(
+    let mut result = make_result(
         counter.load(Ordering::Relaxed),
         files_converted.load(Ordering::Relaxed),
         combined_created.load(Ordering::Relaxed),
@@ -760,6 +777,10 @@ fn run_toolkit(
         start.elapsed().as_secs_f64(),
         &config.output_path,
     );
+    for date in posts.iter().filter_map(|post| parser::parse_taken_at(&post.taken_at)) {
+        CaptureDateRange::include(&mut result.capture_range, date.date_naive());
+    }
+    result.photos_exported = Some(photos_exported.load(Ordering::Relaxed));
 
     emitter.info(format!(
         "Complete! Processed: {}, Combined: {}, Live Photos: {}, Skipped: {}, Errors: {} ({:.1}s)",
@@ -782,16 +803,81 @@ fn run_toolkit(
     Ok(result)
 }
 
+fn capture_timezone_for_post<'a>(config: &'a ToolkitConfig, post: &BeRealPost) -> Option<&'a str> {
+    if !config.adjust_timezone || post.location.is_some() || config.capture_timezones.is_empty() {
+        return None;
+    }
+    fn basename(asset: Option<&MediaAsset>) -> Option<&str> {
+        asset.and_then(|asset| asset.path.rsplit(['/', '\\']).next())
+    }
+    let key = serde_json::json!([
+        post.taken_at,
+        basename(post.primary.as_ref()),
+        basename(post.secondary.as_ref()),
+    ]);
+    config.capture_timezones.get(&key.to_string()).map(String::as_str)
+}
+
+struct ToolkitMetadata<'a> {
+    exiftool: Option<PathBuf>,
+    writes: std::sync::Mutex<Vec<exif_writer::MetadataWrite>>,
+    config: &'a ToolkitConfig,
+}
+
+impl ToolkitMetadata<'_> {
+    fn write(
+        &self, path: &Path, datetime: &DateTime<chrono::Utc>, location: Option<&Location>,
+        caption: Option<&str>, capture_timezone: Option<&str>, allow_batch: bool,
+    ) -> anyhow::Result<()> {
+        let is_video = path.extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("mp4") || ext.eq_ignore_ascii_case("mov"));
+        match self.exiftool.as_deref() {
+            Some(_) if allow_batch => {
+                self.writes.lock().unwrap().push(exif_writer::MetadataWrite {
+                    path: path.to_owned(), datetime: *datetime, location: location.cloned(),
+                    caption: caption.map(str::to_owned), is_video,
+                    capture_timezone: capture_timezone.map(str::to_owned),
+                });
+                Ok(())
+            }
+            Some(exiftool) => exif_writer::write_metadata_exiftool_with_options(
+                exiftool, path, datetime, location, caption, is_video, None,
+                self.config.adjust_timezone, capture_timezone.or(self.config.fallback_timezone.as_deref()),
+            ),
+            None => exif_writer::write_native_metadata(
+                path, datetime, location, caption, None, self.config.adjust_timezone,
+                capture_timezone.or(self.config.fallback_timezone.as_deref()),
+            ),
+        }
+    }
+
+    fn flush(&self, emitter: &ProgressEmitter) {
+        let Some(exiftool) = self.exiftool.as_deref() else { return };
+        let writes = std::mem::take(&mut *self.writes.lock().unwrap());
+        if writes.is_empty() { return; }
+        emitter.info(format!("Writing metadata to {} files...", writes.len()));
+        writes.par_chunks(32).for_each(|batch| {
+            for error in exif_writer::write_metadata_batch(
+                exiftool, batch, self.config.adjust_timezone, self.config.fallback_timezone.as_deref(),
+            ) {
+                emitter.warn(error);
+            }
+        });
+    }
+}
+
 fn combine_and_save(
     primary: &Path,
     secondary: &Path,
     dest: &Path,
-    config: &ToolkitConfig,
+    metadata: &ToolkitMetadata<'_>,
     dt: &DateTime<chrono::Utc>,
     location: Option<&Location>,
     caption: Option<&str>,
     edits: PhotoEdits,
+    capture_timezone: Option<&str>,
 ) -> anyhow::Result<PathBuf> {
+    let config = metadata.config;
     let p_is_video = primary.extension().map(|e| e.eq_ignore_ascii_case("mp4") || e.eq_ignore_ascii_case("mov")).unwrap_or(false);
     let s_is_video = secondary.extension().map(|e| e.eq_ignore_ascii_case("mp4") || e.eq_ignore_ascii_case("mov")).unwrap_or(false);
 
@@ -808,14 +894,14 @@ fn combine_and_save(
         CombineMode::PictureInPicture => image_ops::render_photo(primary, Some(secondary), "combined_pip", edits, PipCorner::TopLeft, None)?,
         CombineMode::SideBySide => image_ops::render_photo(primary, Some(secondary), "combined_sidebyside", edits, PipCorner::TopLeft, None)?,
     };
-    let rgb = combined.to_rgb8();
+    let rgb = combined.into_rgb8();
     image_ops::save_rgb_image(&rgb, dest, &config.convert_format, config.quality)?;
 
     let ft = filetime::FileTime::from_unix_time(dt.timestamp(), 0);
     let _ = filetime::set_file_times(dest, ft, ft);
 
     if config.embed_exif && matches!(config.convert_format, OutputFormat::Jpeg) {
-        let _ = exif_writer::write_metadata_full(dest, dt, location, caption, None, config.adjust_timezone, config.fallback_timezone.as_deref());
+        let _ = metadata.write(dest, dt, location, caption, capture_timezone, !config.create_motion_photos && !config.create_live_photos);
     }
     Ok(dest.to_path_buf())
 }
@@ -843,5 +929,8 @@ fn make_result(
         errors,
         duration_secs: duration,
         output_path: output_path.to_string(),
+        capture_range: None,
+        video_duration_secs: None,
+        photos_exported: None,
     }
 }

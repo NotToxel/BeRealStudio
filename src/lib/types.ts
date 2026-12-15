@@ -11,26 +11,35 @@ export type ViewMode =
 
 export interface ActivityRecord {
   id: string;
-  type: 'toolkit' | 'recapper' | 'archive' | 'memory-export';
+  type: 'toolkit' | 'recapper' | 'archive' | 'morphe' | 'memory-export';
   title: string;
   timestamp: string;
   outputPath: string;
+  outputKind?: 'file' | 'folder' | 'live-photo-pair';
   inputPath: string;
   durationSecs: number;
   status: 'success' | 'warning' | 'error' | 'cancelled';
   itemCount: number;
   memoriesCount?: number;
   dateRange?: string;
+  captureRange?: CaptureDateRange;
+  recap?: { soundtrack: string; videoDurationSecs?: number; resolution: [number, number]; fps: number };
+  photoExport?: { photosExported?: number; settings: PhotoExportSettings };
   details?: string;
   warnings?: string[];
   recoveryPath?: string;
+}
+
+export interface CaptureDateRange {
+  start: string;
+  end: string;
 }
 
 export type MediaFilter = 'All' | 'PhotosOnly' | 'VideosOnly';
 export type OutputFormat = 'Jpeg' | 'WebP' | 'Png';
 export type CombineMode = 'PictureInPicture' | 'SideBySide';
 export type SpeedMode = 'Ramp' | 'Even' | 'Accelerate' | 'Decelerate' | 'Wave';
-export type GeocodingMode = 'Online' | 'Offline';
+export type GeocodingMode = 'Nominatim' | 'Offline';
 export type TextPosition =
   | 'TopLeft'
   | 'TopCenter'
@@ -52,6 +61,7 @@ export interface LocationRule {
 
 export interface ToolkitConfig {
   photoEdits?: Record<string, PhotoEdits>;
+  captureTimezones?: Record<string, string>;
   inputPath: string;
   outputPath: string;
   dateRangeStart?: string;
@@ -72,9 +82,38 @@ export interface ToolkitConfig {
   cleanupIntermediates: boolean;
 }
 
+export type PhotoExportSettings = Pick<ToolkitConfig,
+  'mediaFilter' | 'convertFormat' | 'quality' | 'createCombined' | 'combineMode' | 'createReversed'
+  | 'createMotionPhotos' | 'createLivePhotos' | 'packageLivePhotos' | 'embedExif' | 'adjustTimezone'
+  | 'fallbackTimezone' | 'keepOriginalFilename' | 'cleanupIntermediates'>;
+
 export interface RecapPhoto {
   path: string;
   takenAt: string;
+  secondaryPath?: string;
+  photoEdits?: PhotoEdits;
+  timezone?: string;
+  metadataPath?: string;
+  location?: { latitude: number; longitude: number };
+}
+
+export interface RecapSourceInfo {
+  dailyCounts?: Record<string, number>;
+  entryCount: number;
+  portraitFallbackCount: number;
+  landscapeFitCount: number;
+  unreadableCount: number;
+  earliestDate?: string;
+  latestDate?: string;
+  monthlyHistogram: MonthCount[];
+  preview?: {
+    index: number;
+    path?: string;
+    capturedAt?: string;
+    photoEdits: PhotoEdits;
+    swapCameras: boolean;
+    fitLandscape: boolean;
+  };
 }
 
 export interface RecapperConfig {
@@ -95,6 +134,9 @@ export interface RecapperConfig {
   fontPath: string;
   fontSize: number;
   shadowStrength: number;
+  textColor: string;
+  outlineColor: string;
+  outlineWidth: number;
   locationEnabled: boolean;
   locationPosition: TextPosition;
   locationOffset: [number, number];
@@ -122,12 +164,22 @@ export interface RetakeStats {
   avg: number;
 }
 
+export interface ArchivePhotoPreview {
+  primary: string;
+  secondary?: string;
+  combinedPip?: string;
+  reversedPip?: string;
+  combinedSideBySide?: string;
+  reversedSideBySide?: string;
+}
+
 export interface ArchiveInfo {
   isValid: boolean;
-  archiveType: 'Zip' | 'Directory';
+  archiveType: 'Zip' | 'Directory' | 'ImageFolder';
   userName?: string;
   userFullname?: string;
   profilePictureDataUrl?: string;
+  photoPreview?: ArchivePhotoPreview;
   entryCount: number;
   validPostCount: number;
   corruptedPostCount: number;
@@ -239,6 +291,9 @@ export interface ProcessingResult {
   errors: string[];
   durationSecs: number;
   outputPath: string;
+  captureRange?: CaptureDateRange;
+  videoDurationSecs?: number;
+  photosExported?: number;
 }
 
 export interface FontInfo {
@@ -254,11 +309,23 @@ export interface AppSettings {
   lastOutputPath?: string;
 }
 
+export interface AudioWaveformBin {
+  min: number;
+  max: number;
+  rms: number;
+}
+
 export interface AudioAnalysis {
   duration: number;
   sampleRate: number;
   channels: number;
-  waveform: number[];
+  waveform: AudioWaveformBin[];
+  bpm?: number | null;
+}
+
+export interface RecapRenderPreview {
+  imageUrl: string;
+  positionSecs: number;
 }
 
 export interface DestinationStatus {
@@ -317,6 +384,7 @@ export interface ExplorerMemory {
 }
 
 export interface ExplorerData {
+  friends?: unknown[];
   memories: ExplorerMemory[];
   totalCount: number;
   uniqueYears: number[];
@@ -387,11 +455,11 @@ export type TriFilter = 'all' | 'include' | 'exclude';
 
 export interface ExplorerFilterState {
   searchQuery: string;
-  selectedYear: number | 'all';
-  selectedMonth: string | 'all'; // "YYYY-MM" or "all"
-  selectedCountry: string | 'all';
-  selectedCity: string | 'all';
-  selectedSuburb: string | 'all';
+  selectedYear: number | number[] | 'all';
+  selectedMonth: string | string[] | 'all'; // "YYYY-MM" or "all"
+  selectedCountry: string | string[] | 'all';
+  selectedCity: string | string[] | 'all';
+  selectedSuburb: string | string[] | 'all';
   locationFilter: TriFilter;
   btsFilter: TriFilter;
   mediaFilter: TriFilter; // 'all' = any, 'include' = videos only, 'exclude' = photos only
@@ -464,4 +532,3 @@ export interface MemoryHeaderSettings {
   showLatePillsInGrid: boolean;
   showLatePillsInCalendar: boolean;
 }
-

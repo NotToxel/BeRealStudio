@@ -4,8 +4,8 @@ use std::{
     fs::File,
     io::{BufRead, BufReader, Write},
     path::PathBuf,
-    sync::{Mutex, OnceLock},
-    time::Duration,
+    sync::{mpsc, Mutex, OnceLock},
+    time::{Duration, Instant},
 };
 use tauri::{AppHandle, Emitter, Manager};
 use zip::ZipArchive;
@@ -16,13 +16,15 @@ use crate::recapper::location_rules::{apply_rules, GeocodedAddress};
 // Nominatim requires 1 req/sec max
 const NOMINATIM_RATE_LIMIT_MS: u64 = 1100;
 
-// Cache: (lat_rounded, lon_rounded) → resolved string
-static GEOCODE_CACHE: OnceLock<Mutex<HashMap<(i64, i64), String>>> = OnceLock::new();
+type GeocodeCache = HashMap<(GeocodingMode, i64, i64), GeocodedAddress>;
+static GEOCODE_CACHE: OnceLock<Mutex<GeocodeCache>> = OnceLock::new();
+static NEXT_ONLINE_LOOKUP: Mutex<Option<Instant>> = Mutex::new(None);
+const CANCEL_POLL: Duration = Duration::from_millis(50);
 
 // In-memory Spatial Grid for 200,000+ cities
 static SPATIAL_GRID: OnceLock<Mutex<Option<SpatialGrid>>> = OnceLock::new();
 
-fn cache() -> &'static Mutex<HashMap<(i64, i64), String>> {
+fn cache() -> &'static Mutex<GeocodeCache> {
     GEOCODE_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -30,8 +32,8 @@ fn spatial_grid_store() -> &'static Mutex<Option<SpatialGrid>> {
     SPATIAL_GRID.get_or_init(|| Mutex::new(None))
 }
 
-fn cache_key(lat: f64, lon: f64) -> (i64, i64) {
-    ((lat * 1000.0).round() as i64, (lon * 1000.0).round() as i64)
+fn cache_key(mode: GeocodingMode, lat: f64, lon: f64) -> (GeocodingMode, i64, i64) {
+    (mode, (lat * 1000.0).round() as i64, (lon * 1000.0).round() as i64)
 }
 
 #[derive(Debug, Clone)]
@@ -312,6 +314,10 @@ pub fn delete_offline_geodb_file(app: &AppHandle) -> Result<()> {
 }
 
 pub fn load_spatial_grid(app: &AppHandle) -> Result<()> {
+    load_spatial_grid_until(app, || false)
+}
+
+pub(crate) fn load_spatial_grid_until(app: &AppHandle, is_cancelled: impl Fn() -> bool) -> Result<()> {
     let path = get_geodata_path(app)?;
     if !path.exists() {
         anyhow::bail!("Offline geocoding database does not exist: {}", path.display());
@@ -322,6 +328,7 @@ pub fn load_spatial_grid(app: &AppHandle) -> Result<()> {
     let mut grid = SpatialGrid::new();
 
     for line in reader.lines() {
+        anyhow::ensure!(!is_cancelled(), "Location lookup cancelled");
         let line = match line {
             Ok(l) => l,
             Err(_) => continue,
@@ -436,7 +443,7 @@ pub fn resolve_location(
     mode: &GeocodingMode,
     app: Option<&AppHandle>,
 ) -> String {
-    try_resolve_location(lat, lon, rules, mode, app).unwrap_or_default()
+    try_resolve_location(lat, lon, rules, mode, app, || false).unwrap_or_default()
 }
 
 pub fn try_resolve_location(
@@ -445,21 +452,25 @@ pub fn try_resolve_location(
     rules: &[LocationRule],
     mode: &GeocodingMode,
     app: Option<&AppHandle>,
+    is_cancelled: impl Fn() -> bool,
 ) -> Result<String> {
-    let key = cache_key(lat, lon);
+    anyhow::ensure!(!is_cancelled(), "Location lookup cancelled");
+    let key = cache_key(*mode, lat, lon);
     if let Ok(cache) = cache().lock() {
         if let Some(cached) = cache.get(&key) {
-            return Ok(cached.clone());
+            return Ok(apply_rules(cached, rules));
         }
     }
 
-    let result = match mode {
-        GeocodingMode::Online => geocode_online(lat, lon, rules),
-        GeocodingMode::Offline => geocode_offline(lat, lon, rules, app),
-    }?;
+    let address = match mode {
+        GeocodingMode::Online => Some(geocode_online(lat, lon, is_cancelled)?),
+        GeocodingMode::Offline => geocode_offline(lat, lon, app, is_cancelled)?,
+    };
+    let Some(address) = address else { return Ok(String::new()) };
 
+    let result = apply_rules(&address, rules);
     if let Ok(mut cache) = cache().lock() {
-        cache.insert(key, result.clone());
+        cache.insert(key, address);
     }
 
     Ok(result)
@@ -473,24 +484,89 @@ pub fn clear_cache() {
 }
 
 /// Geocode via Nominatim public API. Rate-limited to 1 req/sec.
-fn geocode_online(lat: f64, lon: f64, rules: &[LocationRule]) -> Result<String> {
-    std::thread::sleep(Duration::from_millis(NOMINATIM_RATE_LIMIT_MS));
+fn geocode_online(lat: f64, lon: f64, is_cancelled: impl Fn() -> bool) -> Result<GeocodedAddress> {
+    loop {
+        anyhow::ensure!(!is_cancelled(), "Location lookup cancelled");
+        let now = Instant::now();
+        let delay = {
+            let mut next = NEXT_ONLINE_LOOKUP.lock().map_err(|_| anyhow::anyhow!("Location lookup unavailable"))?;
+            match next.and_then(|next| next.checked_duration_since(now)) {
+                Some(delay) => delay,
+                None => {
+                    *next = Some(now + Duration::from_millis(NOMINATIM_RATE_LIMIT_MS));
+                    break;
+                }
+            }
+        };
+        std::thread::sleep(delay.min(CANCEL_POLL));
+    }
 
-    let url = format!(
-        "https://nominatim.openstreetmap.org/reverse?format=json&lat={}&lon={}&zoom=18&addressdetails=1",
-        lat, lon
+    wait_for_online_lookup(is_cancelled, async move {
+        static CLIENT: OnceLock<std::result::Result<reqwest::Client, reqwest::Error>> = OnceLock::new();
+        let client = CLIENT.get_or_init(|| reqwest::Client::builder().build())
+            .as_ref()
+            .map_err(|error| anyhow::anyhow!("Could not start online location lookup: {error}"))?;
+        let url = format!(
+            "https://nominatim.openstreetmap.org/reverse?format=json&lat={lat}&lon={lon}&zoom=18&addressdetails=1"
+        );
+        let response = client.get(url)
+            .header(reqwest::header::USER_AGENT, "BeRealStudio/1.2 (https://github.com/berealstudio)")
+            .timeout(Duration::from_secs(10))
+            .send().await
+            .and_then(reqwest::Response::error_for_status)
+            .context("Nominatim HTTP request failed")?
+            .json().await
+            .context("Nominatim returned invalid JSON")?;
+        Ok(nominatim_address(&response))
+    })
+}
+
+fn wait_for_online_lookup<T: Send + 'static>(
+    is_cancelled: impl Fn() -> bool,
+    lookup: impl std::future::Future<Output = Result<T>> + Send + 'static,
+) -> Result<T> {
+    anyhow::ensure!(!is_cancelled(), "Location lookup cancelled");
+    let (sender, receiver) = mpsc::channel();
+    let task = tauri::async_runtime::spawn(async move {
+        let _ = sender.send(lookup.await);
+    });
+    loop {
+        if is_cancelled() {
+            task.abort();
+            anyhow::bail!("Location lookup cancelled");
+        }
+        match receiver.recv_timeout(CANCEL_POLL) {
+            Ok(result) => return result,
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => anyhow::bail!("Location lookup stopped"),
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn cancelling_location_lookup_releases_a_pending_request() {
+    let started = Instant::now();
+    let result = wait_for_online_lookup(
+        || started.elapsed() >= Duration::from_millis(75),
+        std::future::pending::<Result<()>>(),
     );
+    assert_eq!(result.unwrap_err().to_string(), "Location lookup cancelled");
+    assert!(started.elapsed() < Duration::from_secs(2));
+}
 
-    let response: serde_json::Value = ureq::get(&url)
-        .set("User-Agent", "BeRealStudio/1.2 (https://github.com/berealstudio)")
-        .timeout(Duration::from_secs(10))
-        .call()
-        .context("Nominatim HTTP request failed")?
-        .into_json()
-        .context("Nominatim returned invalid JSON")?;
+#[cfg(test)]
+#[test]
+fn legacy_default_uses_offline_and_explicit_online_round_trips() {
+    let saved = serde_json::from_str::<GeocodingMode>(r#""Online""#).unwrap();
+    assert_eq!(saved, GeocodingMode::Offline);
+    let explicit = serde_json::to_string(&GeocodingMode::Online).unwrap();
+    assert_eq!(serde_json::from_str::<GeocodingMode>(&explicit).unwrap(), GeocodingMode::Online);
+}
 
+fn nominatim_address(response: &serde_json::Value) -> GeocodedAddress {
     let addr = &response["address"];
-    let geocoded = GeocodedAddress {
+    GeocodedAddress {
         city: first_non_empty(&[
             addr["city"].as_str(),
             addr["town"].as_str(),
@@ -507,9 +583,7 @@ fn geocode_online(lat: f64, lon: f64, rules: &[LocationRule]) -> Result<String> 
         country: addr["country"].as_str().unwrap_or("").to_string(),
         country_code: addr["country_code"].as_str().unwrap_or("").to_string(),
         road: addr["road"].as_str().unwrap_or("").to_string(),
-    };
-
-    Ok(apply_rules(&geocoded, rules))
+    }
 }
 
 pub fn spatial_grid_city_count() -> usize {
@@ -521,62 +595,40 @@ pub fn spatial_grid_city_count() -> usize {
 }
 
 /// Offline geocoding with sub-millisecond 2D spatial grid lookup.
-fn geocode_offline(lat: f64, lon: f64, rules: &[LocationRule], app: Option<&AppHandle>) -> Result<String> {
+fn geocode_offline(lat: f64, lon: f64, app: Option<&AppHandle>, is_cancelled: impl Fn() -> bool) -> Result<Option<GeocodedAddress>> {
     let needs_load = {
         spatial_grid_store().lock().map(|g| g.is_none()).unwrap_or(true)
     };
 
     if needs_load {
         if let Some(app_handle) = app {
-            let _ = load_spatial_grid(app_handle);
-        } else if let Ok(mut store) = spatial_grid_store().lock() {
-            if store.is_none() {
-                *store = Some(SpatialGrid::new());
-            }
+            let _ = load_spatial_grid_until(app_handle, &is_cancelled);
         }
     }
 
+    anyhow::ensure!(!is_cancelled(), "Location lookup cancelled");
     if let Ok(store) = spatial_grid_store().lock() {
         if let Some(ref grid) = *store {
             if let Some(city) = grid.find_nearest(lat, lon) {
-                let country_name = country_code_to_name(&city.country_code);
-                let geocoded = GeocodedAddress {
-                    city: city.name.clone(),
-                    suburb: String::new(),
-                    state: city.admin1_code.clone(),
-                    country: if !country_name.is_empty() {
-                        country_name.to_string()
-                    } else {
-                        city.country_code.clone()
-                    },
-                    country_code: city.country_code.clone(),
-                    road: String::new(),
-                };
-                return Ok(apply_rules(&geocoded, rules));
+                return Ok(Some(offline_address(city)));
             }
         }
     }
 
     // Baseline grid fallback
-    let baseline_grid = SpatialGrid::new();
-    if let Some(city) = baseline_grid.find_nearest(lat, lon) {
-        let country_name = country_code_to_name(&city.country_code);
-        let geocoded = GeocodedAddress {
-            city: city.name.clone(),
-            suburb: String::new(),
-            state: city.admin1_code.clone(),
-            country: if !country_name.is_empty() {
-                country_name.to_string()
-            } else {
-                city.country_code.clone()
-            },
-            country_code: city.country_code.clone(),
-            road: String::new(),
-        };
-        return Ok(apply_rules(&geocoded, rules));
-    }
+    static BASELINE: OnceLock<SpatialGrid> = OnceLock::new();
+    Ok(BASELINE.get_or_init(SpatialGrid::new).find_nearest(lat, lon).map(offline_address))
+}
 
-    Ok(String::new())
+fn offline_address(city: &GeoCity) -> GeocodedAddress {
+    let country_name = country_code_to_name(&city.country_code);
+    GeocodedAddress {
+        city: city.name.clone(),
+        state: city.admin1_code.clone(),
+        country: if country_name.is_empty() { city.country_code.clone() } else { country_name.to_string() },
+        country_code: city.country_code.clone(),
+        ..Default::default()
+    }
 }
 
 fn first_non_empty(options: &[Option<&str>]) -> String {

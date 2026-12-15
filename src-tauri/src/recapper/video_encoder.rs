@@ -133,6 +133,7 @@ where
         "-pix_fmt", "yuv420p",
         "-c:a", "aac",
         "-b:a", "192k",
+        "-af", "apad",
         "-shortest",
         "-y",
         output_path.to_str().unwrap_or(""),
@@ -268,9 +269,9 @@ mod tests {
 
     #[test]
     fn streaming_encoder_writes_a_playable_container_when_ffmpeg_is_available() {
-        if detect_ffmpeg().is_err() {
+        let Ok(ffmpeg) = detect_ffmpeg() else {
             return;
-        }
+        };
         let directory = std::env::temp_dir().join(format!("bereal-recap-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&directory).unwrap();
         let audio = directory.join("audio.wav");
@@ -292,13 +293,21 @@ mod tests {
         std::fs::write(&audio, wave).unwrap();
 
         let config = RecapperConfig { resolution: (256, 256), fps: 10, ..Default::default() };
-        let frames = [(RgbImage::new(256, 256), 1.0)];
+        let frames = [(RgbImage::new(256, 256), 2.0)];
         let result = encode_slideshow(&frames, &audio, &video, &config, |_| {});
         let bytes = std::fs::read(&video);
+        let decoded = bounded_output(silent_command(&ffmpeg)
+            .args(["-loglevel", "error", "-i"]).arg(&video)
+            .args(["-map", "0:v:0", "-f", "framecrc", "-"]), 10);
         std::fs::remove_dir_all(directory).unwrap();
         result.unwrap();
         let bytes = bytes.unwrap();
         assert!(bytes.windows(4).any(|atom| atom == b"moov"));
         assert!(bytes.windows(4).any(|atom| atom == b"mdat"));
+        let decoded = decoded.unwrap();
+        assert!(decoded.status.success(), "{}", String::from_utf8_lossy(&decoded.stderr));
+        let decoded_frames = String::from_utf8_lossy(&decoded.stdout)
+            .lines().filter(|line| line.starts_with("0,")).count();
+        assert_eq!(decoded_frames, 20);
     }
 }

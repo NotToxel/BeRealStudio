@@ -1,4 +1,4 @@
-use crate::pipeline::video_ops::bounded_output;
+use crate::pipeline::video_ops::{bounded_output, bounded_output_until};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use img_parts::{jpeg::Jpeg, ImageEXIF};
@@ -103,9 +103,10 @@ pub fn detect_exiftool() -> Option<PathBuf> {
 pub fn extract_gps_batch(
     exiftool_path: &Path,
     paths: &[PathBuf],
+    is_cancelled: impl Fn() -> bool,
 ) -> std::collections::HashMap<PathBuf, (f64, f64)> {
     let mut map = std::collections::HashMap::new();
-    if paths.is_empty() {
+    if paths.is_empty() || is_cancelled() {
         return map;
     }
 
@@ -120,14 +121,14 @@ pub fn extract_gps_batch(
         return map;
     }
 
-    let output = bounded_output(silent_command(exiftool_path)
+    let output = bounded_output_until(silent_command(exiftool_path)
         .arg("-@")
         .arg(&temp_file)
         .arg("-GPSLatitude")
         .arg("-GPSLongitude")
         .arg("-n")
         .arg("-j")
-        .arg("-q"), 60);
+        .arg("-q"), 60, is_cancelled);
 
     let _ = std::fs::remove_file(&temp_file);
 
@@ -184,71 +185,8 @@ pub fn write_metadata_exiftool_with_options(
     adjust_timezone: bool,
     fallback_timezone: Option<&str>,
 ) -> Result<()> {
-    let localized = crate::pipeline::timezone::localize_post_time_with_fallback(datetime, location, adjust_timezone, fallback_timezone);
-    let date_str = &localized.exif_date_str;
-    let date_sub_str = &localized.exif_date_sub_str;
-    let tz_str = &localized.offset_str;
-
     let mut cmd = silent_command(exiftool_path);
-    cmd.arg("-overwrite_original")
-        .arg("-m")
-        .arg(format!("-AllDates={}", date_str))
-        .arg(format!("-DateTimeOriginal={}", date_sub_str))
-        .arg(format!("-CreateDate={}", date_sub_str))
-        .arg(format!("-ModifyDate={}", date_sub_str))
-        .arg(format!("-OffsetTime={}", tz_str))
-        .arg(format!("-OffsetTimeOriginal={}", tz_str))
-        .arg(format!("-OffsetTimeDigitized={}", tz_str))
-        .arg(format!("-FileCreateDate={}", date_str))
-        .arg(format!("-FileModifyDate={}", date_str));
-
-    if is_video {
-        cmd.arg(format!("-QuickTime:CreateDate={}", date_str))
-            .arg(format!("-QuickTime:ModifyDate={}", date_str))
-            .arg(format!("-TrackCreateDate={}", date_str))
-            .arg(format!("-MediaCreateDate={}", date_str));
-    }
-
-    if let Some(asset_id) = apple_asset_id {
-        if is_video {
-            cmd.arg(format!("-ContentIdentifier={}", asset_id))
-                .arg(format!("-Keys:ContentIdentifier={}", asset_id));
-        } else {
-            cmd.arg(format!("-ContentIdentifier={}", asset_id))
-                .arg(format!("-MakerApple:ContentIdentifier={}", asset_id));
-        }
-    }
-
-    if let Some(loc) = location {
-        let lat = loc.latitude;
-        let lon = loc.longitude;
-        let lat_ref = if lat >= 0.0 { "N" } else { "S" };
-        let lon_ref = if lon >= 0.0 { "E" } else { "W" };
-
-        cmd.arg(format!("-GPSLatitude={}", lat.abs()))
-            .arg(format!("-GPSLatitudeRef={}", lat_ref))
-            .arg(format!("-GPSLongitude={}", lon.abs()))
-            .arg(format!("-GPSLongitudeRef={}", lon_ref))
-            .arg(format!("-GPSPosition={}, {}", lat, lon));
-    }
-
-    if let Some(c) = caption {
-        if !c.trim().is_empty() {
-            cmd.arg(format!("-ImageDescription={}", c))
-                .arg(format!("-Caption-Abstract={}", c))
-                .arg(format!("-Description={}", c))
-                .arg(format!("-Title={}", c))
-                .arg(format!("-XPComment={}", c))
-                .arg(format!("-XPSubject={}", c))
-                .arg(format!("-UserComment={}", c));
-        }
-    }
-
-    cmd.arg("-Source=BeReal app")
-        .arg("-Software=BeReal Studio")
-        .arg("-CreatorTool=BeReal Studio")
-        .arg("-OriginatingProgram=BeReal Studio");
-
+    cmd.args(exiftool_metadata_args(datetime, location, caption, is_video, apple_asset_id, adjust_timezone, fallback_timezone));
     cmd.arg(path);
 
     let output = bounded_output(&mut cmd, 30).with_context(|| format!("Failed to run ExifTool on {}", path.display()))?;
@@ -262,6 +200,154 @@ pub fn write_metadata_exiftool_with_options(
     let _ = filetime::set_file_times(path, ft, ft);
 
     Ok(())
+}
+
+fn exiftool_metadata_args(
+    datetime: &DateTime<Utc>,
+    location: Option<&Location>,
+    caption: Option<&str>,
+    is_video: bool,
+    apple_asset_id: Option<&str>,
+    adjust_timezone: bool,
+    fallback_timezone: Option<&str>,
+) -> Vec<String> {
+    let localized = crate::pipeline::timezone::localize_post_time_with_fallback(datetime, location, adjust_timezone, fallback_timezone);
+    let date_str = &localized.exif_date_str;
+    let date_sub_str = &localized.exif_date_sub_str;
+    let tz_str = &localized.offset_str;
+
+    let mut args = Vec::new();
+    let mut arg = |value: &str| args.push(value.to_owned());
+    arg("-overwrite_original");
+    arg("-m");
+    arg(&format!("-AllDates={}", date_str));
+    arg(&format!("-DateTimeOriginal={}", date_sub_str));
+    arg(&format!("-CreateDate={}", date_sub_str));
+    arg(&format!("-ModifyDate={}", date_sub_str));
+    arg(&format!("-OffsetTime={}", tz_str));
+    arg(&format!("-OffsetTimeOriginal={}", tz_str));
+    arg(&format!("-OffsetTimeDigitized={}", tz_str));
+    arg(&format!("-FileCreateDate={}", date_str));
+    arg(&format!("-FileModifyDate={}", date_str));
+
+    if is_video {
+        arg(&format!("-QuickTime:CreateDate={}", date_str));
+        arg(&format!("-QuickTime:ModifyDate={}", date_str));
+        arg(&format!("-TrackCreateDate={}", date_str));
+        arg(&format!("-MediaCreateDate={}", date_str));
+    }
+
+    if let Some(asset_id) = apple_asset_id {
+        if is_video {
+            arg(&format!("-ContentIdentifier={}", asset_id));
+            arg(&format!("-Keys:ContentIdentifier={}", asset_id));
+        } else {
+            arg(&format!("-ContentIdentifier={}", asset_id));
+            arg(&format!("-MakerApple:ContentIdentifier={}", asset_id));
+        }
+    }
+
+    if let Some(loc) = location {
+        let lat = loc.latitude;
+        let lon = loc.longitude;
+        let lat_ref = if lat >= 0.0 { "N" } else { "S" };
+        let lon_ref = if lon >= 0.0 { "E" } else { "W" };
+        arg(&format!("-GPSLatitude={}", lat.abs()));
+        arg(&format!("-GPSLatitudeRef={}", lat_ref));
+        arg(&format!("-GPSLongitude={}", lon.abs()));
+        arg(&format!("-GPSLongitudeRef={}", lon_ref));
+        arg(&format!("-GPSPosition={}, {}", lat, lon));
+    }
+
+    if let Some(c) = caption {
+        if !c.trim().is_empty() {
+            arg(&format!("-ImageDescription={}", c));
+            arg(&format!("-Caption-Abstract={}", c));
+            arg(&format!("-Description={}", c));
+            arg(&format!("-Title={}", c));
+            arg(&format!("-XPComment={}", c));
+            arg(&format!("-XPSubject={}", c));
+            arg(&format!("-UserComment={}", c));
+        }
+    }
+    arg("-Source=BeReal app");
+    arg("-Software=BeReal Studio");
+    arg("-CreatorTool=BeReal Studio");
+    arg("-OriginatingProgram=BeReal Studio");
+
+    args
+}
+
+pub(crate) struct MetadataWrite {
+    pub path: PathBuf,
+    pub datetime: DateTime<Utc>,
+    pub location: Option<Location>,
+    pub caption: Option<String>,
+    pub is_video: bool,
+    pub capture_timezone: Option<String>,
+}
+
+/// Each ExifTool -execute block retains that file's own metadata. Reuse one
+/// process for the whole chunk, with the direct path for arguments that cannot
+/// be represented in an argfile and for failed batches.
+pub(crate) fn write_metadata_batch(
+    exiftool_path: &Path,
+    writes: &[MetadataWrite],
+    adjust_timezone: bool,
+    fallback_timezone: Option<&str>,
+) -> Vec<String> {
+    use std::io::Write;
+    let mut pending = Vec::with_capacity(writes.len());
+    let mut args = Vec::new();
+    let mut direct = Vec::new();
+
+    for write in writes {
+        let block = exiftool_metadata_args(
+            &write.datetime, write.location.as_ref(), write.caption.as_deref(),
+            write.is_video, None, adjust_timezone, write.capture_timezone.as_deref().or(fallback_timezone),
+        );
+        let path = std::path::absolute(&write.path).ok();
+        let path = path.as_deref().and_then(Path::to_str);
+        if let Some(path) = path.filter(|path| !path.contains(['\r', '\n']) && block.iter().all(|arg| !arg.contains(['\r', '\n']))) {
+            for arg in block {
+                args.extend_from_slice(arg.as_bytes());
+                args.push(b'\n');
+            }
+            let _ = writeln!(args, "-charset\nfilename=UTF8\n{path}\n-execute");
+            pending.push(write);
+        } else {
+            direct.push(write);
+        }
+    }
+
+    if !pending.is_empty() {
+        let argfile = std::env::temp_dir().join(format!("bereal_metadata_{}.args", uuid::Uuid::new_v4()));
+        let output = (|| {
+            let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&argfile)?;
+            file.write_all(&args)?;
+            drop(file);
+            bounded_output(silent_command(exiftool_path).arg("-@").arg(&argfile), 60)
+        })();
+        let _ = std::fs::remove_file(&argfile);
+        if output.is_ok_and(|output| output.status.success()
+            && String::from_utf8_lossy(&output.stdout).matches("1 image files updated").count() == pending.len())
+        {
+            for write in pending {
+                let time = filetime::FileTime::from_unix_time(write.datetime.timestamp(), 0);
+                let _ = filetime::set_file_times(&write.path, time, time);
+            }
+        } else {
+            direct.extend(pending);
+        }
+    }
+
+    direct.into_iter().filter_map(|write| {
+        write_metadata_exiftool_with_options(
+            exiftool_path, &write.path, &write.datetime, write.location.as_ref(),
+            write.caption.as_deref(), write.is_video, None, adjust_timezone,
+            write.capture_timezone.as_deref().or(fallback_timezone),
+        ).err().map(|err| format!("EXIF write error for {}: {err}", write.path.display()))
+    }).collect()
 }
 
 /// Write combined EXIF and IPTC metadata to a file in-place and synchronize filesystem timestamps.
@@ -296,18 +382,27 @@ pub fn write_metadata_full(
     adjust_timezone: bool,
     fallback_timezone: Option<&str>,
 ) -> Result<()> {
-    let is_video = path
-        .extension()
-        .map(|e| e.eq_ignore_ascii_case("mp4") || e.eq_ignore_ascii_case("mov"))
-        .unwrap_or(false);
-
     // ExifTool cannot create an Apple MakerNote in a normal JPEG.
     if apple_asset_id.is_none() {
         if let Some(exiftool) = detect_exiftool() {
+            let is_video = path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mp4") || ext.eq_ignore_ascii_case("mov"));
             return write_metadata_exiftool_with_options(&exiftool, path, datetime, location, caption, is_video, None, adjust_timezone, fallback_timezone);
         }
     }
 
+    write_native_metadata(path, datetime, location, caption, apple_asset_id, adjust_timezone, fallback_timezone)
+}
+
+pub(crate) fn write_native_metadata(
+    path: &Path,
+    datetime: &DateTime<Utc>,
+    location: Option<&Location>,
+    caption: Option<&str>,
+    apple_asset_id: Option<&str>,
+    adjust_timezone: bool,
+    fallback_timezone: Option<&str>,
+) -> Result<()> {
+    let is_video = path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mp4") || ext.eq_ignore_ascii_case("mov"));
     if is_video {
         let ft = filetime::FileTime::from_unix_time(datetime.timestamp(), 0);
         let _ = filetime::set_file_times(path, ft, ft);
