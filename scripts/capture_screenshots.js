@@ -10,7 +10,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { spawn } from 'child_process';
-import puppeteer from 'puppeteer-core';
+import { launchTestBrowser } from './launch-test-browser.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -66,6 +66,7 @@ async function main() {
   }
 
   let serverProcess = null;
+  let captured = 0;
   const baseUrl = process.env.SCREENSHOT_BASE_URL || 'http://localhost:1420';
 
   if (!(await isServerRunning(baseUrl))) {
@@ -76,6 +77,7 @@ async function main() {
       cwd: ROOT_DIR,
       stdio: 'pipe',
       shell: isWindows,
+      windowsHide: true,
     });
 
     let attempts = 0;
@@ -89,101 +91,105 @@ async function main() {
     }
   }
 
-  const executablePath = findBrowserBinary();
-  console.log(`🌐 Connecting to browser at: ${executablePath}`);
+  try {
+    const executablePath = findBrowserBinary();
+    console.log(`🌐 Connecting to browser at: ${executablePath}`);
 
-  const browser = await puppeteer.launch({
-    executablePath,
-    headless: true,
-    defaultViewport: {
-      width: 1280,
-      height: 840,
-      deviceScaleFactor: 2, // High-DPI Retina crispness
-    },
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-gpu'],
-  });
-
-  const page = await browser.newPage();
-  page.on('console', (msg) => console.log('   [PAGE LOG]:', msg.text()));
-  page.on('pageerror', (err) => console.log('   [PAGE ERROR]:', err.message));
-  let captured = 0;
-
-  for (let i = 0; i < views.length; i++) {
-    const item = views[i];
-    const outPath = path.resolve(SCREENSHOT_DIR, item.name);
-    const targetUrl = `${baseUrl}?demo=1&view=${item.view}`;
-
-    console.log(`[${i + 1}/${views.length}] Capturing ${item.label} (${item.name})...`);
+    const { browser, closeBrowser } = await launchTestBrowser({
+      executablePath,
+      headless: true,
+      defaultViewport: {
+        width: 1280,
+        height: 840,
+        deviceScaleFactor: 2, // High-DPI Retina crispness
+      },
+      args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-gpu'],
+    });
 
     try {
-      await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
+      const page = await browser.newPage();
+      page.on('console', (msg) => console.log('   [PAGE LOG]:', msg.text()));
+      page.on('pageerror', (err) => console.log('   [PAGE ERROR]:', err.message));
+      let captured = 0;
 
-      // Wait for app header and view transition to complete
-      try {
-        await page.waitForSelector('.app-header', { timeout: 15000 });
-      } catch {
-        await page.reload({ waitUntil: 'domcontentloaded', timeout: 30000 });
-        await page.waitForSelector('.app-header', { timeout: 15000 });
-      }
-      if (item.tab) {
-        await page.waitForSelector('.segment-btn', { timeout: 8000 });
-        const clicked = await page.evaluate((tab) => {
-          const button = [...document.querySelectorAll('button.segment-btn')].find((element) => element.textContent?.trim() === tab);
-          button?.click();
-          return Boolean(button);
-        }, item.tab);
-        if (!clicked) throw new Error(`Could not find ${item.tab} tab`);
-        await page.waitForSelector('.explorer-view-stage.is-active .day-cell.has-memory', { timeout: 8000 });
-      }
-      if (item.tab === 'Calendar') {
-        await page.evaluate(() => {
-          const calendar = document.querySelector('.explorer-view-stage.is-active .calendar-view-container');
-          const firstMemory = calendar?.querySelector('.day-cell.has-memory');
-          const header = calendar?.querySelector('.calendar-sticky-topbar');
-          if (!calendar || !firstMemory || !header) throw new Error('Could not frame the populated calendar weeks.');
-          calendar.scrollTop += firstMemory.getBoundingClientRect().top - header.getBoundingClientRect().bottom - 12;
-        });
-      }
-      if (item.view === 'memories') {
-        await page.waitForFunction((calendar) => {
-          const stage = document.querySelector('.explorer-view-stage.is-active');
-          const frames = [...(stage?.querySelectorAll(calendar
-            ? '.day-cell.has-memory .bereal-frame-container, .day-preview-image .bereal-frame-container'
-            : '.bereal-frame-container') ?? [])];
-          const hasExpectedFrames = calendar ? frames.length > 0 : frames.length === 5;
-          return hasExpectedFrames && frames.every((frame) => {
-            const preview = frame.querySelector('.photo-preview');
-            const photo = preview?.querySelector('img');
-            const { width, height } = frame.getBoundingClientRect();
-            return preview?.getAttribute('aria-busy') === 'false' && photo?.complete &&
-              photo.naturalWidth > 0 && (calendar || Math.abs(width / height - 0.75) < 0.02);
-          });
-        }, { timeout: 30000 }, item.tab === 'Calendar');
-      } else {
-        await page.waitForFunction(() => [...document.images]
-          .filter((img) => img.getBoundingClientRect().width > 0)
-          .every((img) => img.complete && img.naturalWidth > 0), { timeout: 15000 }).catch(() => {});
-      }
-      await new Promise((res) => setTimeout(res, 1200));
+      for (let i = 0; i < views.length; i++) {
+        const item = views[i];
+        const outPath = path.resolve(SCREENSHOT_DIR, item.name);
+        const targetUrl = `${baseUrl}?demo=1&view=${item.view}`;
 
-      await page.screenshot({ path: outPath, type: 'png' });
+        console.log(`[${i + 1}/${views.length}] Capturing ${item.label} (${item.name})...`);
 
-      const stats = fs.statSync(outPath);
-      captured++;
-      console.log(`   ✅ Successfully saved: ${item.name} (${(stats.size / 1024).toFixed(1)} KB)`);
-    } catch (e) {
-      console.warn(`   ⚠️ Warning: Could not capture ${item.name}:`, e.message);
+        try {
+          await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
+
+          // Wait for app header and view transition to complete
+          try {
+            await page.waitForSelector('.app-header', { timeout: 15000 });
+          } catch {
+            await page.reload({ waitUntil: 'domcontentloaded', timeout: 30000 });
+            await page.waitForSelector('.app-header', { timeout: 15000 });
+          }
+          if (item.tab) {
+            await page.waitForSelector('.segment-btn', { timeout: 8000 });
+            const clicked = await page.evaluate((tab) => {
+              const button = [...document.querySelectorAll('button.segment-btn')].find((element) => element.textContent?.trim() === tab);
+              button?.click();
+              return Boolean(button);
+            }, item.tab);
+            if (!clicked) throw new Error(`Could not find ${item.tab} tab`);
+            await page.waitForSelector('.explorer-view-stage.is-active .day-cell.has-memory', { timeout: 8000 });
+          }
+          if (item.tab === 'Calendar') {
+            await page.evaluate(() => {
+              const calendar = document.querySelector('.explorer-view-stage.is-active .calendar-view-container');
+              const firstMemory = calendar?.querySelector('.day-cell.has-memory');
+              const header = calendar?.querySelector('.calendar-sticky-topbar');
+              if (!calendar || !firstMemory || !header) throw new Error('Could not frame the populated calendar weeks.');
+              calendar.scrollTop += firstMemory.getBoundingClientRect().top - header.getBoundingClientRect().bottom - 12;
+            });
+          }
+          if (item.view === 'memories') {
+            await page.waitForFunction((calendar) => {
+              const stage = document.querySelector('.explorer-view-stage.is-active');
+              const frames = [...(stage?.querySelectorAll(calendar
+                ? '.day-cell.has-memory .bereal-frame-container, .day-preview-image .bereal-frame-container'
+                : '.bereal-frame-container') ?? [])];
+              const hasExpectedFrames = calendar ? frames.length > 0 : frames.length === 5;
+              return hasExpectedFrames && frames.every((frame) => {
+                const preview = frame.querySelector('.photo-preview');
+                const photo = preview?.querySelector('img');
+                const { width, height } = frame.getBoundingClientRect();
+                return preview?.getAttribute('aria-busy') === 'false' && photo?.complete &&
+                  photo.naturalWidth > 0 && (calendar || Math.abs(width / height - 0.75) < 0.02);
+              });
+            }, { timeout: 30000 }, item.tab === 'Calendar');
+          } else {
+            await page.waitForFunction(() => [...document.images]
+              .filter((img) => img.getBoundingClientRect().width > 0)
+              .every((img) => img.complete && img.naturalWidth > 0), { timeout: 15000 }).catch(() => {});
+          }
+          await new Promise((res) => setTimeout(res, 1200));
+
+          await page.screenshot({ path: outPath, type: 'png' });
+
+          const stats = fs.statSync(outPath);
+          captured++;
+          console.log(`   ✅ Successfully saved: ${item.name} (${(stats.size / 1024).toFixed(1)} KB)`);
+        } catch (e) {
+          console.warn(`   ⚠️ Warning: Could not capture ${item.name}:`, e.message);
+        }
+      }
+    } finally {
+      await closeBrowser();
     }
-  }
-
-  await browser.close();
-
-  if (serverProcess) {
-    console.log('🛑 Shutting down spawned Vite dev server...');
-    if (process.platform === 'win32') {
-      spawn('taskkill', ['/pid', serverProcess.pid.toString(), '/f', '/t']);
-    } else {
-      serverProcess.kill('SIGTERM');
+  } finally {
+    if (serverProcess) {
+      console.log('🛑 Shutting down spawned Vite dev server...');
+      if (process.platform === 'win32') {
+        spawn('taskkill', ['/pid', serverProcess.pid.toString(), '/f', '/t'], { windowsHide: true });
+      } else {
+        serverProcess.kill('SIGTERM');
+      }
     }
   }
 
