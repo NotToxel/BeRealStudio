@@ -12,12 +12,12 @@
     recapperConfig,
     activeJobs,
     cancellingJobs,
+    recapRenderPreviews,
   } from '$lib/stores';
   import { cancelToolkit, cancelRecapper, showInFolder } from '$lib/tauri';
   import Modal from '$components/Modal.svelte';
   import XCircle from 'lucide-svelte/icons/circle-x';
   import Loader2 from 'lucide-svelte/icons/loader-circle';
-  import Sparkles from 'lucide-svelte/icons/sparkles';
   import Minimize2 from 'lucide-svelte/icons/minimize-2';
   import FolderOpen from 'lucide-svelte/icons/folder-open';
   import ExternalLink from 'lucide-svelte/icons/external-link';
@@ -26,6 +26,10 @@
   import Check from 'lucide-svelte/icons/check';
   import ProgressBar from '$components/ProgressBar.svelte';
   import LogConsole from '$components/LogConsole.svelte';
+  import JobWorkspace from '$components/JobWorkspace.svelte';
+  import RecapPreview from '$components/RecapPreview.svelte';
+  import { preloadView } from '$lib/viewLoaders';
+  import { processingStageLabel } from '$lib/processingStages';
 
   $: job = $activeJobs.find(item => item.id === $progressState.jobId);
   $: pending = job ? $cancellingJobs.has(job.id) : false;
@@ -37,6 +41,7 @@
   let lastProgressAt = now;
   $: if ($progressState) lastProgressAt = Date.now();
   onMount(() => {
+    preloadView('complete');
     const timer = setInterval(() => now = Date.now(), 1000);
     return () => clearInterval(timer);
   });
@@ -88,7 +93,7 @@
   <p class="text-rose-400 text-sm" role="alert">{outputActionError}</p>
 {/if}
 
-<div class="processing-view" class:theme-purple={isRecapper}>
+<JobWorkspace photoProcessing={!isRecapper}>
   <div class="header card">
     <div class="spinner-group">
       <div class="loader-wrap" class:loader-wrap-purple={isRecapper}>
@@ -103,7 +108,7 @@
           <h1 class="title-md font-bold text-white">
             {!$isProcessing ? 'No operation running' : $progressState.stage === 'Starting' ? 'Starting job…' : $progressState.stage === 'Publishing' ? 'Saving output…' : !isRecapper ? 'Processing photos…' : 'Generating recap video…'}
           </h1>
-          <span class="badge {isRecapper ? 'badge-purple' : 'badge-yellow'}">{$progressState.stage}</span>
+          <span class="badge {isRecapper ? 'badge-purple' : 'badge-yellow'}" role="status">{processingStageLabel($progressState.stage)}</span>
         </div>
         {#if $progressState.total > 0}
           <p class="text-secondary text-sub">
@@ -197,24 +202,30 @@
     stage={$progressState.stage}
     current={$progressState.current}
     total={$progressState.total}
+    currentFile={$progressState.currentFile}
   />
 
-  <LogConsole logs={$liveLogs} />
-</div>
+  <svelte:fragment slot="aside">
+    {#if isRecapper}
+      <RecapPreview frame={$progressState.jobId ? $recapRenderPreviews[$progressState.jobId] : undefined} />
+    {:else}
+      <LogConsole logs={$liveLogs} maxHeight="clamp(240px, 48vh, 640px)" />
+    {/if}
+  </svelte:fragment>
+  <svelte:fragment slot="footer">
+    {#if isRecapper}
+      <LogConsole logs={$liveLogs} />
+    {/if}
+  </svelte:fragment>
+</JobWorkspace>
 
 <style>
-  .processing-view {
-    display: flex;
-    flex-direction: column;
-    max-width: 1200px;
-    gap: 20px;
-    padding-bottom: 30px;
-  }
-
   .header {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    flex-wrap: wrap;
+    gap: 16px;
     background: #111116;
     border: 1px solid var(--border-subtle);
     padding: 20px 24px;
@@ -228,6 +239,7 @@
   }
 
   .loader-wrap {
+    flex: none;
     width: 44px;
     height: 44px;
     background: rgba(255, 230, 0, 0.1);
@@ -252,6 +264,7 @@
   .stage-row {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 10px;
   }
 
@@ -263,6 +276,7 @@
   .actions-group {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 8px;
   }
 
@@ -270,6 +284,7 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
+    flex-wrap: wrap;
     gap: 12px;
     padding: 10px 16px;
     background: #0e0e13;
@@ -299,8 +314,9 @@
   }
 
   .dest-path {
+    font-family: var(--font-ui);
     font-size: 11.5px;
-    word-break: break-all;
+    overflow-wrap: anywhere;
   }
 
   .modal-head-row {

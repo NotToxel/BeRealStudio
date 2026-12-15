@@ -1,15 +1,17 @@
 <script lang="ts">
   import { withDeadline } from "$lib/jobCancellation";
+  import type { ProcessingResult } from '$lib/types';
   import {
     currentView,
     activeFeature,
     recapperConfig,
     recapPhotos,
+    recapFolderRefresh,
     completion,
     getPreferredRecapInputFolder,
     getSensibleRecapOutputPath,
   } from '$lib/stores';
-  import { exportDebugLog, showInFolder, openFile } from '$lib/tauri';
+  import { convertFileSrc, exportDebugLog, isTauri, showInFolder, openFile } from '$lib/tauri';
   import AlertTriangle from 'lucide-svelte/icons/triangle-alert';
   import CheckCircle from 'lucide-svelte/icons/circle-check';
   import FolderOpen from 'lucide-svelte/icons/folder-open';
@@ -20,14 +22,20 @@
   import Camera from 'lucide-svelte/icons/camera';
   import History from 'lucide-svelte/icons/history';
   import LogConsole from '$components/LogConsole.svelte';
+  import JobWorkspace from '$components/JobWorkspace.svelte';
+  import RecapPreview from '$components/RecapPreview.svelte';
 
   $: result = $completion?.result;
   $: isRecapper = $completion?.type === 'recapper';
   $: hasIssues = Boolean(result?.errors.length || result?.filesSkipped);
   $: hasOutput = Boolean(result && (isRecapper
     ? result.entriesProcessed
-    : result.filesConverted + result.combinedCreated + result.reversedCreated));
+    : result.filesConverted + result.combinedCreated + result.reversedCreated
+      + (result.motionPhotosCreated ?? 0) + (result.livePhotosCreated ?? 0)));
   $: outputPath = hasOutput ? result?.outputPath : undefined;
+  $: previewUrl = isRecapper && outputPath
+    ? (isTauri() ? convertFileSrc(outputPath) : outputPath)
+    : undefined;
 
   let outputActionError = "";
 
@@ -72,11 +80,14 @@
 
   function handleOpenRecapper() {
     recapPhotos.set([]);
-    if (outputPath) {
-      $recapperConfig.inputFolder = getPreferredRecapInputFolder(outputPath, $completion?.createCombined);
+    if (outputPath && result) {
+      $recapperConfig.inputFolder = getPreferredRecapInputFolder(outputPath, result.combinedCreated > 0, result.reversedCreated > 0);
+      $recapperConfig.dateRangeStart = undefined;
+      $recapperConfig.dateRangeEnd = undefined;
       if (!$recapperConfig.outputPath) {
         $recapperConfig.outputPath = getSensibleRecapOutputPath($recapperConfig.inputFolder);
       }
+      recapFolderRefresh.update((revision) => revision + 1);
     }
     activeFeature.set('recapper');
     currentView.set('recapper-config');
@@ -87,7 +98,7 @@
   <p class="text-rose-400 text-sm" role="alert">{outputActionError}</p>
 {/if}
 
-<div class="complete-view">
+<JobWorkspace finished={Boolean(result)} showAside={Boolean(result)}>
   {#if !result}
     <div class="card celebration-card">
       <div class="celebrate-text">
@@ -131,7 +142,7 @@
         {#if outputPath}
         <button type="button" class="btn btn-accent-violet btn-sm" on:click={handlePlayVideo}>
           <Play size={14} />
-          <span>Play Recap Video Directly</span>
+          <span>Open in Video Player</span>
         </button>
 
         <button type="button" class="btn btn-secondary btn-sm" on:click={handleOpenOutput}>
@@ -180,6 +191,28 @@
     </div>
   </div>
 
+  {#if !previewUrl}
+    {@render summaryMetrics(result)}
+  {/if}
+  {/if}
+  <svelte:fragment slot="aside">
+    {#if previewUrl}
+      {#key previewUrl}
+        <RecapPreview videoUrl={previewUrl} frame={$completion?.recapPreview} />
+      {/key}
+    {:else if result}
+      <LogConsole logs={$completion?.logs ?? []} maxHeight="clamp(240px, 48vh, 640px)" />
+    {/if}
+  </svelte:fragment>
+  <svelte:fragment slot="footer">
+    {#if previewUrl && result}
+      {@render summaryMetrics(result)}
+      <LogConsole logs={$completion?.logs ?? []} />
+    {/if}
+  </svelte:fragment>
+</JobWorkspace>
+
+{#snippet summaryMetrics(result: ProcessingResult)}
   <div class="metrics-grid">
     <div class="metric-card card">
       <div class="metric-head">
@@ -203,7 +236,7 @@
     {/if}
 
     {#if outputPath}
-      <div class="metric-card card">
+      <div class="metric-card output-metric card">
         <div class="metric-head">
           <FolderOpen size={16} class="text-sky-400" />
           <span class="text-secondary">{isRecapper ? 'Video File' : 'Output Folder'}</span>
@@ -223,19 +256,9 @@
       </ul>
     </details>
   {/if}
-  <LogConsole logs={$completion?.logs ?? []} />
-  {/if}
-</div>
+{/snippet}
 
 <style>
-  .complete-view {
-    display: flex;
-    flex-direction: column;
-    max-width: 1100px;
-    gap: 24px;
-    padding-bottom: 40px;
-  }
-
   .celebration-card {
     display: flex;
     align-items: center;
@@ -244,13 +267,11 @@
     border: 1px solid rgba(52, 211, 153, 0.3);
     padding: 24px 28px;
     border-radius: var(--radius-lg);
-    box-shadow: 0 8px 32px rgba(52, 211, 153, 0.08);
     flex-wrap: wrap;
   }
 
   .celebration-card-purple {
     border-color: rgba(168, 85, 247, 0.35);
-    box-shadow: 0 8px 32px rgba(168, 85, 247, 0.1);
   }
 
   .celebration-card-warning {
@@ -272,7 +293,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    box-shadow: 0 0 20px rgba(52, 211, 153, 0.2);
+    flex: none;
   }
 
   .badge-icon-purple {
@@ -286,7 +307,7 @@
     flex-direction: column;
     gap: 6px;
     flex: 1;
-    min-width: 260px;
+    min-width: min(100%, 220px);
   }
 
 
@@ -305,7 +326,7 @@
 
   .metrics-grid {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 16px;
   }
 
@@ -315,6 +336,10 @@
     gap: 8px;
     background: #111116;
     padding: 16px 20px;
+  }
+
+  .output-metric {
+    grid-column: 1 / -1;
   }
 
   .metric-head {
@@ -332,7 +357,7 @@
 
   .path-val {
     font-size: 13px;
-    word-break: break-all;
+    overflow-wrap: anywhere;
   }
 
   .text-xs {

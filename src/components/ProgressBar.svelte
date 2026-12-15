@@ -1,8 +1,8 @@
 <script lang="ts">
   import type { ProcessingStage } from '$lib/types';
+  import { processingStageLabel } from '$lib/processingStages';
   import Check from 'lucide-svelte/icons/check';
   import Loader2 from 'lucide-svelte/icons/loader-circle';
-  import Circle from 'lucide-svelte/icons/circle';
 
   export let feature: "toolkit" | "recapper" | undefined = undefined;
   export let stage: ProcessingStage = 'Scanning';
@@ -10,26 +10,6 @@
   export let total: number = 0;
   export let percentage: number = 0;
   export let currentFile: string | undefined = undefined;
-
-  function stageLabel(s: ProcessingStage): string {
-    switch (s) {
-      case 'Starting': return 'Starting';
-      case 'Publishing': return 'Saving output';
-      case 'Extracting': return 'Extracting Archive';
-      case 'Scanning': return 'Scanning Archive';
-      case 'Parsing': return 'Parsing Posts JSON';
-      case 'Converting': return 'Converting & Processing Photos';
-      case 'Compositing': return 'Compositing Combined Memories';
-      case 'WritingExif': return 'Writing Metadata & EXIF';
-      case 'Cleanup': return 'Cleaning Up Intermediates';
-      case 'Complete': return 'Processing Finished';
-      case 'LoadingAudio': return 'Analyzing Audio & Beats';
-      case 'Geocoding': return 'Geocoding Locations';
-      case 'RenderingFrames': return 'Rendering Frames & Overlays';
-      case 'EncodingVideo': return 'Encoding Video with FFmpeg';
-      default: return String(s);
-    }
-  }
 
   // Detect pipeline mode based on stage
   $: isRecapper = feature ? feature === 'recapper' : ['LoadingAudio', 'Geocoding', 'RenderingFrames', 'EncodingVideo'].includes(stage);
@@ -66,10 +46,7 @@
   <!-- Unified Top Progress Bar -->
   <div class="header">
     <div class="stage-info">
-      <div class="title-row">
-        <span class="stage-name" role="status">{stageLabel(stage)}</span>
-        <span class="badge badge-yellow stage-pill tabular-nums">{stage}</span>
-      </div>
+      <span class="stage-name">Overall progress</span>
       {#if currentFile}
         <span class="file-name" title={currentFile}>{currentFile}</span>
       {/if}
@@ -82,7 +59,7 @@
     </div>
   </div>
 
-  <div class="track" role="progressbar" aria-label={stageLabel(stage)}
+  <div class="track" role="progressbar" aria-label={processingStageLabel(stage)}
     aria-valuenow={total > 0 ? Math.min(Math.max(percentage, 0), 100) : undefined}>
     <div class="fill" style="width: {Math.min(Math.max(percentage, 0), 100)}%;"></div>
   </div>
@@ -134,6 +111,7 @@
 
 <style>
   .progress-wrapper {
+    container-type: inline-size;
     display: flex;
     flex-direction: column;
     gap: 16px;
@@ -157,27 +135,17 @@
     min-width: 0;
   }
 
-  .title-row {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-  }
-
   .stage-name {
     font-size: 15px;
     font-weight: 700;
     color: var(--text-main);
   }
 
-  .stage-pill {
-    font-size: 11px;
-  }
-
   .file-name {
     font-size: 12px;
     font-variant-numeric: tabular-nums;
     color: var(--text-muted);
-    max-width: 420px;
+    max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -238,15 +206,9 @@
   /* Distinct Stages Breakdown Grid */
   .stages-breakdown {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
     gap: 10px;
     margin-top: 4px;
-  }
-
-  @media (max-width: 860px) {
-    .stages-breakdown {
-      grid-template-columns: 1fr 1fr;
-    }
   }
 
   .stage-card {
@@ -280,6 +242,7 @@
     justify-content: space-between;
     align-items: center;
     gap: 6px;
+    flex-wrap: wrap;
   }
 
   .stage-indicator {
@@ -325,8 +288,6 @@
     font-weight: 600;
     color: var(--text-main);
     white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
 
   .stage-pct-label {

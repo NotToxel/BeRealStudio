@@ -1,5 +1,9 @@
 <script lang="ts">
+  import ActivityActions from '$components/ActivityActions.svelte';
+  import ActivityJobDetails from '$components/ActivityJobDetails.svelte';
+  import ActivityStatus from '$components/ActivityStatus.svelte';
   import { requestJobCancellation } from '$lib/jobCancellation';
+  import { processingStageLabel } from '$lib/processingStages';
   import NavigationState from '$components/NavigationState.svelte';
   import { slide, fade } from 'svelte/transition';
   import {
@@ -15,21 +19,18 @@
     liveLogs,
     activeFeature,
   } from '$lib/stores';
-  import { showInFolder, openFile, cancelToolkit, cancelRecapper } from '$lib/tauri';
+  import { cancelToolkit, cancelRecapper } from '$lib/tauri';
   import Modal from '$components/Modal.svelte';
   import type { ActiveJob } from '$lib/types';
   import Archive from 'lucide-svelte/icons/archive';
   import Download from 'lucide-svelte/icons/download';
   import History from 'lucide-svelte/icons/history';
-  import FolderOpen from 'lucide-svelte/icons/folder-open';
-  import Play from 'lucide-svelte/icons/play';
   import ExternalLink from 'lucide-svelte/icons/external-link';
   import Trash2 from 'lucide-svelte/icons/trash-2';
   import Film from 'lucide-svelte/icons/film';
   import Camera from 'lucide-svelte/icons/camera';
   import Calendar from 'lucide-svelte/icons/calendar';
   import ArrowLeft from 'lucide-svelte/icons/arrow-left';
-  import CheckCircle from 'lucide-svelte/icons/circle-check';
   import Check from 'lucide-svelte/icons/check';
   import Clock from 'lucide-svelte/icons/clock';
   import AlertTriangle from 'lucide-svelte/icons/triangle-alert';
@@ -47,6 +48,13 @@
   let expandedLogs: Record<string, boolean> = {};
   let jobToCancel: ActiveJob | null = null;
   let showJobCancelModal = false;
+
+  const archiveStatusLabels = {
+    success: 'Archive validated',
+    warning: 'Archive has warnings',
+    error: 'Validation failed',
+    cancelled: undefined,
+  };
 
   function toggleLogs(id: string) {
     expandedLogs[id] = !expandedLogs[id];
@@ -80,24 +88,6 @@
       return `${diffDays}d ago`;
     } catch {
       return '';
-    }
-  }
-
-  async function handleOpen(path: string) {
-    if (!path) return;
-    try {
-      await showInFolder(path);
-    } catch (e) {
-      alert(`Could not open path:\n${path}\n\nError: ${e}`);
-    }
-  }
-
-  async function handlePlayFile(path: string) {
-    if (!path) return;
-    try {
-      await openFile(path);
-    } catch (e) {
-      alert(`Could not play file:\n${path}\n\nError: ${e}`);
     }
   }
 
@@ -227,7 +217,7 @@
         <div class="section-header-left">
           <Sparkles size={16} class="text-amber-400" />
           <h2 class="title-sm font-bold text-white">Active Operations Queue</h2>
-          <span class="badge badge-yellow tabular-nums">{runningJobs.length} {runningJobs.length === 1 ? 'Job' : 'Jobs'} Running in Parallel</span>
+          <ActivityStatus status="running" label={`${runningJobs.length} ${runningJobs.length === 1 ? 'job running' : 'jobs running'}`} />
         </div>
       </div>
 
@@ -246,9 +236,7 @@
                 <div class="job-titles">
                   <div class="job-title-row">
                     <span class="job-title font-bold text-white">{job.title}</span>
-                    <span class="badge badge-{job.type === 'toolkit' ? 'yellow' : 'violet'} tabular-nums">
-                      {job.stage}
-                    </span>
+                    <ActivityStatus status="running" label={processingStageLabel(job.stage)} />
                     {#if job.memoriesCount}
                       <span class="badge badge-yellow tabular-nums text-xs">
                         <Camera size={11} /> {job.memoriesCount} Memories
@@ -375,7 +363,7 @@
               <span class="active-title font-bold text-white">
                 {$activeFeature === 'toolkit' ? 'Photo Processing Suite' : 'Recap Video Generator'}
               </span>
-              <span class="badge badge-yellow tabular-nums">{$progressState.stage || 'Processing'}</span>
+              <ActivityStatus status="running" label={processingStageLabel($progressState.stage)} />
             </div>
             <span class="active-desc text-secondary text-xs tabular-nums">
               {$progressState.current} of {$progressState.total} items completed &bull; <strong class="text-amber-300 tabular-nums">{$progressState.percentage.toFixed(2)}%</strong>
@@ -413,35 +401,32 @@
 
       <div class="recent-jobs-list">
         {#each recentJobs as job (job.id)}
+          {@const result = job.result}
+          {@const finishedWithIssues = Boolean(result?.errors.length || result?.filesSkipped)}
           <div class="recent-job-card card">
             <div class="recent-job-left">
-              <div class="status-indicator status-{job.status}">
-                {#if job.status === 'completed'}
-                  <CheckCircle size={15} class="text-emerald-400" />
-                {:else if job.status === 'cancelled'}
-                  <XCircle size={15} class="text-amber-400" />
-                {:else}
-                  <AlertTriangle size={15} class="text-red-400" />
-                {/if}
-              </div>
               <div class="recent-job-titles">
                 <span class="font-semibold text-white text-sm">{job.title}</span>
-                <span class="text-xs text-muted tabular-nums">
-                  {job.status === 'completed' ? (job.result?.errors.length || job.result?.filesSkipped ? 'Finished with issues' : job.result?.entriesProcessed === 0 ? 'No matching memories' : 'Finished successfully') : job.status === 'cancelled' ? 'Cancelled by user' : job.errorMessage || 'Error encountered'} &bull; {getRelativeTime(job.startTime)}
-                </span>
+                {#if job.status === 'completed'}
+                  <ActivityStatus status={finishedWithIssues || result?.entriesProcessed === 0 ? 'warning' : 'success'}
+                    label={!finishedWithIssues && result?.entriesProcessed === 0 ? 'No matching memories' : undefined} />
+                {:else}
+                  <ActivityStatus status={job.status === 'cancelled' ? 'cancelled' : 'error'} />
+                  {#if job.errorMessage}<span class="text-xs text-muted">{job.errorMessage}</span>{/if}
+                {/if}
+                <span class="text-xs text-muted tabular-nums">Started {getRelativeTime(job.startTime)}</span>
               </div>
             </div>
 
             <div class="recent-job-actions">
-              {#if job.status === 'completed' && job.outputPath}
-                <button
-                  type="button"
-                  class="btn btn-secondary btn-sm"
-                  on:click={() => handleOpen(job.outputPath)}
-                >
-                  <FolderOpen size={13} />
-                  <span>Open Folder</span>
-                </button>
+              {#if job.status === 'completed' && result}
+                <ActivityActions activity={{
+                  type: job.type,
+                  title: job.title,
+                  outputPath: result.outputPath,
+                  itemCount: job.type === 'recapper' ? 1 : result.filesConverted + result.combinedCreated
+                    + result.reversedCreated + result.motionPhotosCreated + (result.livePhotosCreated ?? 0),
+                }} compact />
               {/if}
               <button
                 type="button"
@@ -498,7 +483,7 @@
               <div class="type-icon {item.type === 'recapper' ? 'icon-violet' : 'icon-yellow'}">
                 {#if item.type === 'toolkit'}
                   <Camera size={16} />
-                {:else if item.type === 'archive'}
+                {:else if item.type === 'archive' || item.type === 'morphe'}
                   <Archive size={16} />
                 {:else if item.type === 'memory-export'}
                   <Download size={16} />
@@ -509,12 +494,12 @@
               <div class="type-titles">
                 <div class="flex items-center gap-2 flex-wrap">
                   <span class="activity-title font-semibold text-white">{item.title}</span>
-                  {#if item.memoriesCount !== undefined}
+                  {#if (item.type === 'archive' || item.type === 'morphe') && item.memoriesCount !== undefined}
                     <span class="badge badge-yellow tabular-nums text-xs">
                       <Camera size={11} /> {item.memoriesCount} {item.memoriesCount === 1 ? 'Memory' : 'Memories'}
                     </span>
                   {/if}
-                  {#if item.dateRange}
+                  {#if item.dateRange && item.type !== 'toolkit' && item.type !== 'recapper'}
                     <span class="badge badge-neutral tabular-nums text-xs">
                       <Calendar size={11} /> {item.dateRange}
                     </span>
@@ -529,30 +514,7 @@
             </div>
 
             <div class="head-right">
-              {#if item.status === 'warning'}
-                <span class="badge badge-yellow">
-                  {item.type === 'archive' ? 'Archive has warnings' : 'Finished with issues'}
-                </span>
-              {:else if item.status === 'cancelled'}
-                <span class="badge badge-error tabular-nums">
-                  <XCircle size={11} /> Cancelled
-                </span>
-              {:else if item.status === 'error'}
-                <span class="badge badge-error">
-                  {item.type === 'archive' ? 'Validation failed' : 'Failed'}
-                </span>
-              {:else}
-                <span class="badge badge-success tabular-nums">
-                  <CheckCircle size={11} />
-                  {#if item.type === 'archive'}
-                    Archive validated
-                  {:else if item.type === 'memory-export'}
-                    Exported
-                  {:else}
-                    Saved
-                  {/if}
-                </span>
-              {/if}
+              <ActivityStatus status={item.status} label={item.type === 'archive' ? archiveStatusLabels[item.status] : undefined} />
               <button
                 type="button"
                 class="btn-delete"
@@ -563,6 +525,8 @@
               </button>
             </div>
           </div>
+
+          <ActivityJobDetails activity={item} />
 
           {#if item.details}
             <div class="activity-details tabular-nums text-xs text-secondary">
@@ -595,35 +559,7 @@
             </div>
           {/if}
 
-          {#if item.recoveryPath || item.outputPath && (item.itemCount > 0 || item.status === 'error')}
-            <div class="card-actions">
-              {#if item.recoveryPath}
-                <button type="button" class="btn btn-secondary btn-sm" on:click={() => handleOpen(item.recoveryPath!)}>
-                  <FolderOpen size={13} />
-                  Open recovery folder
-                </button>
-              {/if}
-              <button
-                type="button"
-                class="btn btn-secondary btn-sm"
-                on:click={() => handleOpen(item.outputPath)}
-              >
-                <FolderOpen size={13} />
-                <span>Show in Folder</span>
-              </button>
-
-              {#if item.status !== 'error' && (item.type === 'recapper' || item.outputPath.toLowerCase().endsWith('.mp4'))}
-                <button
-                  type="button"
-                  class="btn btn-accent-violet btn-sm"
-                  on:click={() => handlePlayFile(item.outputPath)}
-                >
-                  <Play size={13} />
-                  <span>Play Video Directly</span>
-                </button>
-              {/if}
-            </div>
-          {/if}
+          <ActivityActions activity={item} />
         </div>
       {/each}
     </div>
@@ -896,14 +832,6 @@
     overflow-wrap: anywhere;
   }
 
-  .card-actions {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-    padding-top: 4px;
-  }
-
   /* Active Task Banner */
   .active-task-banner {
     background: #15151c;
@@ -1156,8 +1084,8 @@
     display: flex;
     flex-direction: column;
     gap: 3px;
-    max-height: 140px;
-    overflow-y: auto;
+    max-height: 180px;
+    overflow: auto;
   }
 
   .log-line {
@@ -1165,10 +1093,8 @@
     line-height: 1.4;
     display: flex;
     gap: 6px;
-  }
-
-  .log-msg {
-    overflow-wrap: anywhere;
+    white-space: pre;
+    width: max-content;
   }
 
   .log-ts { color: #64748b; flex-shrink: 0; }
@@ -1209,16 +1135,6 @@
     display: flex;
     align-items: center;
     gap: 12px;
-  }
-
-  .status-indicator {
-    width: 28px;
-    height: 28px;
-    border-radius: 50%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: #181822;
   }
 
   .recent-job-titles {

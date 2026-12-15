@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, afterUpdate } from 'svelte';
+  import { afterUpdate } from 'svelte';
   import type { LogEvent } from '$lib/types';
 
   export let logs: LogEvent[] = [];
@@ -115,7 +115,7 @@
 
   .log-viewer {
     padding: 12px 16px;
-    overflow-y: auto;
+    overflow: auto;
     font-variant-numeric: tabular-nums;
     font-size: 12px;
     line-height: 1.6;
@@ -134,7 +134,8 @@
     display: flex;
     align-items: baseline;
     gap: 8px;
-    word-break: break-all;
+    white-space: pre;
+    width: max-content;
   }
 
   .time {
