@@ -1,4 +1,5 @@
 pub mod archive;
+pub mod morphe;
 pub mod debug;
 pub mod explorer;
 pub mod recapper;

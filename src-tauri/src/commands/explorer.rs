@@ -72,6 +72,10 @@ pub struct ExplorerData {
     pub user_name: Option<String>,
     pub user_fullname: Option<String>,
     pub profile_picture_data_url: Option<String>,
+    #[serde(default)]
+    pub friends: Vec<serde_json::Value>,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub enhanced: Option<serde_json::Value>,
     pub media_base_path: String,
 }
 
@@ -143,7 +147,7 @@ pub async fn read_media_file_data_url(file_path: String) -> Result<String, Strin
     Ok(format!("data:{};base64,{}", mime, b64))
 }
 
-fn load_explorer_memories_inner(
+pub(super) fn load_explorer_memories_inner(
     input_path: &Path,
     cache_root: &Path,
     app: Option<&AppHandle>,
@@ -165,7 +169,7 @@ fn load_explorer_memories_inner(
         }
 
         // Keep extracted media reusable when the index schema or location data changes.
-        const INDEX_VERSION: u32 = 1;
+        const INDEX_VERSION: u32 = 2;
         let geodata = app
             .and_then(|app| geocoder::get_geodata_path(app).ok())
             .and_then(|path| path.metadata().ok())
@@ -186,7 +190,12 @@ fn load_explorer_memories_inner(
     let posts_json = working_dir.join("posts.json");
     let memories_posts = parse_posts_from_path(&memories_json).unwrap_or_default();
     let posts_json_posts = parse_posts_from_path(&posts_json).unwrap_or_default();
-    let all_raw_posts = if !memories_posts.is_empty() || !posts_json_posts.is_empty() {
+    let mut enhanced = None;
+    let all_raw_posts = if super::morphe::index(&working_dir).is_some() {
+        let (metadata, records) = super::morphe::library(&working_dir)?;
+        enhanced = Some(metadata);
+        records
+    } else if !memories_posts.is_empty() || !posts_json_posts.is_empty() {
         parser::merge_posts_and_memories(memories_posts, posts_json_posts)
     } else {
         let fallback_file = find_json_in_dir(&working_dir)?;
@@ -207,13 +216,21 @@ fn load_explorer_memories_inner(
         let prim_str = p.primary.as_ref().map(|a| a.path.as_str()).unwrap_or("");
         let sec_str = p.secondary.as_ref().map(|a| a.path.as_str()).unwrap_or("");
         let dedupe_key = format!("{}:{}:{}", p.taken_at, prim_str, sec_str);
-        if seen_keys.insert(dedupe_key) {
+        if enhanced.is_some() || seen_keys.insert(dedupe_key) {
             posts.push((p, raw_json_str));
         }
     }
 
+    let from_info = |key: &str| enhanced.as_ref()?.get(key)?.as_str().map(str::to_owned);
+    let user_name = user_name.or_else(|| from_info("username"));
+    let user_fullname = user_fullname.or_else(|| from_info("fullname"));
+    let profile_pic = profile_pic.or_else(|| from_info("avatar"));
     // Pre-build index of all media files in working_dir (lowercase filename -> path)
-    let media_index = Arc::new(build_media_file_index(&working_dir));
+    let media_index = Arc::new(if enhanced.is_some() {
+        HashMap::new()
+    } else {
+        build_media_file_index(&working_dir)
+    });
 
     let default_rules = Arc::new(vec![LocationRule {
         comment: Some("Explorer default rule".into()),
@@ -375,7 +392,10 @@ fn load_explorer_memories_inner(
             );
 
             ExplorerMemory {
-                id: format!("bereal-{}", idx),
+                id: enhanced.as_ref()
+                    .and_then(|v| v["events"][idx]["id"].as_str())
+                    .map(|id| format!("morphe-{id}"))
+                    .unwrap_or_else(|| format!("bereal-{idx}")),
                 index: idx,
                 taken_at: post.taken_at.clone(),
                 filename_prefix: localized.filename_prefix,
@@ -404,7 +424,7 @@ fn load_explorer_memories_inner(
                 timezone: localized.iana_tz,
                 width: post.primary.as_ref().and_then(|p| p.width),
                 height: post.primary.as_ref().and_then(|p| p.height),
-                raw_json: Some(raw_json_str.clone()),
+                raw_json: if enhanced.is_some() { None } else { Some(raw_json_str.clone()) },
                 debug_info: Some(debug_info),
             }
         })
@@ -447,7 +467,15 @@ fn load_explorer_memories_inner(
 
     let total_count = memories.len();
 
+    let friends = if enhanced.is_none() {
+        let path = working_dir.join("friends.json");
+        let path = if path.is_file() { path } else {
+            parser::find_posts_json(&working_dir).ok().and_then(|p| p.parent().map(|d| d.join("friends.json"))).unwrap_or(path)
+        };
+        read_friends(&path)
+    } else { vec![] };
     let data = ExplorerData {
+        friends,
         memories,
         total_count,
         unique_years,
@@ -458,6 +486,7 @@ fn load_explorer_memories_inner(
         user_name,
         user_fullname,
         profile_picture_data_url: profile_pic,
+        enhanced,
         media_base_path: working_dir.to_string_lossy().to_string(),
     };
 
@@ -478,6 +507,16 @@ fn load_explorer_memories_inner(
     }
 
     Ok(data)
+}
+
+pub(super) fn read_friends(path: &Path) -> Vec<serde_json::Value> {
+    let Ok(bytes) = fs::read(path) else { return vec![] };
+    let Ok(mut data) = serde_json::from_slice::<serde_json::Value>(bytes.strip_prefix(&[0xef,0xbb,0xbf]).unwrap_or(&bytes)) else { return vec![] };
+    if data.is_object() { data = data["friends"].take(); }
+    match data {
+        serde_json::Value::Array(rows) => rows,
+        _ => vec![],
+    }
 }
 
 fn extract_explorer_zip(input: &Path, destination: &Path) -> Result<()> {
@@ -555,6 +594,9 @@ fn resolve_indexed_media_path(
     media_base: &Path,
     index: &HashMap<String, PathBuf>,
 ) -> Option<PathBuf> {
+    if super::morphe::index(media_base).is_some() {
+        return parser::resolve_media_path(asset, media_base);
+    }
     let raw = asset.path.trim_start_matches('/').replace('\\', "/");
     let candidate = media_base.join(&raw);
     if candidate.exists() {
@@ -1566,7 +1608,7 @@ fn parse_posts_from_path(path: &Path) -> Result<Vec<(BeRealPost, String)>> {
     Ok(posts)
 }
 
-fn cache_key(data: impl std::hash::Hash) -> u64 {
+pub(super) fn cache_key(data: impl std::hash::Hash) -> u64 {
     use std::collections::hash_map::DefaultHasher;
     use std::hash::Hasher;
     let mut hasher = DefaultHasher::new();
@@ -1576,6 +1618,18 @@ fn cache_key(data: impl std::hash::Hash) -> u64 {
 
 #[cfg(test)]
 mod explorer_cache_tests {
+    #[test]
+    fn optional_friends_file() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("friends.json");
+        assert!(super::read_friends(&path).is_empty());
+        std::fs::write(&path, b"invalid")?;
+        assert!(super::read_friends(&path).is_empty());
+        std::fs::write(&path, r#"{"friends":[{"friendUsername":"friend"}]}"#)?;
+        assert_eq!(super::read_friends(&path)[0]["friendUsername"], "friend");
+        Ok(())
+    }
+
     use super::*;
 
     fn write_archive(path: &Path, caption: &str, media: &[u8]) -> Result<()> {

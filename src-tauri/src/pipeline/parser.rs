@@ -721,7 +721,7 @@ fn scan_directory_archive(base_dir: &Path, include_preview: bool) -> Result<Arch
         read_directory_profile(base_dir, &media_base);
 
     // Parse posts.json
-    let data = match std::fs::read_to_string(&posts_json_path) {
+    let data = match crate::commands::morphe::read_posts(&posts_json_path) {
         Ok(d) => d,
         Err(e) => {
             validation_errors.push(format!("Failed to read {}: {}", posts_json_path.display(), e));
@@ -870,6 +870,10 @@ fn scan_directory_archive(base_dir: &Path, include_preview: bool) -> Result<Arch
         base_dir.canonicalize().ok().and_then(|root| {
             build_photo_preview(&valid_posts, |asset| {
                 let path=resolve_media_path(asset, &media_base)?;
+                if crate::commands::morphe::index(&media_base).is_some() {
+                    // The index only contains paths validated under the source directories.
+                    return read_preview_image(File::open(path).ok()?);
+                }
                 read_preview_file(&path, &root)
             })
         })
@@ -1103,6 +1107,9 @@ fn check_disk_media_presence(
 
 /// Find memories.json or posts.json by searching common locations in the archive directory.
 pub fn find_posts_json(base: &Path) -> Result<PathBuf> {
+    if let Some(file) = crate::commands::morphe::index(base) {
+        return Ok(file);
+    }
     // 1. Direct: base/memories.json (Highest priority for rich metadata)
     let direct_memories = base.join("memories.json");
     if direct_memories.exists() {
@@ -1151,7 +1158,7 @@ pub fn find_posts_json(base: &Path) -> Result<PathBuf> {
 
 /// Parse posts/memories JSON into a vector of BeRealPost structs.
 pub fn parse_posts(json_path: &Path) -> Result<Vec<BeRealPost>> {
-    let data = std::fs::read_to_string(json_path)
+    let data = crate::commands::morphe::read_posts(json_path)
         .with_context(|| format!("Failed to read {}", json_path.display()))?;
     let root_val: serde_json::Value = serde_json::from_str(&data)
         .with_context(|| "Data file is not valid JSON")?;
@@ -1356,6 +1363,10 @@ pub fn compute_monthly_histogram_videos(posts: &[BeRealPost]) -> Vec<MonthCount>
 
 /// Resolve a media asset's path relative to the archive base directory.
 pub fn resolve_media_path(asset: &MediaAsset, media_base: &Path) -> Option<PathBuf> {
+    if crate::commands::morphe::index(media_base).is_some() {
+        let path = PathBuf::from(&asset.path);
+        return (path.is_absolute() && path.is_file()).then_some(path);
+    }
     // Normalize: strip leading slash, handle both old /Photos/.../bereal/ and new Photos/.../post/
     let raw = asset.path.trim_start_matches('/').replace('\\', "/");
     // Try direct: base / raw

@@ -25,6 +25,10 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_store::Builder::default().build())
+        .setup(|app| {
+            commands::morphe::setup(app.handle())?;
+            Ok(())
+        })
         .manage(AppState::new())
         .invoke_handler(tauri::generate_handler![
             commands::photos::inspect_photo_paths,
@@ -37,6 +41,16 @@ pub fn run() {
             commands::photo_search::photo_search_status,
             commands::photo_search::cancel_photo_search_index,
             commands::photo_search::search_photo_content,
+            commands::morphe::morphe_setting,
+            commands::morphe::is_morphe_folder,
+            commands::morphe::import_morphe,
+            commands::morphe::metadata_changed,
+            commands::morphe::list_morphe_libraries,
+            commands::morphe::remove_studio_archive,
+            commands::morphe::morphe_cache,
+            commands::morphe::profile_history,
+            commands::morphe::export_realmoji,
+            commands::morphe::download_morphe_image,
             commands::archive::scan_archive,
             commands::archive::extract_zip,
             commands::explorer::load_explorer_memories,

@@ -43,6 +43,7 @@ pub async fn reset_settings(app: AppHandle) -> Result<AppSettings, String> {
         .store(SETTINGS_FILE)
         .map_err(|e| format!("Failed to open store: {}", e))?;
 
+    super::morphe::morphe_setting(app.clone(), Some(false))?;
     let default_settings = AppSettings::default();
     let val = serde_json::to_value(&default_settings)
         .map_err(|e| format!("Failed to serialize defaults: {}", e))?;

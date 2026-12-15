@@ -346,6 +346,7 @@ export interface HardwareAccelerationInfo {
 // ─── Memories Explorer Types ──────────────────────────────────────────────────
 
 export interface ExplorerMemory {
+  social?: import('./morphe').Social;
   id: string;
   index: number;
   takenAt: string;
@@ -385,6 +386,7 @@ export interface ExplorerMemory {
 
 export interface ExplorerData {
   friends?: unknown[];
+  enhanced?: import('./morphe').Library;
   memories: ExplorerMemory[];
   totalCount: number;
   uniqueYears: number[];
@@ -532,3 +534,4 @@ export interface MemoryHeaderSettings {
   showLatePillsInGrid: boolean;
   showLatePillsInCalendar: boolean;
 }
+
