@@ -1027,6 +1027,7 @@
   }
 
   .inset-corner-control {
+    flex: none;
     display: grid;
     place-items: center;
     width: 32px;

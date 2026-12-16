@@ -362,7 +362,7 @@
             </button>
           {:else if memory.locationName}<span>{memory.locationName}</span>{/if}
           {#if $memoryHeaderSettings.showRetakesInDetails && (memory.retakeCounter ?? 0) > 0}
-            <span class="retakes"><RotateCcw size={14}/> {memory.retakeCounter} {memory.retakeCounter === 1 ? 'retake' : 'retakes'}</span>
+            <span class="retake-chip"><RotateCcw size={14}/> {memory.retakeCounter} {memory.retakeCounter === 1 ? 'retake' : 'retakes'}</span>
           {/if}
         </div>
         {#if s.music}<p>♫ {s.music}</p>{/if}
@@ -736,7 +736,7 @@
   .caption span, .place { color:#adc1d3 }
   .metadata { display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:13px; color:var(--text-secondary) }
   .metadata:not(:empty) { margin-top:8px }
-  .place, .retakes { display:flex; align-items:center; gap:6px; background:var(--bg-input); border-radius:20px; padding:6px 10px; font-size:13px }
+  .place { display:flex; align-items:center; gap:6px; background:var(--bg-input); border-radius:20px; padding:6px 10px; font-size:13px }
   .place { min-width:0; max-width:100%; text-align:left; overflow-wrap:anywhere; white-space:normal }
   .place :global(svg) { flex:none }
   .place:hover { text-decoration:underline }

@@ -11,7 +11,7 @@
   import DateRangePicker from '$components/DateRangePicker.svelte';
   import Modal from '$components/Modal.svelte';
   import Toggle from '$components/Toggle.svelte';
-  import ChevronLeft from 'lucide-svelte/icons/chevron-left';
+  import ArrowLeft from 'lucide-svelte/icons/arrow-left';
   import ChevronRight from 'lucide-svelte/icons/chevron-right';
   import BrowserLink from '$components/BrowserLink.svelte';
   import Loader from 'lucide-svelte/icons/loader-circle';
@@ -37,6 +37,21 @@
     group = 'month',
     bucket = '',
     limit = 60;
+  let layout: 'timeline' | 'log' = 'timeline';
+  try { if (localStorage.getItem('studio-person-activity') === 'log') layout = 'log'; } catch {}
+  function setLayout(value: typeof layout) {
+    layout = value;
+    try { localStorage.setItem('studio-person-activity', value); } catch {}
+  }
+  function byDay(items: Interaction[]) {
+    const days: { date: string; rows: Interaction[] }[] = [];
+    for (const item of items) {
+      const date = eventDate(item, false);
+      if (days.at(-1)?.date !== date) days.push({ date, rows: [] });
+      days.at(-1)!.rows.push(item);
+    }
+    return days;
+  }
   const all = timeline(data.memories);
   const accounts = data.enhanced ? assets(data.enhanced).people : new Map<string,string>();
   const friends = friendDirectory(data.enhanced?.friends ?? data.friends);
@@ -239,7 +254,7 @@
 <div class="people" id="people-scroll" data-navigation-scroll="people">
   <div class="page">
     {#if $profile}
-      <button class="back" on:click={() => profile.set('')}><ChevronLeft size={16} /> All people</button>
+      <button class="back btn btn-secondary btn-sm" on:click={() => profile.set('')}><ArrowLeft size={16} /> Back to All People</button>
       <div class="person">
         <SocialAvatar user={$profile} size={92} own={$profile === me ? data.profilePictureDataUrl : undefined} />
         <div class="identity">
@@ -523,29 +538,44 @@
         {/if}
         <small>Filters use UTC. Activity times use each memory’s local time.</small>
       {/if}
-      <h3>Activity <small>{filtered.length.toLocaleString()} interactions</small></h3>
-      <div class="events">
-      {#each filtered.slice(0, limit) as row}
-        <button class="event" on:click={() => open(row)}>
-          <SocialAvatar user={row.user} reaction={'emoji' in row.event ? row.event : undefined} size={44} />
-          <span class="event-body"
-            ><strong>@{row.user}</strong><em
-              >{'text' in row.event ? 'Commented' : row.event.emoji === '⚡' ? 'Instant' : 'Reacted'}</em
-            >
-            {#if 'text' in row.event}<span class="message">{row.event.text}</span>{/if}
-            <small
-              >{row.memory.dateFormatted} · {row.delay < 0
-                ? 'Before publication'
-                : delay(row.delay) + ' after posting'}</small
-            ></span
-          >
-          <time datetime={row.event.postedAt} title={stamp(row.event.postedAt, row.memory)}
-            >{eventDate(row, true)}
-            <small>{eventDate(row, false)}</small></time
-          >
-          <ChevronRight size={16} />
+      <div class="activity-heading">
+        <h3>Activity <small>{filtered.length.toLocaleString()} interactions</small></h3>
+        <div class="modes" role="group" aria-label="Activity layout">
+          <button aria-pressed={layout === 'timeline'} on:click={() => setLayout('timeline')}>Timeline</button>
+          <button aria-pressed={layout === 'log'} on:click={() => setLayout('log')}>Log</button>
+        </div>
+      </div>
+      {#snippet interaction(row: Interaction)}
+        {@const comment = 'text' in row.event}
+        {@const elapsed = row.delay < 0 ? 'Before publication' : delay(row.delay) + ' after posting'}
+        <button type="button" class="event" on:click={() => open(row)}>
+          <span class="actor">
+            <SocialAvatar user={row.user} reaction={'emoji' in row.event ? row.event : undefined} size={layout === 'log' ? 28 : 36} />
+            <strong title={'@'+row.user}>@{row.user}</strong>
+          </span>
+          <span class="event-body">
+            <em class="metadata-chip">{comment ? 'Commented' : 'emoji' in row.event && row.event.emoji === '⚡' ? 'RealMoji' : 'Reacted'}</em>
+            <span class="message">{'text' in row.event ? row.event.text : row.event.emoji}</span>
+          </span>
+          <span class="memory-date">{row.memory.dateFormatted}</span>
+          <time datetime={row.event.postedAt} title={stamp(row.event.postedAt, row.memory)}>
+            {layout === 'log' ? eventDate(row, false) + ' · ' : ''}{eventDate(row, true)}
+            <small>{elapsed}</small>
+          </time>
         </button>
-      {:else}<p class="empty">No activity in this selection.</p>{/each}
+      {/snippet}
+      <div class="events" class:timeline={layout === 'timeline'} class:log={layout === 'log'} class:card={layout === 'log'}>
+        {#if !filtered.length}<p class="empty">No activity in this selection.</p>
+        {:else if layout === 'timeline'}
+          {#each byDay(filtered.slice(0, limit)) as day}
+            <section class="day">
+              <h4>{day.date}</h4>
+              {#each day.rows as row}{@render interaction(row)}{/each}
+            </section>
+          {/each}
+        {:else}
+          {#each filtered.slice(0, limit) as row}{@render interaction(row)}{/each}
+        {/if}
       </div>
       {#if filtered.length > limit}<button class="btn btn-secondary" on:click={() => (limit += 60)}
           >Show more</button
@@ -840,23 +870,6 @@
     font-weight: 620;
     font-size: 22px;
   }
-  .event {
-    width: 100%;
-    text-align: left;
-    border-bottom: 1px solid var(--border-subtle);
-    padding: 14px 8px;
-    gap: 15px;
-  }
-  .event > span {
-    flex: 1;
-    overflow-wrap: anywhere;
-  }
-  .event small {
-    margin-top: 4px;
-  }
-  .event strong {
-    margin-right: 4px;
-  }
   .collection {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
@@ -984,37 +997,36 @@
     background: #83d6f8;
     min-width: 0;
   }
-  .events { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,450px),1fr)); gap:6px 16px; margin-block:10px; }
   .browse { display:flex; gap:10px; flex-wrap:wrap; margin:14px 0; }
   .timing { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,175px),1fr)); gap:8px 20px; color:var(--text-secondary); font-size:13px; }
   .timing b { float:right; color:var(--text-main); }
   .coverageLine { flex-wrap:wrap; margin-bottom:12px; }
   .date-count { margin-top:12px; color:var(--text-secondary); font:500 14px var(--font-ui); }
-  .event time {
-    text-align: right;
-    font-size: 16px;
-    font-weight: 600;
-    white-space: nowrap;
-  }
-  .event time small {
-    font: 400 12px var(--font-ui);
-  }
-  .event-body strong {
-    font-size: 15px;
-    margin-right: 9px;
-  }
-  .message {
-    display: block;
-    margin: 6px 0;
-    color: #dce1eb;
-    line-height: 1.55;
-  }
-  .event {
-    border-radius: 9px;
-    padding: 15px 12px;
-  }
-  .event :global(svg) {
-    color: #878e9c;
+  .activity-heading { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin:24px 0 12px; }
+  .activity-heading h3 { margin:0; }
+  .events { margin-bottom:14px; font-size:13px; }
+  .timeline { max-width:820px; }
+  .day h4 { position:sticky; top:0; z-index:2; margin:0; padding:9px 12px; font-size:12px; font-weight:600; background:var(--bg-card); color:var(--text-secondary); border-radius:6px; }
+  .events .event { position:relative; display:grid; width:100%; text-align:left; gap:6px 12px; padding:14px 12px; border-radius:7px; grid-template-columns:minmax(0,1fr) auto; grid-template-areas:'actor time' 'body time' 'date time'; }
+  .day .event:not(:last-child)::after { content:''; position:absolute; top:50px; bottom:-14px; left:29px; width:1px; background:var(--border-medium); }
+  .actor, .event-body { display:flex; align-items:center; min-width:0; gap:9px; }
+  .actor { grid-area:actor; }
+  .actor strong, .log .message, .memory-date { min-width:0; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+  .event-body { grid-area:body; }
+  .timeline .event-body, .timeline .memory-date { padding-left:45px; }
+  .timeline .event-body { flex-wrap:wrap; }
+  .event-body em { font-style:normal; color:#a6d9f8; }
+  .message { overflow-wrap:anywhere; color:var(--text-main); }
+  .memory-date { grid-area:date; color:var(--text-secondary); font-size:12px; }
+  .event time { grid-area:time; text-align:right; font-variant-numeric:tabular-nums; font-weight:500; }
+  .event time small { display:block; margin-top:3px; font:400 12px var(--font-ui); }
+  .events.log { background:var(--bg-card); border:1px solid var(--border-subtle); border-radius:var(--radius-lg); padding:0; overflow:hidden; }
+  .log .event { padding:9px 12px; gap:10px; border-radius:0; grid-template-columns:minmax(110px,1fr) minmax(125px,2fr) minmax(86px,1fr) auto; grid-template-areas:'actor body date time'; }
+  .log .event + .event { border-top:1px solid var(--border-subtle); }
+  .log time { width:175px; font-size:12px; }
+  @media (max-width:800px) {
+    .log .event { grid-template-columns:minmax(0,1fr) auto; grid-template-areas:'actor time' 'body date'; }
+    .log .memory-date { text-align:right; }
   }
   .empty {
     padding: 30px 0;

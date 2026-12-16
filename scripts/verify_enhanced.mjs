@@ -294,7 +294,8 @@ try {
     await page.click('[aria-label="Travel time zones"] .btn-modal-close');
     await page.waitForSelector('.saved-trigger', {hidden:true});
     await page.click('.visual-toggle');
-    await page.waitForSelector('#photo-content-search .examples', {visible:true});
+    await page.waitForSelector('#photo-content-search .setup-row', {visible:true});
+    assert.equal(await page.$('#photo-content-search .examples'), null);
     assert(await page.$eval('.search-input', el => document.activeElement === el && getComputedStyle(el).outlineStyle === 'none'));
     await page.click('.visual-toggle');
     await page.waitForSelector('#photo-content-search', {hidden:true});
@@ -390,9 +391,9 @@ try {
     await page.click('.search-input');
     await page.waitForFunction(() => document.querySelectorAll(".grid-card-wrap").length === 1);
     await page.click('.grid-card-wrap');
-    await page.waitForSelector('.thread button');
-    assert.equal(await page.$eval('.thread button', el => el.innerText), 'View comment');
-    assert(await page.$('.thread button svg'));
+    await page.waitForSelector('.thread-link');
+    assert.equal(await page.$eval('.thread-link', el => el.innerText), 'View comment');
+    assert(await page.$('.thread-link svg'));
     await new Promise(r => setTimeout(r,350));
     assert(await page.$('.feed-top-bar .perspective-floating-pill'));
     await snap('comment-preview');
@@ -459,9 +460,9 @@ try {
     await page.waitForSelector('.stack button', { timeout: 3000 });
     await page.click('.clear-search-btn');
     await page.click('.grid-card-wrap');
-    await page.waitForSelector('.thread button');
+    await page.waitForSelector('.thread-link');
     await new Promise(r => setTimeout(r,350));
-    assert.equal(await page.$eval('.thread button', el=>el.innerText), 'View all 4 comments');
+    assert.equal(await page.$eval('.thread-link', el=>el.innerText), 'View all 4 comments');
     assert.equal(await page.$eval('.thread', el=>el.querySelectorAll('p').length), 3);
     await snap('three-comments');
     const reverse = '[aria-label="Reversed View (Selfie Camera Large)"]';
@@ -728,8 +729,17 @@ try {
     await page.setViewport({ width: 1280, height: 900 });
     await page.click('.people nav button:first-child');
     await page.click('.people nav button:nth-child(2)');
+    await page.waitForSelector('.timeline .day h4');
+    await page.click('.activity-heading .modes button:last-child');
+    await page.waitForSelector('.events.log .event');
+    assert.equal(await page.evaluate(() => localStorage.getItem('studio-person-activity')), 'log');
     await page.click('.event');
     await page.waitForSelector('.thread');
+    assert(await page.$eval('.feed-post-card:has(.thread-link)', card => {
+      const rect = selector => card.querySelector(selector)?.getBoundingClientRect();
+      return rect('.thread-link').top >= rect('.dual-frame-wrapper').bottom &&
+        (!rect('.post-header-caption-wrap') || rect('.post-header-caption-wrap').bottom <= rect('.dual-frame-wrapper').top);
+    }));
     await page.waitForSelector('.feed-post-card:not(:has(.thread))');
     assert(await page.$eval('.thread', el => el.offsetHeight < 100));
     await page.waitForSelector('.feed-post-card [title="Artist - Song"]');
@@ -765,7 +775,7 @@ try {
       await page.click('.modes button:'+mode+'-child');
       await page.waitForFunction(()=>document.querySelectorAll('.bars button').length===48);
       assert(await page.$eval('.bars', e=>e.classList.contains('horizontal')
-        ? e.scrollHeight>e.clientHeight : e.scrollWidth>e.clientWidth));
+        ? e.scrollHeight<=e.clientHeight+1 && e.clientHeight>330 : e.scrollWidth>e.clientWidth));
       await page.$eval('.bars', e=>e.scrollTo(e.scrollWidth,e.scrollHeight));
       await page.click('.bars button:last-child');
       await page.waitForSelector('.selection');

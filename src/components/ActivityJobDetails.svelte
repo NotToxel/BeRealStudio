@@ -63,7 +63,7 @@
   {#if compact}
     <ul class="compact-facts" aria-label="Job summary">
       {#each facts as fact (fact.label)}
-        <li><span class="sr-only">{fact.label} </span>{fact.value}</li>
+        <li><span class="sr-only">{fact.label} </span><span class:metadata-chip={fact.label.endsWith('format')}>{fact.value}</span></li>
       {/each}
     </ul>
   {:else}
@@ -71,7 +71,7 @@
       {#each facts as fact (fact.label)}
         <div>
           <dt>{fact.label}</dt>
-          <dd>{fact.value}</dd>
+          <dd><span class:metadata-chip={fact.label.endsWith('format')}>{fact.value}</span></dd>
         </div>
       {/each}
     </dl>

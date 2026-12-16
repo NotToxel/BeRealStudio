@@ -377,14 +377,20 @@
                   rawJson={memory.rawJson}
                   debugInfo={memory.debugInfo}
                 />
-                {#if memory.social}<ReactionStack {memory}/>{/if}
               </div>
-              {#if memory.social?.comments.length && $memoryHeaderSettings.showInteractions}
-                <div class="thread">
-                  <button class="thread-link" on:click={() => details.set({memory, tab: 'comments'})}>
+              {#if memory.social && $memoryHeaderSettings.showInteractions && (memory.social.realmojis.length || memory.social.comments.length)}
+                <div class="interaction-row">
+                  <ReactionStack {memory}/>
+                  {#if memory.social.comments.length}
+                  <button type="button" class="thread-link btn btn-secondary btn-sm" on:click={() => details.set({memory, tab: 'comments'})}>
                     <MessageSquare size={16} fill="currentColor" aria-hidden="true" />
                     {#if memory.social.comments.length === 1}View comment{:else}View all {memory.social.comments.length} comments{/if}
                   </button>
+                  {/if}
+                </div>
+              {/if}
+              {#if memory.social?.comments.length && $memoryHeaderSettings.showInteractions}
+                <div class="thread">
                   {#each [...memory.social.comments].sort((a,b)=>Date.parse(a.postedAt)-Date.parse(b.postedAt)).slice(-3) as c}
                     <p>
                       <button class="author" title={c.username} on:click={() => {
@@ -708,11 +714,15 @@
   }
 
   .post-header-caption-wrap {
+    flex: none;
+    margin-block: -4px 2px;
+    overflow-wrap: anywhere;
     width: 100%;
     padding: 0 4px;
   }
 
   .post-header-caption-text {
+    margin: 0;
     font-size: 14px;
     font-weight: 500;
     color: #f4f4f5;
@@ -721,7 +731,8 @@
   }
 
   .thread { width: 100%; min-width: 0; padding-inline: 8px; font-size: 14px; line-height: 23px; text-align: left; }
-  .thread-link { display: flex; gap: 8px; align-items: center; color: #aaaab4; cursor: pointer; margin-bottom: 3px; }
+  .interaction-row { width: 100%; display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding-inline: 4px; }
+  .thread-link { margin-left: auto; min-height: 32px; gap: 7px; }
   .thread button:hover, .thread button:focus-visible { color: var(--text-main); }
   .thread p { display: flex; gap: 5px; margin: 0; }
   .thread p button { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; line-height: inherit; cursor: pointer; }

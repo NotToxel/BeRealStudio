@@ -20,7 +20,7 @@
   let state = $derived(states[status]);
 </script>
 
-<span class="activity-status" data-status={status}>
+<span class="activity-status metadata-chip" data-status={status}>
   <state.icon size={14} strokeWidth={1.8} aria-hidden="true" />
   {label ?? state.label}
 </span>

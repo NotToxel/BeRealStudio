@@ -27,7 +27,7 @@
       </button>
     {/if}
     {#if compact && s.music}<span title={s.music}>♫</span>{/if}
-    {#if s.comments.length}
+    {#if compact && s.comments.length}
       <button
         class="bubble"
         aria-label={s.comments.length === 1 ? "View comment" : "View all " + s.comments.length + " comments"}
@@ -49,6 +49,7 @@
     color: white;
     text-shadow: 0 1px 4px black;
   }
+  .stack:not(.compact) { position: static; }
   .compact {
     inset: auto 9px 36px;
     font-size: 12px;

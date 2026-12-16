@@ -202,15 +202,15 @@
     <div class="menu-divider"></div>
 
     {#if memory && !isMemoryVideo(memory)}
-      <button type="button" class="menu-item" on:click={() => { closeContextMenu(); openOrientationEditor(memory); }}><RotateCw size={13} /><span>Edit…</span></button>
+      <button type="button" class="menu-item" on:click={() => { closeContextMenu(); openOrientationEditor(memory); }}><RotateCw size={16} /><span>Edit…</span></button>
     {/if}
     <!-- Selection Action -->
     <button type="button" class="menu-item" on:click={handleToggleSelection}>
       {#if isSelected}
-        <SquareCheck size={13} class="menu-item-icon text-amber-400" />
+        <SquareCheck size={16} class="menu-item-icon text-amber-400" />
         <span>Deselect photo</span>
       {:else}
-        <Square size={13} class="menu-item-icon text-muted" />
+        <Square size={16} class="menu-item-icon text-muted" />
         <span>Select photo</span>
       {/if}
     </button>
@@ -219,15 +219,15 @@
       <div class="menu-divider"></div>
       <div class="menu-section-label">BATCH SELECTION ({$selectedCount})</div>
       <button type="button" class="menu-item" on:click={handleOpenBatchExport}>
-        <Download size={13} class="menu-item-icon text-amber-400" />
+        <Download size={16} class="menu-item-icon text-amber-400" />
         <span>Export selection ({$selectedCount})…</span>
       </button>
       <button type="button" class="menu-item" on:click={handleOpenBatchTimezone}>
-        <Globe size={13} class="menu-item-icon text-sky-400" />
+        <Globe size={16} class="menu-item-icon text-sky-400" />
         <span>Set time zone ({$selectedCount})…</span>
       </button>
       <button type="button" class="menu-item" on:click={handleClearSelection}>
-        <X size={13} class="menu-item-icon text-rose-400" />
+        <X size={16} class="menu-item-icon text-rose-400" />
         <span>Clear selection</span>
       </button>
     {/if}
@@ -236,19 +236,19 @@
 
     <!-- Quick View -->
     <button type="button" class="menu-item" on:click={handleOpenFeed}>
-      <Eye size={13} class="menu-item-icon text-sky-400" />
+      <Eye size={16} class="menu-item-icon text-sky-400" />
       <span>View in feed</span>
     </button>
 
     <!-- Reveal in File Explorer -->
     <button type="button" class="menu-item" on:click={handleOpenExplorer}>
-      <FolderOpen size={13} class="menu-item-icon text-amber-400" />
+      <FolderOpen size={16} class="menu-item-icon text-amber-400" />
       <span>Show in folder</span>
     </button>
 
     <!-- Custom Export Dialog -->
     <button type="button" class="menu-item" on:click={handleOpenExportDialog}>
-      <SlidersHorizontal size={13} class="menu-item-icon text-sky-400" />
+      <SlidersHorizontal size={16} class="menu-item-icon text-sky-400" />
       <span>Export options…</span>
     </button>
 
@@ -263,7 +263,7 @@
       disabled={isExporting || !memory.secondaryPath}
       on:click={() => handleExport('combined_pip')}
     >
-      <Layers size={13} class="menu-item-icon text-yellow-400" />
+      <Layers size={16} class="menu-item-icon text-yellow-400" />
       <span>Save picture in picture</span>
     </button>
 
@@ -273,7 +273,7 @@
       disabled={isExporting || !memory.secondaryPath}
       on:click={() => handleExport('combined_sidebyside')}
     >
-      <Download size={13} class="menu-item-icon text-emerald-400" />
+      <Download size={16} class="menu-item-icon text-emerald-400" />
       <span>Save side by side</span>
     </button>
 
@@ -283,7 +283,7 @@
       disabled={isExporting || !memory.primaryPath}
       on:click={() => handleExport('primary_only')}
     >
-      <Camera size={13} class="menu-item-icon text-sky-400" />
+      <Camera size={16} class="menu-item-icon text-sky-400" />
       <span>Save main camera only</span>
     </button>
 
@@ -294,7 +294,7 @@
         disabled={isExporting}
         on:click={() => handleExport('secondary_only')}
       >
-        <User size={13} class="menu-item-icon text-violet-400" />
+        <User size={16} class="menu-item-icon text-violet-400" />
         <span>Save selfie camera only</span>
       </button>
     {/if}
@@ -306,7 +306,7 @@
         disabled={isExporting}
         on:click={() => handleExport('bts_only')}
       >
-        <Film size={13} class="menu-item-icon text-amber-400" />
+        <Film size={16} class="menu-item-icon text-amber-400" />
         <span>Save BTS video (.mp4)</span>
       </button>
 
@@ -316,7 +316,7 @@
         disabled={isExporting}
         on:click={() => handleExport('motion_photo')}
       >
-        <Sparkles size={13} class="menu-item-icon text-emerald-400" />
+        <Sparkles size={16} class="menu-item-icon text-emerald-400" />
         <span>Save Motion Photo (Android)</span>
       </button>
 
@@ -326,7 +326,7 @@
         disabled={isExporting}
         on:click={() => handleExport('apple_live_photo')}
       >
-        <Sparkles size={13} class="menu-item-icon text-sky-400" />
+        <Sparkles size={16} class="menu-item-icon text-sky-400" />
         <span>Save Apple Live Photo (iOS)</span>
       </button>
       <button
@@ -335,7 +335,7 @@
         disabled={isExporting}
         on:click={() => handleExport('apple_live_photo_pvt')}
       >
-        <Sparkles size={13} class="menu-item-icon text-sky-400" />
+        <Sparkles size={16} class="menu-item-icon text-sky-400" />
         <span>Save Apple Live Photo package (.pvt)</span>
       </button>
     {/if}
@@ -351,7 +351,7 @@
         class="menu-item"
         on:click={() => handleCopy(memory?.social?.music?.trim() || '', 'song')}
       >
-        <Copy size={13} class="menu-item-icon" />
+        <Copy size={16} class="menu-item-icon" />
         <span>Copy song</span>
       </button>
     {/if}
@@ -362,7 +362,7 @@
         class="menu-item"
         on:click={() => handleCopy(memory?.caption || '', 'caption')}
       >
-        <Copy size={13} class="menu-item-icon" />
+        <Copy size={16} class="menu-item-icon" />
         <span>Copy caption</span>
       </button>
     {/if}
@@ -372,7 +372,7 @@
       class="menu-item"
       on:click={() => handleCopy(`${memory?.dateFormatted} ${memory?.timeFormatted}`, 'date & time')}
     >
-      <Copy size={13} class="menu-item-icon" />
+      <Copy size={16} class="menu-item-icon" />
       <span>Copy date and time</span>
     </button>
 
@@ -382,7 +382,7 @@
         class="menu-item"
         on:click={() => handleCopy(`${memory?.location?.latitude}, ${memory?.location?.longitude}`, 'GPS coordinates')}
       >
-        <Copy size={13} class="menu-item-icon" />
+        <Copy size={16} class="menu-item-icon" />
         <span>Copy GPS coordinates</span>
       </button>
     {/if}
@@ -454,16 +454,16 @@
   .custom-context-menu {
     position: fixed;
     box-sizing: border-box;
-    width: 224px;
+    width: 256px;
     max-width: calc(100vw - 16px);
     max-height: calc(100vh - 16px);
     overflow: auto;
     overscroll-behavior: contain;
-    background: rgba(14, 14, 20, 0.95);
+    background: var(--bg-card-subtle);
     backdrop-filter: blur(24px);
     border: 1px solid var(--border-medium);
-    border-radius: var(--radius-md);
-    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.85);
+    border-radius: var(--radius-lg);
+    box-shadow: 0 12px 32px #0009;
     padding: 6px;
     z-index: 1000;
     display: flex;
@@ -505,7 +505,7 @@
 
   .menu-section-label {
     font-size: var(--type-caption);
-    font-weight: 800;
+    font-weight: 600;
     color: var(--text-muted);
     letter-spacing: 0.08em;
     padding: 4px 8px 2px 8px;
@@ -522,7 +522,8 @@
     align-items: center;
     gap: 9px;
     width: 100%;
-    padding: 6.5px 8px;
+    min-height: 30px;
+    padding: 6px 8px;
     background: transparent;
     border: none;
     border-radius: var(--radius-sm);
@@ -534,8 +535,11 @@
     transition: all 0.12s ease;
   }
 
-  .menu-item:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.08);
+  .menu-item :global(svg) { flex: none; opacity: .85; }
+  .menu-item :global(.lucide-rotate-cw) { color: var(--status-info); }
+  .menu-item :global(.lucide-download) { color: var(--status-success); }
+  .menu-item:focus-visible, .menu-item:hover:not(:disabled) {
+    background: var(--border-subtle);
     color: #ffffff;
   }
 

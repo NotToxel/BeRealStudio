@@ -826,7 +826,7 @@
                   {/if}
 
                   {#if $memoryHeaderSettings.showRetakesInCalendar && (primaryPost.retakeCounter ?? 0) > 0}
-                    <div class="cal-hover-loc-row"><RotateCcw size={12}/> {primaryPost.retakeCounter} {primaryPost.retakeCounter === 1 ? 'retake' : 'retakes'}</div>
+                    <div class="retake-chip"><RotateCcw size={13}/> {primaryPost.retakeCounter} {primaryPost.retakeCounter === 1 ? 'retake' : 'retakes'}</div>
                   {/if}
                   {#if primaryPost.location && $memoryHeaderSettings.showLocation}
                     <button class="cal-hover-loc-row map-link" title="Show on map"
@@ -958,7 +958,7 @@
             ><Clock size={13} aria-hidden="true" /> {previewMemory.lateDuration || 'Late'}</li>
           {/if}
           {#if $memoryHeaderSettings.showRetakesInCalendar && (previewMemory.retakeCounter ?? 0) > 0}
-            <li class="memory-tag"><RotateCcw size={13} aria-hidden="true" /> {previewMemory.retakeCounter} {previewMemory.retakeCounter === 1 ? 'retake' : 'retakes'}</li>
+            <li class="retake-chip"><RotateCcw size={13} aria-hidden="true" /> {previewMemory.retakeCounter} {previewMemory.retakeCounter === 1 ? 'retake' : 'retakes'}</li>
           {/if}
           {#if previewMemory.btsPath}<li class="memory-tag tag-media"><Film size={13} aria-hidden="true" /> Behind-the-scenes clip</li>{/if}
           {#if previewMemory.isVideo}<li class="memory-tag tag-media"><Film size={13} aria-hidden="true" /> Video</li>{/if}

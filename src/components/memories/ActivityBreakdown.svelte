@@ -19,6 +19,7 @@
   ];
   const weekdays = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
   const hours = Array.from({length:24}, (_,i) => String(i).padStart(2,'0') + ':00');
+  const monthNames = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
   let horizontal = true;
   let postLimit = 12;
   $: selectedIndex = group === 'post' && bucket ? groups.findIndex(([key]) => key === bucket) : -1;
@@ -104,11 +105,15 @@
     </div>
     <div class="bars" class:horizontal bind:this={rail} on:wheel|nonpassive={wheel}
       style:--column={zoom*.78+'px'} style:--height={zoom*.36+'px'}>
-      {#each months as item}
-        <button disabled={!item.count} title={item.key+' · '+count(item.count,'interaction')} aria-pressed={bucket===item.key} on:click={() => choose(item.key)}>
+      {#each months as item, i}
+        {@const year = item.key.slice(0,4)}
+        {@const month = monthNames[Number(item.key.slice(5))-1]}
+        {@const startYear = !i || item.key.endsWith('-01')}
+        <button class:year-start={startYear && !horizontal} disabled={!item.count} title={item.key+' · '+count(item.count,'interaction')} aria-pressed={bucket===item.key} on:click={() => choose(item.key)}>
+          {#if !horizontal && startYear}<b>{year}</b>{/if}
           <strong>{item.count.toLocaleString()}</strong>
           <i style:--rate={item.count/max}></i>
-          <span>{item.key}</span>
+          <span>{month}{horizontal ? ' ' + year : ''}</span>
         </button>
       {/each}
     </div>
@@ -223,14 +228,19 @@
   .strip .more { align-self:center; flex:none; }
   .bars { display:flex; background:var(--bg-input); border-radius:var(--radius-md); padding:10px; }
   .bars button { display:flex; flex:1 0 var(--column); padding:6px 0; min-width:0; flex-direction:column; justify-content:flex-end; align-items:center; gap:8px; font-size:12px; border:none; border-radius:0; background:transparent; }
-  .bars:not(.horizontal) { min-height:224px; }
-  .bars i { width:calc(100% - 2px); height:calc(145px * var(--rate)); background:#82d1fc; border-radius:3px 3px 0 0; }
+  .bars:not(.horizontal) { min-height:250px; }
+  .bars:not(.horizontal) button { position:relative; background-image:repeating-linear-gradient(to top, #ffffff14 0 1px, transparent 1px 36.25px); background-size:100% 146px; background-position:center bottom 32px; background-repeat:no-repeat; }
+  .bars button.year-start { border-left:1px solid var(--border-medium); }
+  .bars button b { position:absolute; top:0; left:8px; color:var(--text-secondary); font-size:12px; }
+  .bars button:disabled { opacity:.38; }
+  .bars strong { font-variant-numeric:tabular-nums; }
+  .bars i { width:64%; height:calc(145px * var(--rate)); background:#82d1fc; border-radius:3px 3px 0 0; }
   .bars button:enabled i { min-height:3px; }
-  .horizontal { display:grid; max-height:330px; grid-auto-rows:var(--height); }
-  .horizontal button { display:grid; grid-template-columns:68px 1fr 52px; grid-template-areas:'label bar count'; padding:1px 6px; }
-  .horizontal span { grid-area:label; }
+  .horizontal { display:grid; grid-auto-rows:max(34px,var(--height)); row-gap:4px; }
+  .horizontal button { display:grid; grid-template-columns:clamp(80px,14%,108px) minmax(0,1fr) minmax(7ch,auto); grid-template-areas:'label bar count'; padding:5px 8px; }
+  .horizontal span { text-align:left; white-space:nowrap; grid-area:label; }
   .horizontal strong { grid-area:count; text-align:right; }
-  .horizontal i { grid-area:bar; width:calc(100% * var(--rate)); height:86%; border-radius:0 3px 3px 0; }
+  .horizontal i { grid-area:bar; width:calc(100% * var(--rate)); height:52%; border-radius:0 3px 3px 0; }
   .horizontal button:enabled i { min-width:3px; }
   .bars button[aria-pressed=true] i { background:#ffe28d; }
   .ranking .stack { width:30%; }

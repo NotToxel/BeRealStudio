@@ -155,20 +155,20 @@
 >
   <!-- Top Bar -->
   <div class="top-nav">
-    <button type="button" class="back-home btn btn-ghost btn-sm" on:click={() => currentView.set('home')}>
+    <button type="button" class="back-home btn btn-secondary btn-sm" on:click={() => currentView.set('home')}>
       <ArrowLeft size={14} />
       <span>Back to Home</span>
     </button>
     <div class="header-titles">
       <h1 class="title-md font-bold">Activity history</h1>
-      <span class="badge badge-sky tabular-nums">
+      <span class="metadata-chip count">
         {$activityHistory.length} {$activityHistory.length === 1 ? 'entry' : 'entries'}
       </span>
     </div>
     {#if $activityHistory.length > 0}
       <button
         type="button"
-        class="clear-history btn btn-ghost btn-sm text-muted hover:text-red-400"
+        class="clear-history btn btn-sm"
         on:click={() => (showClearConfirm = true)}
         title="Clear all activity history"
       >
@@ -238,12 +238,12 @@
                     <span class="job-title font-bold text-white">{job.title}</span>
                     <ActivityStatus status="running" label={processingStageLabel(job.stage)} />
                     {#if job.memoriesCount}
-                      <span class="badge badge-yellow tabular-nums text-xs">
+                      <span class="metadata-chip memories">
                         <Camera size={11} /> {job.memoriesCount} Memories
                       </span>
                     {/if}
                     {#if job.dateRange}
-                      <span class="badge badge-neutral tabular-nums text-xs">
+                      <span class="metadata-chip">
                         <Calendar size={11} /> {job.dateRange}
                       </span>
                     {/if}
@@ -327,7 +327,7 @@
               <div class="job-logs-console" transition:slide={{ duration: 220 }}>
                 <div class="logs-console-head">
                   <span class="logs-console-title tabular-nums text-xs text-muted">Live events</span>
-                  <span class="badge badge-dark tabular-nums text-xs">{job.logs.length} events</span>
+                  <span class="metadata-chip">{job.logs.length} events</span>
                 </div>
                 <div class="logs-scroll-area">
                   {#if job.logs.length === 0}
@@ -469,6 +469,7 @@
     </div>
   {:else if $activityHistory.length > 0}
     <div class="history-list">
+      {#if runningJobs.length || recentJobs.length || $isProcessing}
       <div class="section-header">
         <div class="section-header-left">
           <History size={16} class="text-secondary" />
@@ -476,6 +477,7 @@
         </div>
       </div>
 
+      {/if}
       {#each $activityHistory as item (item.id)}
         <div class="activity-card card">
           <div class="activity-head">
@@ -493,14 +495,14 @@
               </div>
               <div class="type-titles">
                 <div class="flex items-center gap-2 flex-wrap">
-                  <span class="activity-title font-semibold text-white">{item.title}</span>
+                  <span class="activity-title font-semibold text-white" title={item.title}>{item.title}</span>
                   {#if (item.type === 'archive' || item.type === 'morphe') && item.memoriesCount !== undefined}
-                    <span class="badge badge-yellow tabular-nums text-xs">
-                      <Camera size={11} /> {item.memoriesCount} {item.memoriesCount === 1 ? 'Memory' : 'Memories'}
+                    <span class="metadata-chip memories">
+                      <Camera size={11} /> {item.memoriesCount.toLocaleString()} {item.memoriesCount === 1 ? 'Memory' : 'Memories'}
                     </span>
                   {/if}
                   {#if item.dateRange && item.type !== 'toolkit' && item.type !== 'recapper'}
-                    <span class="badge badge-neutral tabular-nums text-xs">
+                    <span class="metadata-chip">
                       <Calendar size={11} /> {item.dateRange}
                     </span>
                   {/if}
@@ -606,6 +608,8 @@
 
 <style>
   .activity-view {
+    min-width: 0;
+    width: 100%;
     display: flex;
     flex-direction: column;
     max-width: 960px;
@@ -631,10 +635,14 @@
   .back-home {
     grid-column: 1 / -1;
     justify-self: start;
-    margin-inline-start: -8px;
+    border: 1px solid var(--border-medium);
   }
 
+  .clear-history:hover { background: rgba(244,63,94,.17); border-color: rgba(244,63,94,.38); }
   .clear-history {
+    color: #f7abb6;
+    border: 1px solid rgba(244,63,94,.23);
+    background: rgba(244,63,94,.09);
     grid-column: 2;
     grid-row: 2;
   }
@@ -646,6 +654,7 @@
     gap: 10px;
   }
 
+  .activity-content { grid-template-columns: minmax(0, 1fr); }
   .activity-content,
   .task-column {
     display: grid;
@@ -699,12 +708,14 @@
   }
 
   .history-list {
+    min-width: 0;
     display: flex;
     flex-direction: column;
     gap: 14px;
   }
 
   .activity-card {
+    min-width: 0;
     display: flex;
     flex-direction: column;
     gap: 12px;
@@ -717,11 +728,11 @@
   .activity-head {
     display: flex;
     justify-content: space-between;
-    align-items: center;
-    flex-wrap: wrap;
+    align-items: flex-start;
     gap: 10px;
   }
 
+  .type-group, .type-titles { min-width: 0; flex: 1; }
   .type-group {
     display: flex;
     align-items: center;
@@ -757,10 +768,12 @@
   }
 
   .activity-title {
+    min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     font-size: var(--type-control);
   }
 
   .time-row {
+    flex-wrap: wrap;
     display: flex;
     align-items: center;
     gap: 5px;
@@ -772,6 +785,7 @@
   }
 
   .head-right {
+    flex: none;
     display: flex;
     align-items: center;
     gap: 8px;

@@ -9,6 +9,7 @@
   async function follow(event: MouseEvent) {
     if (!isTauri()) return;
     event.preventDefault();
+    event.stopPropagation();
     failed = false;
     try {
       await openUrl(href);
@@ -18,7 +19,7 @@
   }
 </script>
 
-<a {href} target="_blank" rel="noopener noreferrer" on:click={follow}>
+<a {href} target={isTauri() ? undefined : '_blank'} rel="noopener noreferrer" on:click={follow}>
   {label}<ExternalLink size={13} aria-hidden="true" />
 </a>
 {#if failed}<small role="alert">Couldn’t open your browser. Copy the link to open it manually.</small>{/if}
