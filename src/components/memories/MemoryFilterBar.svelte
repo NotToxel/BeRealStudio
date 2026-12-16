@@ -33,6 +33,9 @@
   import Globe from 'lucide-svelte/icons/globe';
   import Building from 'lucide-svelte/icons/building';
   import { weekdays } from '$lib/memorySearch';
+  import Star from 'lucide-svelte/icons/star';
+  import Plus from 'lucide-svelte/icons/plus';
+  import CalendarDays from 'lucide-svelte/icons/calendar-days';
   import Clock from 'lucide-svelte/icons/clock';
   import Calendar from 'lucide-svelte/icons/calendar';
   import PhotoContentSearch from './PhotoContentSearch.svelte';
@@ -126,12 +129,20 @@
       menu.style.bottom = flip ? 'calc(100% + 4px)' : 'auto';
       menu.style.maxHeight = Math.min(520, flip ? above : below) + 'px';
     }
+    function dismiss(event: KeyboardEvent) {
+      if (event.key !== 'Escape') return;
+      event.stopPropagation();
+      event.preventDefault();
+      menu.parentElement?.querySelector<HTMLButtonElement>('.custom-select-trigger, .filter-chip')?.focus({ preventScroll: true });
+      closeDropdowns();
+    }
+    window.addEventListener('keydown', dismiss, true);
     const observer = new ResizeObserver(fit);
     observer.observe(menu.parentElement!);
     fit();
     menu.querySelector('input')?.focus({ preventScroll: true });
     window.addEventListener('resize', fit);
-    return { destroy: () => { observer.disconnect(); window.removeEventListener('resize', fit); } };
+    return { destroy: () => { observer.disconnect(); window.removeEventListener('keydown', dismiss, true); window.removeEventListener('resize', fit); } };
   }
 
   function toggleDropdown(name: Dropdown, e?: MouseEvent) {
@@ -244,6 +255,10 @@
       {/each}
     </div>
   </div>
+{/snippet}
+
+{#snippet mark(checked: boolean)}
+  <span class="choice-mark" aria-hidden="true">{#if checked}<Check size={12}/>{/if}</span>
 {/snippet}
 
 <div class="filter-bar-container" bind:this={filterBar}>
@@ -717,9 +732,11 @@
                   type="button"
                   class="popover-item"
                   class:active={values($explorerFilter.selectedCountry).includes(country)}
+                  aria-pressed={values($explorerFilter.selectedCountry).includes(country)}
                   on:click={() => selectCountry(country)}
                 >
                   <div class="popover-item-left">
+                    {@render mark(values($explorerFilter.selectedCountry).includes(country))}
                     <CountryFlag {country} size="sm" />
                     <span class="popover-item-title">{country}</span>
                   </div>
@@ -785,9 +802,11 @@
                       type="button"
                       class="popover-item sub-item"
                       class:active={values($explorerFilter.selectedCity).includes(cityItem.name)}
+                  aria-pressed={values($explorerFilter.selectedCity).includes(cityItem.name)}
                       on:click={() => selectCity(cityItem.name)}
                     >
                       <div class="popover-item-left">
+                    {@render mark(values($explorerFilter.selectedCity).includes(cityItem.name))}
                         <span class="popover-item-title">{cityItem.name}</span>
                       </div>
                       <span class="item-count-badge">{cityItem.count}</span>
@@ -845,9 +864,14 @@
                   type="button"
                   class="popover-item"
                   class:active={values($explorerFilter.selectedSuburb).includes(suburb)}
+                  aria-pressed={values($explorerFilter.selectedSuburb).includes(suburb)}
                   on:click={() => selectSuburb(suburb)}
                 >
-                  <span class="popover-item-title">{suburb}</span>
+                  <div class="popover-item-left">
+                    {@render mark(values($explorerFilter.selectedSuburb).includes(suburb))}
+                    <svelte:component this={MapPin} size={13} opacity={0.75}/>
+                    <span class="popover-item-title">{suburb}</span>
+                  </div>
                   <span class="item-count-badge">{cnt}</span>
                 </button>
               {:else}
@@ -898,9 +922,14 @@
                   type="button"
                   class="popover-item"
                   class:active={values($explorerFilter.selectedYear).includes(yr)}
+                  aria-pressed={values($explorerFilter.selectedYear).includes(yr)}
                   on:click={() => selectYear(yr)}
                 >
-                  <span class="popover-item-title">{yr}</span>
+                  <div class="popover-item-left">
+                    {@render mark(values($explorerFilter.selectedYear).includes(yr))}
+                    <svelte:component this={Calendar} size={13} opacity={0.75}/>
+                    <span class="popover-item-title">{yr}</span>
+                  </div>
                   <span class="item-count-badge">{cnt}</span>
                 </button>
               {:else}
@@ -960,9 +989,14 @@
                   type="button"
                   class="popover-item"
                   class:active={values($explorerFilter.selectedMonth).includes(mo)}
+                  aria-pressed={values($explorerFilter.selectedMonth).includes(mo)}
                   on:click={() => selectMonth(mo)}
                 >
-                  <span class="popover-item-title">{mName} {y}</span>
+                  <div class="popover-item-left">
+                    {@render mark(values($explorerFilter.selectedMonth).includes(mo))}
+                    <svelte:component this={CalendarDays} size={13} opacity={0.75}/>
+                    <span class="popover-item-title">{mName} {y}</span>
+                  </div>
                   <span class="item-count-badge">{cnt}</span>
                 </button>
               {:else}
@@ -992,7 +1026,11 @@
               <div class="popover-divider"></div>
               {#each facet.options.filter(option => counts[facet.counts].has(option) || selected.includes(option)) as option}
                 <button type="button" class="popover-item" class:active={selected.includes(option)} aria-pressed={selected.includes(option)} on:click={() => selectTime(facet.key, option)}>
-                  <span class="popover-item-title">{facet.format(option)}</span>
+                  <div class="popover-item-left">
+                    {@render mark(selected.includes(option))}
+                    <svelte:component this={facet.key === 'selectedHour' ? Clock : CalendarDays} size={13} opacity={0.75}/>
+                    <span class="popover-item-title">{facet.format(option)}</span>
+                  </div>
                   <span class="item-count-badge">{counts[facet.counts].get(option) ?? 0}</span>
                 </button>
               {:else}<span class="no-options">No matches</span>{/each}
@@ -1030,9 +1068,12 @@
                           closeDropdowns();
                         } else choose(group.key, value);
                       }}>
-                      <span class="choice-mark">{#if selected.includes(value)}<Check size={12}/>{/if}</span>
-                      {#if group.key === 'audience'}<ActivityIcon {label} />{/if}
-                      <span class="popover-item-title">{label}</span>
+                      <div class="popover-item-left">
+                        {@render mark(selected.includes(value))}
+                        {#if group.key === 'audience'}<ActivityIcon {label} />
+                        {:else if group.key === 'post'}<svelte:component this={value === 'main' ? Star : Plus} size={13} opacity={0.75}/>{/if}
+                        <span class="popover-item-title">{label}</span>
+                      </div>
                       <span class="item-count-badge">{socialCounts.get(value) ?? 0}</span>
                     </button>
                   {:else}
@@ -1096,7 +1137,7 @@
   .search-input {
     min-width: 0;
     width: 100%;
-    height: 36px;
+    height: 40px;
     padding: 0 34px 0 34px;
     background: var(--bg-input);
     border: 1px solid var(--border-medium);
@@ -1150,8 +1191,9 @@
     gap: 5px;
     padding: 5px 10px;
     background: #181822;
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-full);
+    height: 40px;
+    border: 1px solid var(--border-medium);
+    border-radius: var(--radius-sm);
     color: var(--text-secondary);
     font-size: var(--type-support);
     font-weight: 500;
@@ -1212,19 +1254,20 @@
     margin: 0 2px;
   }
 
-  .chip-count-badge {
+  .chip-count-badge, .item-count-badge, .group-total-badge, .item-count {
+    flex: none;
     font-size: var(--type-caption);
-    font-weight: 700;
-    padding: 1px 5px;
+    font-weight: 500;
+    padding: 1px 6px;
     border-radius: var(--radius-full);
-    background: rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.065);
     color: var(--text-muted);
     font-variant-numeric: tabular-nums;
   }
-
-  .filter-chip.active .chip-count-badge {
-    background: rgba(255, 255, 255, 0.2);
-    color: inherit;
+  .filter-chip.active .chip-count-badge, .popover-item.active[aria-pressed] .item-count-badge,
+  .popover-item.selected .item-count, .city-group:has(.sub-item.active) .group-total-badge {
+    background: rgba(56, 189, 248, 0.13);
+    color: #a3ddff;
   }
 
   .reset-chip {
@@ -1501,7 +1544,9 @@
     padding-left: 18px;
   }
 
+  .popover-item-left :global(svg) { flex-shrink: 0; }
   .popover-item-left {
+    min-width: 0;
     display: flex;
     align-items: center;
     gap: 6px;
@@ -1516,17 +1561,7 @@
     text-overflow: ellipsis;
   }
 
-  .item-count-badge {
-    flex: none;
-    margin-left: auto;
-    font-variant-numeric: tabular-nums;
-    font-size: var(--type-caption);
-    font-weight: 600;
-    color: var(--text-muted);
-    background: rgba(255, 255, 255, 0.06);
-    padding: 1px 6px;
-    border-radius: var(--radius-full);
-  }
+  .item-count-badge { margin-left: auto; }
 
   .city-group { display:flex; flex-direction:column; gap:2px; }
   .popover-group-header {
@@ -1666,20 +1701,6 @@
     white-space: nowrap;
   }
 
-  .item-count {
-    font-size: 10px;
-    font-variant-numeric: tabular-nums;
-    color: var(--text-muted);
-    background: rgba(255, 255, 255, 0.06);
-    padding: 1px 5px;
-    border-radius: 10px;
-    font-weight: 600;
-  }
-
-  .popover-item.selected .item-count {
-    color: #ffe600;
-    background: rgba(255, 230, 0, 0.2);
-  }
   .popover-item.multi-option { justify-content: flex-start; padding-block: 8px; }
   .choice-mark {
     display: grid;

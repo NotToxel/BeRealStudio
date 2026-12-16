@@ -734,7 +734,7 @@
     display: inline-flex;
   }
 
-  .header-right > .btn, .archive-info-badge { min-height: 34px; white-space: nowrap; }
+  .header-right > .btn, .archive-info-badge { height: 40px; border: 1px solid var(--border-medium); border-radius: var(--radius-sm); white-space: nowrap; }
   .archive-info-badge.is-active { border-color: var(--border-focus); }
   .archive-dropdown-menu > :global(*) { flex-shrink: 0; }
   :global(.chevron-icon) {
