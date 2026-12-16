@@ -2,10 +2,7 @@
 //! clockwise turn, relative to pixels after EXIF normalization (never raw pixels).
 use anyhow::{bail, Context, Result};
 use image::DynamicImage;
-use ort::{
-    session::{builder::GraphOptimizationLevel, Session},
-    value::Tensor,
-};
+use ort::{session::Session, value::Tensor};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -68,7 +65,8 @@ struct CachedPrediction {
     result: ContentOrientation,
 }
 pub struct OrientationDetector {
-    model: Mutex<Session>,
+    model: Mutex<(Session, bool)>,
+    path: PathBuf,
     cache: HashMap<PathBuf, CachedPrediction>,
 }
 
@@ -79,12 +77,9 @@ impl OrientationDetector {
         // intra-op parallelism so scanning leaves CPU capacity for the editor.
         let threads = std::thread::available_parallelism()
             .map_or(2, |n| n.get().saturating_sub(1).clamp(1, 4));
-        let model = Session::builder()?
-            .with_optimization_level(GraphOptimizationLevel::Level3)?
-            .with_intra_threads(threads)?
-            .with_intra_op_spinning(false)?
-            .commit_from_file(path)?;
+        let model = crate::ort_session::load(path, Some(path), threads)?;
         Ok(Self {
+            path: path.into(),
             model: Mutex::new(model),
             cache: HashMap::new(),
         })
@@ -118,27 +113,46 @@ impl OrientationDetector {
     }
 
     pub fn predict_thumbnail(&self, thumbnail: image::RgbImage) -> Result<ContentOrientation> {
-        let (input, detail) = preprocess_thumbnail(&thumbnail);
-        if !detail {
-            return Ok(ContentOrientation {
-                rotation: 0,
-                score: 0.0,
-                confident: false,
-                candidate: false,
-                reason: Some("Not enough visual detail to infer orientation".into()),
-                model_version: MODEL_VERSION.into(),
-            });
+        Ok(self.batch(vec![thumbnail])?.remove(0))
+    }
+
+    fn batch(&self, thumbnails: Vec<image::RgbImage>) -> Result<Vec<ContentOrientation>> {
+        let mut inputs = Vec::new();
+        let mut detail = Vec::new();
+        for image in &thumbnails {
+            let (input, valid) = preprocess_thumbnail(image);
+            if valid {
+                inputs.extend(input);
+            }
+            detail.push(valid);
         }
-        let mut prediction = self.classify(input)?;
-        // Require the suggested correction to actually look upright on a second
-        // pass. This catches direction/180-degree ambiguity before bulk applying.
-        if prediction.confident && prediction.rotation != 0 {
-            // Rotate the already-resized thumbnail, rather than allocating,
-            // rotating and resampling the full-resolution source a second time.
-            let corrected =
-                rotate(DynamicImage::ImageRgb8(thumbnail), prediction.rotation)?.to_rgb8();
-            let (input, _) = preprocess_thumbnail(&corrected);
-            let checked = self.classify(input)?;
+        let mut raw = self.classify(inputs)?.into_iter();
+        let mut predictions = Vec::new();
+        let mut checks = Vec::new();
+        let mut indices = Vec::new();
+        for (i, (thumbnail, valid)) in thumbnails.into_iter().zip(detail).enumerate() {
+            let prediction = if valid {
+                raw.next().context("Missing prediction")?
+            } else {
+                ContentOrientation {
+                    rotation: 0,
+                    score: 0.,
+                    confident: false,
+                    candidate: false,
+                    reason: Some("Not enough visual detail to infer orientation".into()),
+                    model_version: MODEL_VERSION.into(),
+                }
+            };
+            if prediction.confident && prediction.rotation != 0 {
+                let corrected =
+                    rotate(DynamicImage::ImageRgb8(thumbnail), prediction.rotation)?.to_rgb8();
+                checks.extend(preprocess_thumbnail(&corrected).0);
+                indices.push(i);
+            }
+            predictions.push(prediction);
+        }
+        for (i, checked) in indices.into_iter().zip(self.classify(checks)?) {
+            let prediction = &mut predictions[i];
             // A half turn preserves the horizon. Require strong evidence in
             // both directions, and report the weaker of the two scores.
             let minimum = if prediction.rotation == 180 {
@@ -154,18 +168,33 @@ impl OrientationDetector {
                 prediction.reason = Some("Rotation check is uncertain; review manually".into());
             }
         }
-        Ok(prediction)
+        Ok(predictions)
     }
 
-    fn classify(&self, input: Vec<f32>) -> Result<ContentOrientation> {
-        let tensor = Tensor::from_array(([1usize, 3, INPUT_SIZE, INPUT_SIZE], input))?;
+    fn classify(&self, input: Vec<f32>) -> Result<Vec<ContentOrientation>> {
+        if input.is_empty() {
+            return Ok(vec![]);
+        }
+        let n = input.len() / (3 * INPUT_SIZE * INPUT_SIZE);
+        let run = |session: &mut Session| -> Result<Vec<ContentOrientation>> {
+            let tensor = Tensor::from_array(([n, 3, INPUT_SIZE, INPUT_SIZE], input.clone()))?;
+            let outputs = session.run(ort::inputs![tensor])?;
+            let (_, values) = outputs[0].try_extract_tensor::<f32>()?;
+            anyhow::ensure!(values.len() == 4 * n, "Unexpected orientation batch shape");
+            values.chunks_exact(4).map(from_logits).collect()
+        };
         let mut session = self
             .model
             .lock()
             .map_err(|_| anyhow::anyhow!("Orientation session unavailable"))?;
-        let outputs = session.run(ort::inputs![tensor])?;
-        let (_, values) = outputs[0].try_extract_tensor::<f32>()?;
-        from_logits(values)
+        match run(&mut session.0) {
+            Err(e) if session.1 => {
+                log::warn!("DirectML inference failed: {e}");
+                *session = crate::ort_session::load(&self.path, None, 4)?;
+                run(&mut session.0)
+            }
+            result => result,
+        }
     }
 }
 
@@ -264,15 +293,15 @@ pub fn inspect_content(model_path: &Path, path: &Path) -> Result<ContentOrientat
     detector.as_mut().unwrap().1.inspect(path)
 }
 
-pub fn inspect_thumbnail(
+pub fn inspect_batch(
     model_path: &Path,
-    thumbnail: image::RgbImage,
-) -> Result<ContentOrientation> {
+    thumbnails: Vec<image::RgbImage>,
+) -> Result<Vec<ContentOrientation>> {
     let mut detector = DETECTOR
         .lock()
         .map_err(|_| anyhow::anyhow!("Orientation detector unavailable"))?;
     load_detector_if_needed(&mut detector, model_path)?;
-    detector.as_ref().unwrap().1.predict_thumbnail(thumbnail)
+    detector.as_ref().unwrap().1.batch(thumbnails)
 }
 
 fn load_detector_if_needed(

@@ -3,6 +3,7 @@ pub mod pipeline;
 pub mod recapper;
 pub mod state;
 mod job_output;
+mod ort_session;
 mod photo_search;
 
 use state::AppState;

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import WorkProgress from "./WorkProgress.svelte";
   import { slide } from "svelte/transition";
   import { prefersReducedMotion } from "svelte/motion";
   import { onDestroy, tick } from 'svelte';
@@ -222,7 +223,9 @@
               {:else if progress?.stage === 'indexing'}Indexing photos · {progress.completed.toLocaleString()} of {progress.total.toLocaleString()} memories{progress.device ? " · " + progress.device.toUpperCase() : ""}
               {:else}Preparing photo search…{/if}
             </p>
-            <progress max={progress?.total || 1} value={progress?.completed} aria-label="Photo search setup progress"></progress>
+            {#if progress}
+              <WorkProgress label="Photo search setup progress" stage={progress.stage} done={progress.completed} total={progress.total} unit={progress.stage === 'downloading' ? 'bytes left' : 'memories left'} />
+            {/if}
           </div>
           <button type="button" class="btn btn-secondary btn-sm" disabled={phase === 'pausing' || !setup}
             on:click={() => setup && pausePhotoSearch(setup.id)}>Pause</button>
@@ -238,7 +241,7 @@
         </p>
       {:else if phase === 'paused'}
         <p class="hint" role="status">
-          Progress saved.{#if indexed > 0} You can search {indexed.toLocaleString()} indexed memories while paused.{/if}
+          Progress saved. {#if progress?.stage === 'indexing'}{progress.total - progress.completed} memories left.{/if}{#if indexed > 0} You can search {indexed.toLocaleString()} indexed memories while paused.{/if}
         </p>
       {/if}
       {#if setup?.error || searchError}
@@ -281,18 +284,9 @@
   .status, .hint, .progress-label, .error { font-size: 0.75rem; }
   .status, .hint { color: var(--text-secondary); }
   .progress-label { color: var(--text-main); }
-  .index-progress > div { flex: 1 1 200px; max-width: 460px; }
-  progress {
-    display: block;
-    width: 100%;
-    height: 5px;
-    margin-top: 5px;
-    overflow: hidden;
-    border-radius: var(--radius-full);
-    accent-color: var(--status-info);
-  }
-  progress[value] { appearance: none; background: var(--border-medium); }
-  progress[value]::-webkit-progress-bar { background: var(--border-medium); }
-  progress[value]::-webkit-progress-value { background: var(--status-info); }
+  .index-progress { padding: 12px; background: var(--bg-card); border-radius: var(--radius-md); gap: 16px; }
+  .index-progress > div { flex: 1 1 260px; }
+  .content .btn { justify-self: start; align-self: center; justify-content: center; min-height: 36px; padding: 8px 14px; width: fit-content; }
+  .progress-label { font-size: 14px; line-height: 1.5; font-variant-numeric: tabular-nums; }
   .error { color: var(--status-error); }
 </style>

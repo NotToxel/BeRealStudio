@@ -59,17 +59,7 @@ pub const GPU_MODEL_FILE: ModelFile = ModelFile {
     hash: "35c4e0fb0aeee527dcde1693520b214a34424a786babd530f35366bad5844efd",
 };
 
-pub fn gpu_supported() -> bool {
-    #[cfg(target_os = "windows")]
-    {
-        use ort::execution_providers::{DirectMLExecutionProvider, ExecutionProvider};
-        DirectMLExecutionProvider::default()
-            .is_available()
-            .unwrap_or(false)
-    }
-    #[cfg(not(target_os = "windows"))]
-    false
-}
+pub use crate::ort_session::gpu_supported;
 
 impl ModelFile {
     pub fn url(&self) -> String {
@@ -165,44 +155,15 @@ pub struct VisionEncoder {
 impl VisionEncoder {
     pub fn load(dir: &Path, gpu_enabled: bool) -> Result<Self> {
         let model = dir.join(MODEL_FILES[2].name);
-        #[cfg(target_os = "windows")]
-        if gpu_enabled {
-            use ort::execution_providers::DirectMLExecutionProvider;
-            let accelerated = (|| {
-                Session::builder()?
-                    .with_optimization_level(GraphOptimizationLevel::Level3)?
-                    .with_memory_pattern(false)?
-                    .with_parallel_execution(false)?
-                    .with_intra_threads(4)?
-                    .with_intra_op_spinning(false)?
-                    .with_execution_providers([DirectMLExecutionProvider::default()
-                        .build()
-                        .error_on_failure()])?
-                    .commit_from_file(dir.join(GPU_MODEL_FILE.name))
-            })();
-            match accelerated {
-                Ok(session) => {
-                    return Ok(Self {
-                        session,
-                        model,
-                        gpu: true,
-                    })
-                }
-                Err(error) => log::info!("Photo indexing will use the CPU: {error}"),
-            }
-        }
-        let _ = gpu_enabled;
-        Ok(Self {
-            session: Self::cpu(&model)?,
-            model,
-            gpu: false,
-        })
-    }
-
-    fn cpu(model: &Path) -> Result<Session> {
+        let gpu_path = gpu_enabled.then(|| dir.join(GPU_MODEL_FILE.name));
         let threads = std::thread::available_parallelism()
             .map_or(2, |n| n.get().saturating_sub(2).clamp(1, 8));
-        load_session(model, threads)
+        let (session, gpu) = crate::ort_session::load(&model, gpu_path.as_deref(), threads)?;
+        Ok(Self {
+            session,
+            model,
+            gpu,
+        })
     }
 
     pub fn device(&self) -> &'static str {
@@ -217,7 +178,7 @@ impl VisionEncoder {
         match self.run(photos) {
             Err(error) if self.gpu => {
                 log::warn!("GPU photo indexing failed; retrying on the CPU: {error}");
-                self.session = Self::cpu(&self.model)?;
+                self.session = crate::ort_session::load(&self.model, None, 4)?.0;
                 self.gpu = false;
                 self.run(photos)
             }

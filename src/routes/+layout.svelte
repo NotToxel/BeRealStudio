@@ -50,7 +50,7 @@
   import ExportMemoryModal from '$components/memories/ExportMemoryModal.svelte';
   import MemoryFeedModal from '$components/memories/MemoryFeedModal.svelte';
   import MemorySelectionDock from '$components/memories/MemorySelectionDock.svelte';
-  import { orientationReviewOpen } from '$lib/photoEdits';
+  import { orientationReviewOpen, scanningArchive, activePhotoArchive } from '$lib/photoEdits';
 </script>
 
 <svelte:window on:contextmenu={(e) => e.preventDefault()} />
@@ -75,7 +75,7 @@
 <ExportMemoryModal />
 <MemoryFeedModal />
 {#if $experimentalMorpheImport}<OfflineImages/><ImportProgress/>{/if}
-{#if $orientationReviewOpen}
+{#if $orientationReviewOpen || $scanningArchive === $activePhotoArchive}
   {#await withDeadline(import('$components/memories/OrientationReview.svelte'), 15000, 'Orientation review did not load.')}
     <p class="orientation-status" role="status">Opening orientation review…</p>
   {:then view}

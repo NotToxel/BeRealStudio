@@ -358,7 +358,7 @@ fn build_index(
     index: &RwLock<ArchiveIndex>,
     gpu: bool,
 ) -> Result<IndexSummary> {
-    const BATCH: usize = 8;
+    const BATCH: usize = 16;
     let total = memories.len();
     let mut completed = 0;
     let mut indexed = 0;
@@ -376,7 +376,7 @@ fn build_index(
             return Err(error.into());
         }
     }
-    let mut cache = PhotoCache::open(cache_file, dir.join("index"))?;
+    let cache = Mutex::new(PhotoCache::open(cache_file, dir.join("index"))?);
     let mut known: HashMap<PathBuf, Option<usize>> = HashMap::new();
     let mut palettes = Vec::new();
     let mut vision = if gpu {
@@ -389,109 +389,130 @@ fn build_index(
     let decode = rayon::ThreadPoolBuilder::new()
         .num_threads(workers)
         .build()?;
-    let mut memories = memories.into_iter();
-    loop {
-        let group_size = if completed == 0 { 4 } else { BATCH };
-        let group: Vec<_> = memories.by_ref().take(group_size).collect();
-        if group.is_empty() || job.canceled.load(Ordering::Relaxed) {
-            break;
-        }
-        let mut fresh = Vec::new();
-        let mut uncached = Vec::new();
-        for path in group
-            .iter()
-            .flat_map(|memory| [&memory.primary_path, &memory.secondary_path])
-            .flatten()
-        {
-            if !still_photo(path) || known.contains_key(path) {
-                continue;
+    std::thread::scope(|scope| -> Result<()> {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let cache_ref = &cache;
+        let producer = scope.spawn(move || -> Result<()> {
+            let mut seen = std::collections::HashSet::new();
+            let mut memories = memories.into_iter();
+            loop {
+                let mut group = Vec::new();
+                let mut fresh = Vec::new();
+                let mut photos = Vec::new();
+                while photos.len() < BATCH && group.len() < 128 {
+                    if job.canceled.load(Ordering::Relaxed) {
+                        return Ok(());
+                    }
+                    let Some(memory) = memories.next() else {
+                        break;
+                    };
+                    for path in [&memory.primary_path, &memory.secondary_path]
+                        .into_iter()
+                        .flatten()
+                    {
+                        if !still_photo(path) || !seen.insert(path.clone()) {
+                            continue;
+                        }
+                        let Some(file) = PhotoFile::open(path.clone()) else {
+                            continue;
+                        };
+                        if let Some(features) = cache_ref.lock().unwrap().reuse(&file)? {
+                            fresh.push((path.clone(), features));
+                        } else {
+                            photos.push((path.clone(), file));
+                        }
+                    }
+                    group.push(memory);
+                }
+                if group.is_empty() {
+                    break;
+                }
+                let decoded: Vec<_> =
+                    decode.install(|| photos.par_iter().map(|(_, file)| file.prepare()).collect());
+                if tx.send((group, fresh, photos, decoded)).is_err() {
+                    break;
+                }
             }
-            known.insert(path.clone(), None);
-            let Some(file) = PhotoFile::open(path.clone()) else {
-                continue;
-            };
-            if let Some(features) = cache.reuse(&file)? {
-                fresh.push((path.clone(), features));
-            } else {
-                uncached.push((path, file));
-            }
-        }
-        for photos in uncached.chunks(if gpu { BATCH } else { 2 * BATCH }) {
+            Ok(())
+        });
+        for (group, mut fresh, photos, decoded) in &rx {
             if job.canceled.load(Ordering::Relaxed) {
                 break;
             }
-            let decoded: Vec<_> =
-                decode.install(|| photos.par_iter().map(|(_, file)| file.prepare()).collect());
             let inputs: Vec<_> = decoded.iter().flatten().collect();
-            if inputs.is_empty() {
-                continue;
-            }
-            if vision.is_none() {
-                vision = Some(VisionEncoder::load(dir, gpu)?);
-            }
-            let output = vision
-                .as_mut()
-                .expect("vision encoder loaded")
-                .encode(&inputs)?;
-            for (((path, file), _), features) in photos
-                .iter()
-                .zip(&decoded)
-                .filter(|(_, input)| input.is_some())
-                .zip(output)
-            {
-                if file.unchanged() {
-                    cache.append(file, &features)?;
-                    fresh.push(((*path).clone(), features));
+            if !inputs.is_empty() {
+                if vision.is_none() {
+                    vision = Some(VisionEncoder::load(dir, gpu)?);
                 }
-            }
-        }
-        cache.checkpoint()?;
-        if job.canceled.load(Ordering::Relaxed) {
-            break;
-        }
-        completed += group.len();
-        {
-            let mut data = index
-                .write()
-                .map_err(|_| anyhow::anyhow!("Photo index unavailable"))?;
-            for (path, features) in fresh {
-                known.insert(path, Some(data.views.len()));
-                data.views.push(features.embedding);
-                palettes.push(features.colors);
-            }
-            for memory in group {
-                let views = [memory.primary_path, memory.secondary_path]
-                    .map(|path| path.and_then(|path| known.get(&path).copied().flatten()));
-                if views == [None, None] {
-                    continue;
-                }
-                let mut colors = [0.; COLOR_COUNT];
-                for view in views.into_iter().flatten() {
-                    for (best, &score) in colors.iter_mut().zip(&palettes[view]) {
-                        *best = f32::max(*best, score);
+                let output = vision
+                    .as_mut()
+                    .expect("vision encoder loaded")
+                    .encode(&inputs)?;
+                for (((path, file), _), features) in photos
+                    .iter()
+                    .zip(&decoded)
+                    .filter(|(_, input)| input.is_some())
+                    .zip(output)
+                {
+                    if file.unchanged() {
+                        cache.lock().unwrap().append(file, &features)?;
+                        fresh.push(((*path).clone(), features));
                     }
                 }
-                data.memories.push(IndexedMemory {
-                    id: memory.id,
-                    views,
-                    colors,
-                });
             }
-            indexed = data.memories.len();
+            cache.lock().unwrap().checkpoint()?;
+            if job.canceled.load(Ordering::Relaxed) {
+                break;
+            }
+            let first_group = group.len();
+            completed += group.len();
+            {
+                let mut data = index
+                    .write()
+                    .map_err(|_| anyhow::anyhow!("Photo index unavailable"))?;
+                for (path, features) in fresh {
+                    known.insert(path, Some(data.views.len()));
+                    data.views.push(features.embedding);
+                    palettes.push(features.colors);
+                }
+                for memory in group {
+                    let views = [memory.primary_path, memory.secondary_path]
+                        .map(|path| path.and_then(|path| known.get(&path).copied().flatten()));
+                    if views == [None, None] {
+                        continue;
+                    }
+                    let mut colors = [0.; COLOR_COUNT];
+                    for view in views.into_iter().flatten() {
+                        for (best, &score) in colors.iter_mut().zip(&palettes[view]) {
+                            *best = f32::max(*best, score);
+                        }
+                    }
+                    data.memories.push(IndexedMemory {
+                        id: memory.id,
+                        views,
+                        colors,
+                    });
+                }
+                indexed = data.memories.len();
+            }
+            if completed == first_group
+                || completed == total
+                || last_progress.elapsed() >= Duration::from_millis(220)
+            {
+                let _ = progress.send(SearchProgress::Indexing {
+                    completed,
+                    total,
+                    indexed,
+                    device: vision.as_ref().map(VisionEncoder::device),
+                });
+                last_progress = Instant::now();
+            }
         }
-        if completed == group_size
-            || completed == total
-            || last_progress.elapsed() >= Duration::from_millis(220)
-        {
-            let _ = progress.send(SearchProgress::Indexing {
-                completed,
-                total,
-                indexed,
-                device: vision.as_ref().map(VisionEncoder::device),
-            });
-            last_progress = Instant::now();
-        }
-    }
+        drop(rx);
+        producer
+            .join()
+            .map_err(|_| anyhow::anyhow!("Photo decoding thread failed"))?
+    })?;
     let canceled = job.canceled.load(Ordering::Relaxed);
     if !canceled {
         fs::write(ready_marker, [])?;

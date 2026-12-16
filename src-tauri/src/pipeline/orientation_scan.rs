@@ -147,36 +147,6 @@ fn prepare(source: PhotoInspection, cache: &Path) -> Prepared {
     }
 }
 
-fn analyze(
-    item: Prepared,
-    model: &Path,
-    cache: &Path,
-    extra: Option<&orientation_detector::OrientationDetector>,
-) -> (PhotoInspection, bool) {
-    match item {
-        Prepared::Cached(inspection) => (inspection, true),
-        Prepared::Failed(inspection) => (inspection, false),
-        Prepared::Image {
-            key,
-            mut inspection,
-            thumbnail,
-        } => {
-            let prediction = match extra {
-                Some(detector) => detector.predict_thumbnail(thumbnail),
-                None => orientation_detector::inspect_thumbnail(model, thumbnail),
-            };
-            match prediction {
-                Ok(prediction) => {
-                    inspection.content = Some(prediction);
-                    save_cached(cache, &key, &inspection);
-                }
-                Err(error) => inspection.content_error = Some(format!("{error:#}")),
-            }
-            (inspection, false)
-        }
-    }
-}
-
 pub fn run_scan(
     paths: Vec<String>,
     model: Option<&Path>,
@@ -219,7 +189,7 @@ pub fn run_scan(
             results: Vec::new(),
         })?;
         std::thread::scope(|scope| -> Result<()> {
-            let (sender, receiver) = mpsc::sync_channel(2);
+            let (sender, receiver) = mpsc::sync_channel(8);
             scope.spawn(move || {
                 // Prepare a bounded group in parallel while inference consumes
                 // the previous group. Never hold decoded export-sized images.
@@ -241,52 +211,54 @@ pub fn run_scan(
             let mut pending = Vec::new();
             let mut emitted = Instant::now();
             let mut loaded = false;
-            // Keep the second session local to this scan. Only pay for it on
-            // larger uncached scans with room for two four-thread sessions.
-            let parallel =
-                total >= 32 && std::thread::available_parallelism().is_ok_and(|n| n.get() >= 12);
-            let secondary = std::cell::OnceCell::new();
             let mut images = receiver.iter();
-            while let Some(first) = images.next() {
+            loop {
                 if cancel.load(Ordering::Acquire) {
                     break;
                 }
-                let second = if parallel && matches!(first, Prepared::Image { .. }) {
-                    images.next()
-                } else {
-                    None
-                };
-                let pair = matches!(second, Some(Prepared::Image { .. }));
-                if !loaded && matches!(first, Prepared::Image { .. }) {
-                    orientation_detector::ensure_detector_loaded(model)
-                        .context("Content scan could not start")?;
-                    loaded = true;
-                }
-                let extra = if pair {
-                    secondary
-                        .get_or_init(|| {
-                            orientation_detector::OrientationDetector::load(model)
-                                .map_err(|error| log::debug!("Using a single detector: {error:#}"))
-                                .ok()
-                        })
-                        .as_ref()
-                } else {
-                    None
-                };
-                if cancel.load(Ordering::Acquire) {
+                let group: Vec<_> = images.by_ref().take(8).collect();
+                if group.is_empty() {
                     break;
                 }
-                let (one, two) = match (second, extra) {
-                    (Some(next), Some(detector)) => rayon::join(
-                        || analyze(first, model, cache, None),
-                        || Some(analyze(next, model, cache, Some(detector))),
-                    ),
-                    (next, _) => (
-                        analyze(first, model, cache, None),
-                        next.map(|item| analyze(item, model, cache, None)),
-                    ),
-                };
-                for (result, cached) in std::iter::once(one).chain(two) {
+                let mut results = Vec::new();
+                let mut thumbnails = Vec::new();
+                let mut keys = Vec::new();
+                for item in group {
+                    match item {
+                        Prepared::Cached(photo) => results.push((photo, true)),
+                        Prepared::Failed(photo) => results.push((photo, false)),
+                        Prepared::Image {
+                            key,
+                            inspection,
+                            thumbnail,
+                        } => {
+                            keys.push((results.len(), key));
+                            thumbnails.push(thumbnail);
+                            results.push((inspection, false));
+                        }
+                    }
+                }
+                if !thumbnails.is_empty() {
+                    if !loaded {
+                        orientation_detector::ensure_detector_loaded(model)
+                            .context("Content scan could not start")?;
+                        loaded = true;
+                    }
+                    match orientation_detector::inspect_batch(model, thumbnails) {
+                        Ok(predictions) => {
+                            for ((i, key), prediction) in keys.into_iter().zip(predictions) {
+                                results[i].0.content = Some(prediction);
+                                save_cached(cache, &key, &results[i].0);
+                            }
+                        }
+                        Err(error) => {
+                            for (i, _) in keys {
+                                results[i].0.content_error = Some(format!("{error:#}"));
+                            }
+                        }
+                    }
+                }
+                for (result, cached) in results {
                     summary.cached += usize::from(cached);
                     summary.completed += 1;
                     pending.push(result);

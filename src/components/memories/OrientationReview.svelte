@@ -1,11 +1,12 @@
 <script lang="ts">
+  import WorkProgress from "./WorkProgress.svelte";
   import NavigationState from '$components/NavigationState.svelte';
   import Toggle from '$components/Toggle.svelte';
   import { onDestroy, onMount, tick } from 'svelte';
   import { explorerData, isMemoryVideo, getSafeImageSrc, formatMemoryCaptureTime } from '$lib/memoriesStore';
   import { scanPhotoOrientations, cancelOrientationScan, inspectPhotoPaths, isTauri, getOrientationModelStatus, downloadOrientationModel, onOrientationModelProgress } from '$lib/tauri';
   import { pairedHalfTurn, buildOrientationSuggestion, buildOrientationReviewSuggestion, matchesOrientationConfidence, isOrientationCandidate, rotationLabel } from '$lib/orientationSuggestions';
-  import { activePhotoArchive, defaultPhotoEdits, getPhotoEdits, photoEditKey, orientationEditor, orientationReviewOpen, photoEditStorageError, orientationScan, photoInspections, savedPhotoEdits, savePhotoEdit, applyBatchPhotoEdits, undoBatchPhotoEdits, readContentDetectionPreference, saveContentDetectionPreference } from '$lib/photoEdits';
+  import { scanningArchive, activePhotoArchive, defaultPhotoEdits, getPhotoEdits, photoEditKey, orientationEditor, orientationReviewOpen, photoEditStorageError, orientationScan, photoInspections, savedPhotoEdits, savePhotoEdit, applyBatchPhotoEdits, undoBatchPhotoEdits, readContentDetectionPreference, saveContentDetectionPreference } from '$lib/photoEdits';
   import type { ExplorerMemory, PhotoEdits, PhotoInspection, PipCorner } from '$lib/types';
   import type { PhotoEditUndo } from '$lib/photoEdits';
   import FilterSelect from '../FilterSelect.svelte';
@@ -137,8 +138,13 @@
   }
 
 
+  $: if (dialog) {
+    if ($orientationReviewOpen && !dialog.open) dialog.showModal();
+    if (!$orientationReviewOpen && dialog.open) dialog.close();
+  }
+
   onMount(async () => {
-    dialog.showModal();
+
     if ($orientationEditor) statusFilter = 'all';
     // Selecting the initial preview is part of opening the dialog.
     if (!memory && photos[0]) select(visible[0] || photos[0], false);
@@ -147,7 +153,7 @@
     await refreshDetector();
   });
   onDestroy(() => {
-    scanRun++; alive = false;
+    scanRun++; alive = false; scanningArchive.set(null);
     if (nativeScanId) void cancelOrientationScan(nativeScanId).catch(() => {});
   });
 
@@ -405,7 +411,7 @@
     } catch { return { path, width: 0, height: 0, exifOrientation: 1, error: 'Cannot read photo' }; }
   }
   async function scan() {
-    const run = ++scanRun;
+    const run = ++scanRun; scanningArchive.set($activePhotoArchive);
     scanning = true; stopping = false; scanned = false; scanError = ''; completed = 0; cachedResults = 0; scanSeconds = 0; scanPhase = 'metadata';
     const allPaths = [...new Set(photos.flatMap(m => [m.primaryPath, m.secondaryPath].filter((p): p is string => !!p)))];
     const content = useContent && modelState === 'ready';
@@ -447,14 +453,14 @@
       orientationScan.set(session);
       scanned = session.finished; onlyCandidates = true;
     } catch (e) { if (run === scanRun) scanError = `Scan failed. Try again: ${String(e)}`; }
-    finally { if (run === scanRun) { scanning = false; stopping = false; nativeScanId = ''; } }
+    finally { if (run === scanRun) { scanning = false; stopping = false; nativeScanId = ''; scanningArchive.set(null); } }
   }
   async function stopScan() {
     stopping = true;
     if (nativeScanId) {
       try { await cancelOrientationScan(scanPhase === 'waiting' ? undefined : nativeScanId); }
       catch (error) { scanError = `Could not stop the scan: ${String(error)}`; stopping = false; }
-    } else { scanRun++; scanning = false; stopping = false; }
+    } else { scanRun++; scanningArchive.set(null); scanning = false; stopping = false; }
   }
 </script>
 
@@ -490,9 +496,13 @@
         <p>Check both cameras for sideways, upside-down or landscape photos.</p>
         <button type="button" class="scan-button" disabled={scanning || !photos.length || modelState === 'checking' || modelState === 'downloading'} on:click={scan}><Scan size={16} /> {scanning ? scanPhase === 'waiting' ? 'Stopping previous scan…' : scanPhase === 'metadata' ? 'Checking metadata…' : 'Checking photo content…' : scanned ? 'Scan again' : $orientationScan && $orientationScan.content === (useContent && modelState === 'ready') ? 'Resume scan' : 'Scan photos'}</button>
         {#if scanning}
-          <progress aria-label={scanPhase === 'metadata' ? 'Metadata scan progress' : 'Content scan progress'} max={total || 1} value={completed}></progress>
+          <WorkProgress label="Scan progress" stage={scanPhase} {total} done={completed} />
+          <small>Close Editing to continue in the background.</small>
           <div class="scan-progress"><span>{completed.toLocaleString()} / {total.toLocaleString()} camera images</span><button type="button" class="text-button" disabled={stopping} on:click={stopScan}>{stopping ? 'Stopping…' : 'Stop'}</button></div>
         {:else if scanned}<p class="scan-summary" role="status">{candidates.length} possible matches{failed ? ` · ${failed} unreadable` : ''}</p>
+        {/if}
+        {#if $orientationScan && !$orientationScan.finished && $orientationScan.completed.size}
+          <small>{$orientationScan.completed.size.toLocaleString()} camera images processed{!scanning ? ' · resume to finish' : ''}</small>
         {/if}
         {#if cachedResults || scanSeconds}<small class="scan-timing">{cachedResults ? `${cachedResults.toLocaleString()} previous results reused` : 'Analysis complete'}{scanSeconds ? ` · ${scanSeconds.toFixed(1)}s` : ''}</small>{/if}
         {#if modelState === 'ready'}
