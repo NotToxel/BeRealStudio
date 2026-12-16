@@ -16,6 +16,7 @@ export interface SetupStatus {
 }
 
 interface Summary {
+  suggestions: string[];
   indexed: number;
   skipped: number;
   canceled: boolean;
@@ -81,7 +82,22 @@ export function startPhotoSearch(archiveKey: string, memories: ExplorerMemory[],
       update(id, { phase: 'running' });
       const summary = await safeInvoke<Summary>('prepare_photo_search', {
         id, archiveKey, onProgress, allowGpuDownload,
-        memories: memories.map(({ id, primaryPath, secondaryPath }) => ({ id, primaryPath, secondaryPath })),
+        memories: memories.map(m => {
+          const comments = m.social?.comments ?? [];
+          const reactions = m.social?.realmojis ?? [];
+          return { id: m.id, primaryPath: m.primaryPath, secondaryPath: m.secondaryPath, metadata: {
+            date: m.monthKey + '-' + String(m.day).padStart(2, '0'), year: m.year, month: m.month,
+            weekday: new Date(Date.UTC(m.year, m.month - 1, m.day)).getUTCDay(),
+            hour: Number(m.timeFormatted.split(':')[0]), main: m.social?.isMain, late: m.isLate,
+            city: m.city?.toLowerCase(), suburb: m.suburb?.toLowerCase(), country: m.country?.toLowerCase(),
+            location: !!m.location, music: !!m.social?.music, reactions: !!reactions.length,
+            realmojis: !!reactions.length, comments: !!comments.length, bts: !!m.btsPath,
+            caption: !!m.caption, video: m.isVideo, title: m.caption, song: m.social?.music,
+            body: comments.map(c => c.text).join(' '),
+            handles: [...comments, ...reactions].map(c => '@' + c.username).join(' '),
+            places: [m.city, m.suburb, m.country, m.locationName].filter(Boolean).join(' '),
+          }};
+        }),
       });
       update(id, { phase: summary.canceled ? 'paused' : 'done', summary, error: undefined });
     } catch (error) {

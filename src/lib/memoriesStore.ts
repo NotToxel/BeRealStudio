@@ -78,10 +78,10 @@ export const explorerFilter = navigation.store<ExplorerFilterState>('explorer-fi
 
 const noPhotoMatches: ReadonlyMap<string, number> = new Map();
 export const visualQuery = derived([explorerData, explorerFilter, photoSearchMode], ([$data, filter, enabled]) =>
-  enabled && filter.searchQuery.trim() ? parseMemoryQuery(parseCaptureTime(filter.searchQuery).phrase, $data) : null);
+  enabled && filter.searchQuery.trim() ? parseMemoryQuery(filter.searchQuery, $data) : null);
 export const photoContentRanks = derived([explorerData, visualQuery, photoSearchMatches], ([$data, query, matches]) =>
-  query?.phrase ? matches?.archive === $data?.mediaBasePath && matches?.phrase === query.phrase
-    ? matches.ranks : noPhotoMatches : null);
+  query && matches?.archive === $data?.mediaBasePath && matches?.phrase === JSON.stringify(query)
+    ? matches?.ranks ?? null : query?.phrase ? noPhotoMatches : null);
 
 const memorySearchFields = new WeakMap<ExplorerMemory, string[]>();
 

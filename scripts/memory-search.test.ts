@@ -38,3 +38,13 @@ test('capture time tokens combine with search terms and preserve midnight and Su
   expect(parseCaptureTime('hour:18 weekday:Friday')).toEqual({ phrase: '', weekday: 5, hour: 18 });
   expect(parseCaptureTime('Friday night hour:24 weekday:unknown').phrase).toBe('friday night hour:24 weekday:unknown');
 });
+
+test('AI metadata filters leave only the visual or keyword phrase', () => {
+  const q = parseMemoryQuery('dogs with music bonus posts weekday:Friday hour:0 in summer 2024', null);
+  expect(q.phrase).toBe('dogs');
+  expect(q.music).toBe(true);
+  expect(q.main).toBe(false);
+  expect(q.hour).toBe(0);
+  expect(q.weekday).toBe(5);
+  expect(q.year).toBe(2024);
+});

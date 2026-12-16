@@ -31,6 +31,18 @@ export interface MemoryQuery {
   from?: string;
   to?: string;
   winter?: boolean;
+  weekday?: number;
+  hour?: number;
+  main?: boolean;
+  late?: boolean;
+  music?: boolean;
+  reactions?: boolean;
+  comments?: boolean;
+  realmojis?: boolean;
+  bts?: boolean;
+  caption?: boolean;
+  video?: boolean;
+  location?: boolean;
 }
 
 const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -38,6 +50,18 @@ const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export function parseMemoryQuery(query: string, archive: ExplorerData | null, now = new Date()): MemoryQuery {
   let phrase = query.trim().toLowerCase().replace(/\s+/g, ' ');
   const result: MemoryQuery = { phrase: '' };
+  const time = parseCaptureTime(phrase);
+  phrase = time.phrase;
+  if (time.weekday !== undefined) result.weekday = time.weekday;
+  if (time.hour !== undefined) result.hour = time.hour;
+  phrase = phrase.replace(/\b(main|bonus|late) posts\b/g, (_, kind) => {
+    if (kind === 'late') result.late = true;
+    else result.main = kind === 'main';
+    return '';
+  }).replace(/\bwith (music|comments|reactions|realmojis|bts|caption|video|location)\b/g, (_, key) => {
+    Object.assign(result, { [key]: true });
+    return '';
+  }).trim();
   const remove = (match: RegExpExecArray) => {
     phrase = (phrase.slice(0, match.index) + ' ' + phrase.slice(match.index + match[0].length)).replace(/\s+/g, ' ').trim();
   };
@@ -98,6 +122,11 @@ export function parseMemoryQuery(query: string, archive: ExplorerData | null, no
 }
 
 export function matchesMemoryQuery(memory: ExplorerMemory, query: MemoryQuery): boolean {
+  if (query.main !== undefined && query.main !== memory.social?.isMain) return false;
+  if (query.late && !memory.isLate || query.music && !memory.social?.music ||
+      query.comments && !memory.social?.comments.length || (query.realmojis || query.reactions) && !memory.social?.realmojis.length ||
+      query.bts && !memory.btsPath || query.caption && !memory.caption || query.video && !memory.isVideo ||
+      query.location && !memory.location) return false;
   if (query.place && ![memory.city, memory.suburb, memory.country].some(place => place?.toLowerCase() === query.place)) return false;
   if (query.months && !query.months.includes(memory.month)) return false;
   const year = query.winter && memory.month < 3 ? memory.year - 1 : memory.year;

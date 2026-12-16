@@ -1,3 +1,4 @@
+mod hybrid;
 use anyhow::{ensure, Result};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -26,6 +27,8 @@ pub struct SearchMemory {
     id: String,
     primary_path: Option<PathBuf>,
     secondary_path: Option<PathBuf>,
+    #[serde(default)]
+    metadata: serde_json::Value,
 }
 
 #[derive(Clone, Serialize)]
@@ -45,6 +48,7 @@ pub enum SearchProgress {
 
 #[derive(Serialize)]
 pub struct IndexSummary {
+    suggestions: Vec<String>,
     indexed: usize,
     skipped: usize,
     canceled: bool,
@@ -68,6 +72,7 @@ struct IndexedMemory {
 
 #[derive(Default)]
 struct ArchiveIndex {
+    database: PathBuf,
     views: Vec<Embedding>,
     memories: Vec<IndexedMemory>,
 }
@@ -313,6 +318,7 @@ pub async fn prepare_photo_search(
     }
     if job.canceled.load(Ordering::Relaxed) {
         return Ok(IndexSummary {
+            suggestions: vec![],
             indexed: 0,
             skipped: 0,
             canceled: true,
@@ -328,12 +334,28 @@ pub async fn prepare_photo_search(
         }
     });
     let cache = cache_path(&dir, &archive_key);
-    let index = Arc::new(RwLock::new(ArchiveIndex::default()));
+    let database = super::morphe::index(Path::new(&archive_key))
+        .map(|file| file.with_file_name("search.sqlite"))
+        .unwrap_or_else(|| cache.with_extension("sqlite"));
+    let index = Arc::new(RwLock::new(ArchiveIndex {
+        database: database.clone(),
+        ..Default::default()
+    }));
     *READY_INDEX.lock().map_err(|e| e.to_string())? = Some((job.id.clone(), index.clone()));
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = guard;
-        build_index(&dir, &cache, memories, &on_progress, &job, &index, gpu)
-            .map_err(|e| format!("{e:#}"))
+        (|| -> Result<IndexSummary> {
+            let db = hybrid::rebuild(&database, &memories)?;
+            let mut summary = build_index(&dir, &cache, memories, &on_progress, &job, &index, gpu)?;
+            if !summary.canceled {
+                let data = index
+                    .read()
+                    .map_err(|_| anyhow::anyhow!("Index unavailable"))?;
+                summary.suggestions = hybrid::suggestions(&db, &data, &dir)?;
+            }
+            Ok(summary)
+        })()
+        .map_err(|e| format!("{e:#}"))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -526,6 +548,7 @@ fn build_index(
         }
     }
     Ok(IndexSummary {
+        suggestions: vec![],
         indexed,
         skipped: completed - indexed,
         canceled,
@@ -566,6 +589,7 @@ pub async fn search_photo_content(
     app: AppHandle,
     id: String,
     query: String,
+    filters: Option<serde_json::Value>,
 ) -> Result<Vec<String>, String> {
     let query = query
         .split_whitespace()
@@ -575,9 +599,7 @@ pub async fn search_photo_content(
     if query.chars().count() > 240 {
         return Err("Use 240 characters or fewer to describe the photo.".into());
     }
-    if query.is_empty() {
-        return Ok(Vec::new());
-    }
+
     let dir = search_dir(&app)?;
     let index = READY_INDEX
         .lock()
@@ -588,6 +610,16 @@ pub async fn search_photo_content(
         .ok_or_else(|| "Prepare photo search for this archive first.".to_string())?;
     tauri::async_runtime::spawn_blocking(move || {
         let result = || -> Result<Vec<String>> {
+            let database = index
+                .read()
+                .map_err(|_| anyhow::anyhow!("Index unavailable"))?
+                .database
+                .clone();
+            let (candidates, exact) =
+                hybrid::select(&database, &filters.unwrap_or_default(), &query)?;
+            if query.is_empty() || query.starts_with('@') || candidates.is_empty() {
+                return Ok(exact);
+            }
             let signal = if let Some(color) = photo_search::color_query(&query) {
                 SearchSignal::Color(color)
             } else {
@@ -599,7 +631,10 @@ pub async fn search_photo_content(
             let data = index
                 .read()
                 .map_err(|_| anyhow::anyhow!("Photo index unavailable"))?;
-            Ok(rank(&data, &signal))
+            Ok(hybrid::fuse(
+                exact,
+                rank_filtered(&data, &signal, Some(&candidates)),
+            ))
         };
         result().map_err(|e| format!("{e:#}"))
     })
@@ -612,29 +647,33 @@ enum SearchSignal {
     Text(Box<Embedding>),
 }
 
+#[cfg(test)]
 fn rank(index: &ArchiveIndex, signal: &SearchSignal) -> Vec<String> {
+    rank_filtered(index, signal, None)
+}
+
+fn rank_filtered(
+    index: &ArchiveIndex,
+    signal: &SearchSignal,
+    candidates: Option<&std::collections::HashSet<String>>,
+) -> Vec<String> {
     let min_score = match signal {
         SearchSignal::Color(_) => 0.12,
         SearchSignal::Text(_) => 0.20,
     };
     let mut best = min_score;
     let mut scores = Vec::new();
-    let view_scores = match signal {
-        SearchSignal::Color(_) => Vec::new(),
-        SearchSignal::Text(text) => index
-            .views
-            .iter()
-            .map(|view| photo_search::dot(view, text))
-            .collect::<Vec<_>>(),
-    };
     for memory in &index.memories {
+        if candidates.is_some_and(|ids| !ids.contains(&memory.id)) {
+            continue;
+        }
         let score = match signal {
             SearchSignal::Color(color) => memory.colors[*color],
-            SearchSignal::Text(_) => memory
+            SearchSignal::Text(text) => memory
                 .views
                 .iter()
                 .flatten()
-                .map(|&view| view_scores[view])
+                .map(|&view| photo_search::dot(&index.views[view], text))
                 .fold(f32::NEG_INFINITY, f32::max),
         };
         if score >= min_score {
@@ -670,6 +709,7 @@ mod tests {
             .into_iter()
             .map(|(id, primary, secondary)| SearchMemory {
                 id: id.into(),
+                metadata: Default::default(),
                 primary_path: Some(fixtures.join(primary)),
                 secondary_path: secondary.map(|path| fixtures.join(path)),
             })

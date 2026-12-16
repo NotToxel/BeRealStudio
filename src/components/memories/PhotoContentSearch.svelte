@@ -13,7 +13,15 @@
   export let archiveKey: string;
   export let memories: ExplorerMemory[];
 
-  const examples = ['computer screen', 'dogs in summer', 'blue in December', 'dinner in 2024', 'people around a table'];
+  export let preview = '';
+  let cycle = 0;
+  let rotation: ReturnType<typeof setInterval>;
+  $: examples = complete && indexed ? setup?.summary?.suggestions ?? [] : [];
+  $: preview = open && !$explorerFilter.searchQuery && examples.length ? examples[cycle % examples.length] : '';
+  $: {
+    clearInterval(rotation);
+    if (open && examples.length && !prefersReducedMotion.current) rotation = setInterval(() => cycle++, 5000);
+  }
 
   interface Query {
     id: string;
@@ -50,7 +58,7 @@
   $: resumable = phase === 'paused' || phase === 'error' || (status?.savedIndex && !status.completedIndex)
     || (status && status.downloaded > 0 && !status.baseReady);
   $: indexId = open && indexed > 0 ? setup?.id : undefined;
-  $: schedule(indexId, open ? $visualQuery?.phrase ?? '' : '', indexed, complete);
+  $: schedule(indexId, open && $visualQuery ? JSON.stringify($visualQuery) : '', indexed, complete);
   $: if (open) void readStatus(true);
   $: if (phase === 'paused' || phase === 'error' || phase === 'done') void readStatus(false);
 
@@ -80,7 +88,7 @@
 
   function schedule(id: string | undefined, query: string, count: number, isComplete: boolean) {
     clearTimeout(timer);
-    const phrase = query.trim().replace(/\s+/g, ' ').toLowerCase();
+    const phrase = query;
     const changed = target?.phrase !== phrase || target?.id !== id;
     if (changed) {
       searchError = '';
@@ -122,7 +130,8 @@
     lastRefresh = performance.now();
     querying = true;
     try {
-      const ids = await safeInvoke<string[]>('search_photo_content', { id: request.id, query: request.phrase });
+      const filters = JSON.parse(request.phrase);
+      const ids = await safeInvoke<string[]>('search_photo_content', { id: request.id, query: filters.phrase, filters });
       if (disposed || target?.id !== request.id || target.phrase !== request.phrase) return;
       const ranked = new Map(ids.map((id, rank) => [id, rank]));
       if (request.complete) {
@@ -163,6 +172,7 @@
 
   onDestroy(() => {
     disposed = true;
+    clearInterval(rotation);
     clearTimeout(timer);
     photoSearchMatches.set(null);
   });
@@ -174,7 +184,7 @@
         <div class="setup-row">
           <div>
             <h3>Search by what’s in the photo</h3>
-            <p>Describe a scene, then add a place or time. Try “dogs in summer”.</p>
+            <p>Search scenes, captions, comments and places together.</p>
             <p class="privacy"><Lock size={12} /> Photos and searches stay on this device.</p>
           </div>
           <button type="button" class="btn btn-primary btn-sm" disabled={checking && !status && !resumable} on:click={enable}>
@@ -205,9 +215,9 @@
           </button>
         {/if}
       {/if}
-      {#if !$explorerFilter.searchQuery && (!complete || indexed > 0)}
+      {#if preview}
         <div class="examples" transition:slide={{ duration: prefersReducedMotion.current ? 0 : 160 }}>
-          <span>Try</span>
+          <span>Try searching</span>
           {#each examples as example}
             <button type="button" on:click={() => tryExample(example)}>{example}</button>
           {/each}

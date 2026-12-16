@@ -47,6 +47,7 @@
       showAdvanced = false;
     }
   }
+  let preview = '';
   let searchInput: HTMLInputElement;
   import { assets, libraryOwner, matching, socialFilter, type Social, type SocialFilters } from '$lib/morphe';
 
@@ -256,9 +257,18 @@
         class="search-input"
         aria-label="Search memories"
         title="Filter by capture time with weekday:Friday or hour:18, alone or alongside search terms."
-        placeholder={$photoSearchMode ? 'Try dogs in London in summer' : library ? 'Search captions, @people, places or dates…' : 'Search captions, places or dates…'}
+        on:keydown={event => {
+          if (preview && event.key === 'Tab' && !event.shiftKey) {
+            event.preventDefault();
+            $explorerFilter.searchQuery = preview;
+          }
+        }}
+        placeholder={$photoSearchMode ? preview || 'Search scenes, places and dates…'  : library ? 'Search captions, @people, places or dates…' : 'Search captions, places or dates…'}
         bind:value={$explorerFilter.searchQuery}
       />
+      {#if preview}
+        <button type="button" class="btn btn-secondary btn-sm" title="Accept suggestion (Tab)" on:click={() => $explorerFilter.searchQuery = preview}>Search</button>
+      {/if}
       {#if $explorerFilter.searchQuery}
         <button
           type="button"
@@ -274,7 +284,7 @@
         <button type="button" class="filter-chip visual-toggle" class:active={$photoSearchMode}
           aria-pressed={$photoSearchMode} title="Search photo contents with places and dates"
           on:click={() => { photoSearchMode.update(value => !value); searchInput.focus(); }}>
-          <ScanSearch size={14} /> <span>Visual search</span>
+          <ScanSearch size={14} /> <span>AI Search</span>
         </button>
       {/if}
     </div>
@@ -651,7 +661,7 @@
   {/if}
   {#if isTauri() && $explorerData?.memories.length}
     {#key $explorerData.mediaBasePath}
-      <PhotoContentSearch open={$photoSearchMode} input={searchInput} archiveKey={$explorerData.mediaBasePath} memories={$explorerData.memories} />
+      <PhotoContentSearch bind:preview open={$photoSearchMode} input={searchInput} archiveKey={$explorerData.mediaBasePath} memories={$explorerData.memories} />
     {/key}
   {/if}
 
