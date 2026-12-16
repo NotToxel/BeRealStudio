@@ -202,7 +202,7 @@
     <div class="menu-divider"></div>
 
     {#if memory && !isMemoryVideo(memory)}
-      <button type="button" class="menu-item" on:click={() => { closeContextMenu(); openOrientationEditor(memory); }}><RotateCw size={13} /><span>Adjust orientation…</span></button>
+      <button type="button" class="menu-item" on:click={() => { closeContextMenu(); openOrientationEditor(memory); }}><RotateCw size={13} /><span>Edit…</span></button>
     {/if}
     <!-- Selection Action -->
     <button type="button" class="menu-item" on:click={handleToggleSelection}>

@@ -376,7 +376,7 @@
             <Clock size={13} /><span>{travelSuggestions.length ? `Travel time zones (${travelSuggestions.length})` : 'Travel time zones'}</span>
           </button>
           <button type="button" class="btn btn-secondary btn-sm" on:click={() => { orientationEditor.set(null); orientationReviewOpen.set(true); }} title="Review photo orientation and landscape layouts">
-            <Scan size={13} /><span>Orientation</span>
+            <Scan size={13} /><span>Editing</span>
           </button>
           <!-- Switch / Manage Archive Dropdown -->
           <div class="archive-menu-container">

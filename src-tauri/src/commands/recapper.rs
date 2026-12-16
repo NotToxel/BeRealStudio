@@ -238,6 +238,7 @@ fn prepare_image(mut photo: RecapImage) -> Option<RecapImage> {
         photo.metadata_path.get_or_insert_with(|| original_path.clone());
         photo.secondary_path = Some(original_path);
         let alternate_rotation = photo.edits.secondary_rotation;
+        std::mem::swap(&mut photo.edits.primary_flip, &mut photo.edits.secondary_flip);
         photo.edits.secondary_rotation = photo.edits.primary_rotation;
         photo.edits.primary_rotation = if is_portrait(&secondary, alternate_rotation) {
             alternate_rotation

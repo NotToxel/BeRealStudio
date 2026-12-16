@@ -207,21 +207,23 @@ fn resize_lanczos(
 /// Shared by previews and every still-photo export. Camera edits always precede
 /// framing/composition; swapping display roles never changes camera identity.
 pub fn render_photo(primary_path: &Path, secondary_path: Option<&Path>, kind: &str, edits: PhotoEdits, corner: PipCorner, preview_limit: Option<u32>) -> Result<DynamicImage> {
-    let load = |path: &Path, rotation| -> Result<DynamicImage> {
-        if let Some(limit) = preview_limit {
-            return photo_edits::rotate(photo_edits::preview_source(path, limit)?, rotation);
-        }
-        photo_edits::open_edited(path, rotation, PhotoFrame::Auto)
+    let load = |path: &Path, rotation, flip: bool| -> Result<DynamicImage> {
+        let image = if let Some(limit) = preview_limit {
+            photo_edits::rotate(photo_edits::preview_source(path, limit)?, rotation)?
+        } else {
+            photo_edits::open_edited(path, rotation, PhotoFrame::Auto)?
+        };
+        Ok(if flip { image.fliph() } else { image })
     };
     if kind == "secondary_only" {
         let secondary = secondary_path.ok_or_else(|| anyhow::anyhow!("No secondary photo available"))?;
-        return Ok(photo_edits::fit_frame(load(secondary, edits.secondary_rotation)?, edits.frame));
+        return Ok(photo_edits::fit_frame(load(secondary, edits.secondary_rotation, edits.secondary_flip)?, edits.frame));
     }
-    let primary = load(primary_path, edits.primary_rotation)?;
+    let primary = load(primary_path, edits.primary_rotation, edits.primary_flip)?;
     if kind == "primary_only" || secondary_path.is_none() {
         return Ok(photo_edits::fit_frame(primary, edits.frame));
     }
-    let secondary = load(secondary_path.unwrap(), edits.secondary_rotation)?;
+    let secondary = load(secondary_path.unwrap(), edits.secondary_rotation, edits.secondary_flip)?;
     if kind == "combined_sidebyside" {
         return Ok(photo_edits::fit_frame(compose_side_by_side(primary, secondary)?, edits.frame));
     }

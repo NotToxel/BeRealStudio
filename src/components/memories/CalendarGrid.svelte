@@ -755,7 +755,7 @@
                   {/if}
                 </span>
               </button>
-              <DualCameraFrame
+              <DualCameraFrame thumbnail
                 primarySrc={primaryPost.primaryPath}
                 secondarySrc={primaryPost.secondaryPath}
                 primaryAspect={primaryPost.width && primaryPost.height ? primaryPost.width / primaryPost.height : undefined}
@@ -919,7 +919,7 @@
       <div class="day-preview-body">
         <div class="day-preview-image" data-feed-source={previewMemory.id} class:can-advance={previewPosts.length > 1}>
           {#key previewMemory.id}
-          <DualCameraFrame
+          <DualCameraFrame thumbnail
             primarySrc={previewMemory.primaryPath}
             secondarySrc={previewMemory.secondaryPath}
             primaryAspect={previewMemory.width && previewMemory.height ? previewMemory.width / previewMemory.height : undefined}

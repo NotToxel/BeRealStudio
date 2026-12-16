@@ -1755,7 +1755,7 @@ mod photo_export_tests {
         let p = image::RgbImage::from_fn(108, 144, |x, y| image::Rgb([x as u8, y as u8, 0]));
         let s = image::RgbImage::from_fn(32, 44, |x, y| image::Rgb([0, x as u8, y as u8]));
         p.save(&primary).unwrap(); s.save(&secondary).unwrap();
-        let edits = PhotoEdits { primary_rotation: 90, secondary_rotation: 180, pip_corner: Some(PipCorner::BottomRight), frame: PhotoFrame::Landscape };
+        let edits = PhotoEdits { primary_rotation: 90, secondary_rotation: 180, pip_corner: Some(PipCorner::BottomRight), frame: PhotoFrame::Landscape, ..Default::default() };
         for kind in ["combined_pip", "combined_sidebyside", "primary_only", "secondary_only"] {
             let out = dir.join(format!("single-{kind}.png"));
             let opts: ExportSinglePostOptions = serde_json::from_value(serde_json::json!({

@@ -241,7 +241,7 @@
     return {
       ...photo, path: photo.secondaryPath, secondaryPath: photo.path,
       metadataPath: photo.path,
-      photoEdits: { ...edits, primaryRotation: edits.secondaryRotation, secondaryRotation: edits.primaryRotation },
+      photoEdits: { ...edits, primaryFlip: edits.secondaryFlip, secondaryFlip: edits.primaryFlip, primaryRotation: edits.secondaryRotation, secondaryRotation: edits.primaryRotation },
     };
   }
 

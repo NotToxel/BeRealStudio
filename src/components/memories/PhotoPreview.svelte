@@ -73,7 +73,7 @@
       return;
     }
     const bakedCorner = split ? undefined : e.pipCorner || c;
-    const nextRenderKey = JSON.stringify([p, s, k, e.primaryRotation, e.secondaryRotation, e.frame, bakedCorner, useNative, _maxSize, split]);
+    const nextRenderKey = JSON.stringify([p, s, k, e.primaryRotation, e.secondaryRotation, e.primaryFlip, e.secondaryFlip, e.frame, bakedCorner, useNative, _maxSize, split]);
     if (nextRenderKey === renderKey) return;
     renderKey = nextRenderKey;
     const id = ++request;
@@ -219,7 +219,7 @@
       return attempt(fallback);
     }
   }
-  function rotated(img: HTMLImageElement, angle: number) {
+  function rotated(img: HTMLImageElement, angle: number, flip = false) {
     const c = document.createElement('canvas');
     const odd = angle === 90 || angle === 270;
     const scale = Math.min(1, maxSize / Math.max(img.naturalWidth, img.naturalHeight));
@@ -227,7 +227,9 @@
     const h = Math.max(1, Math.round(img.naturalHeight * scale));
     c.width = odd ? h : w; c.height = odd ? w : h;
     const ctx = c.getContext('2d')!;
-    ctx.translate(c.width / 2, c.height / 2); ctx.rotate(angle * Math.PI / 180);
+    ctx.translate(c.width / 2, c.height / 2);
+    if (flip) ctx.scale(-1, 1);
+    ctx.rotate(angle * Math.PI / 180);
     ctx.drawImage(img, -w / 2, -h / 2, w, h);
     ctx.resetTransform();
     return c;
@@ -247,8 +249,8 @@
   }
   async function browserPreview(p: string, s: string | undefined, k: string, e: PhotoEdits, c: PipCorner, split: boolean) {
     const [pImg, sImg] = await Promise.all([load(p), s && k !== 'primary_only' ? load(s) : Promise.resolve(null)]);
-    let primary = rotated(pImg, e.primaryRotation);
-    const secondary = sImg ? rotated(sImg, e.secondaryRotation) : null;
+    let primary = rotated(pImg, e.primaryRotation, e.primaryFlip);
+    const secondary = sImg ? rotated(sImg, e.secondaryRotation, e.secondaryFlip) : null;
     let canvas: HTMLCanvasElement;
     let pip: { dataUrl: string; bounds: typeof inset } | undefined;
     if (k === 'secondary_only') {
@@ -296,7 +298,7 @@
 <div class="photo-preview" class:direct={!!reviewSources} class:fill class:crop class:loading bind:this={host} style:aspect-ratio={fill ? undefined : loading || !dataUrl ? skeletonAspect : aspect} aria-busy={loading}>
   {#if dataUrl && reviewSources}
     <div class="review-media" class:animate-zoom={animateZoom} style:transform={mediaTransform}>
-      <img class:quarter={edits.primaryRotation % 180 !== 0} src={dataUrl} {alt} draggable="false" style:rotate={edits.primaryRotation + 'deg'} />
+      <img class:quarter={edits.primaryRotation % 180 !== 0} src={dataUrl} {alt} draggable="false" style:transform={edits.primaryFlip ? edits.primaryRotation % 180 ? 'scaleY(-1)' : 'scaleX(-1)' : undefined} style:rotate={edits.primaryRotation + 'deg'} />
     </div>
   {:else if dataUrl}<img src={dataUrl} {alt} class="preview-image" class:animate-zoom={animateZoom} style:transform={mediaTransform} draggable="false" />{/if}
   {#if (loading || !dataUrl) && !error}
@@ -346,7 +348,7 @@
       title={showSwapTooltip ? (onInsetMove ? 'Drag to snap to a corner · Click to swap cameras' : 'Swap camera views') : undefined}
     >
       {#if insetUrl}
-        <img class="inset-image" class:quarter={!!reviewSources && edits.secondaryRotation % 180 !== 0} style:rotate={reviewSources ? edits.secondaryRotation + "deg" : undefined} src={insetUrl} alt="" draggable="false" />
+        <img class="inset-image" class:quarter={!!reviewSources && edits.secondaryRotation % 180 !== 0} style:transform={reviewSources && edits.secondaryFlip ? edits.secondaryRotation % 180 ? 'scaleY(-1)' : 'scaleX(-1)' : undefined} style:rotate={reviewSources ? edits.secondaryRotation + "deg" : undefined} src={insetUrl} alt="" draggable="false" />
       {:else if dragPosition}
         <span
           class="inset-drag-image"

@@ -521,7 +521,7 @@
                       <span>{previewRange.isDeselect ? '− Deselect' : '+ Select'} {previewRange.count} {previewRange.count === 1 ? 'photo' : 'photos'}</span>
                     </div>
                   {/if}
-                  <DualCameraFrame
+                  <DualCameraFrame thumbnail
                     primarySrc={memory.primaryPath}
                     secondarySrc={memory.secondaryPath}
                     primaryAspect={memory.width && memory.height ? memory.width / memory.height : undefined}

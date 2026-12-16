@@ -304,7 +304,7 @@
 
         {#if memory.primaryPath && !isMemoryVideo(memory)}
           <button type="button" class="menu-item" on:click={() => { closeMenu(); openOrientationEditor(memory); }}>
-            <RotateCw size={16} /><span>Adjust orientation…</span>
+            <RotateCw size={16} /><span>Edit…</span>
           </button>
         {/if}
       </div>

@@ -13,7 +13,9 @@
   import VolumeIcon from '../common/VolumeIcon.svelte';
   import { rememberExportLayout, viewerLayout } from '$lib/viewerLayout';
   import PhotoPreview from './PhotoPreview.svelte';
-  import { defaultPhotoEdits, getPhotoEdits, savedPhotoEdits, activePhotoArchive } from '$lib/photoEdits';
+  import Pencil from 'lucide-svelte/icons/pencil';
+  export let thumbnail = false;
+  import { hasVisualEdit, defaultPhotoEdits, getPhotoEdits, savedPhotoEdits, activePhotoArchive } from '$lib/photoEdits';
 
   // Inspection gestures must stay local to each comparison pane.
   export let reviewEdits: import('$lib/types').PhotoEdits | undefined = undefined;
@@ -69,7 +71,8 @@
   type PipCorner = typeof corners[number];
   let pipCorner: PipCorner = 'top-left';
   let measuredAspect: number | undefined;
-  $: edits = reviewEdits ?? ($savedPhotoEdits && $activePhotoArchive && primarySrc ? getPhotoEdits(primarySrc) : defaultPhotoEdits);
+  $: saved = ($savedPhotoEdits && $activePhotoArchive && primarySrc ? getPhotoEdits(primarySrc) : defaultPhotoEdits);
+  $: edits = reviewEdits ?? (thumbnail ? defaultPhotoEdits : saved);
   $: pipCorner = layout.corner ?? edits.pipCorner ?? 'top-left';
   function moveInset(corner: PipCorner) {
     if (!primarySrc) return;
@@ -86,6 +89,8 @@
   $: photoMode = isPhotoPair && !isPlayingBts;
   $: photoSwapped = swapped && !!secondarySrc;
   $: displayEdits = {
+    primaryFlip: photoSwapped ? edits.secondaryFlip : edits.primaryFlip,
+    secondaryFlip: photoSwapped ? edits.primaryFlip : edits.secondaryFlip,
     primaryRotation: photoSwapped ? edits.secondaryRotation : edits.primaryRotation,
     secondaryRotation: photoSwapped ? edits.primaryRotation : edits.secondaryRotation,
     frame: edits.frame,
@@ -587,6 +592,9 @@
   role="region"
   aria-label={alt}
 >
+  {#if thumbnail && hasVisualEdit(saved)}
+    <span class="edited-mark" title="Saved edits" aria-label="Saved edits" role="img"><Pencil size={11}/></span>
+  {/if}
   <!-- Large Base Canvas (Primary or Secondary when swapped) -->
   <div
     bind:this={canvasWrapEl}
@@ -1000,6 +1008,7 @@
 {/snippet}
 
 <style>
+  .edited-mark { position: absolute; bottom: 8px; left: 8px; z-index: 6; display: grid; place-items: center; width: 21px; height: 21px; background: rgba(0,0,0,.66); color: white; border-radius: 6px; pointer-events: none; }
   .frame-actions {
     position: absolute;
     bottom: 12px;

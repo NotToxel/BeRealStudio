@@ -87,12 +87,14 @@
   $: primaryRotation = (photoEdits.primaryRotation + primaryRotationOffset) % 360;
   $: secondaryRotation = (photoEdits.secondaryRotation + secondaryRotationOffset) % 360;
   $: effectivePhotoEdits = {
-    primaryRotation: exportSwapped ? secondaryRotation : primaryRotation,
+    primaryFlip: exportSwapped ? photoEdits.secondaryFlip : photoEdits.primaryFlip,
+      secondaryFlip: exportSwapped ? photoEdits.primaryFlip : photoEdits.secondaryFlip,
+      primaryRotation: exportSwapped ? secondaryRotation : primaryRotation,
     secondaryRotation: exportSwapped ? primaryRotation : secondaryRotation,
     frame: frameOverride ?? photoEdits.frame,
     pipCorner: selectedCorner,
   };
-  $: hasLayoutEdits = exportSwapped || primaryRotation !== 0 || secondaryRotation !== 0 ||
+  $: hasLayoutEdits = photoEdits.primaryFlip || photoEdits.secondaryFlip || exportSwapped || primaryRotation !== 0 || secondaryRotation !== 0 ||
     effectivePhotoEdits.frame !== 'auto' || selectedCorner !== 'top-left';
   $: if (state?.isOpen && memory && $savedPhotoEdits) {
     const savedCorner = getSavedPhotoEdit(memory.primaryPath || '')?.edits.pipCorner;
@@ -515,11 +517,11 @@
             {/if}
             <div class="export-frame-picker" role="group" aria-label="Export frame"><span>Frame</span>{#each ['auto', 'portrait', 'landscape'] as frame}<button type="button" class:chosen={effectivePhotoEdits.frame === frame} on:click={() => frameOverride = frame as PhotoEdits['frame']}>{frame === 'auto' ? 'Auto' : frame === 'portrait' ? 'Portrait' : 'Landscape'}</button>{/each}</div>
             <div class="export-preview-actions" role="group" aria-label="Photo layout">
-              <button type="button" on:click={() => openOrientationEditor(memory)} disabled={isExporting}><SlidersHorizontal size={14} /> Adjust orientation &amp; layout</button>
+              <button type="button" on:click={() => openOrientationEditor(memory)} disabled={isExporting}><SlidersHorizontal size={14} /> Edit…</button>
               <button type="button" on:click={resetPhotoLayout} disabled={isExporting || !hasLayoutEdits}><Undo2 size={14} /> Reset photo layout</button>
             </div>
           </div>
-        {:else if !isVideo && (photoEdits.primaryRotation || photoEdits.secondaryRotation || photoEdits.frame !== 'auto')}
+        {:else if !isVideo && (photoEdits.primaryFlip || photoEdits.secondaryFlip || photoEdits.primaryRotation || photoEdits.secondaryRotation || photoEdits.frame !== 'auto')}
           <p class="orientation-export-note">Photo orientation adjustments apply to still-photo exports. Motion and Live Photos keep their original layout to match the video.</p>
         {/if}
         {#if isPipApplicable}

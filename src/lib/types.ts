@@ -403,6 +403,8 @@ export interface ExplorerData {
 export type PipCorner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
 
 export interface PhotoEdits {
+  primaryFlip?: boolean;
+  secondaryFlip?: boolean;
   primaryRotation: number;
   secondaryRotation: number;
   pipCorner?: PipCorner;

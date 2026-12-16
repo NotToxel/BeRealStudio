@@ -31,6 +31,8 @@ export function exportMedia(mem: ExplorerMemory, primaryPath: string, type: Expo
     pipCorner,
     photoEdits: {
       ...edits, pipCorner,
+      primaryFlip: reversed ? edits.secondaryFlip : edits.primaryFlip,
+      secondaryFlip: reversed ? edits.primaryFlip : edits.secondaryFlip,
       primaryRotation: reversed ? edits.secondaryRotation : edits.primaryRotation,
       secondaryRotation: reversed ? edits.primaryRotation : edits.secondaryRotation,
     },

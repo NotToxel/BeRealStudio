@@ -6,7 +6,7 @@
   import { explorerData, isMemoryVideo, getSafeImageSrc, formatMemoryCaptureTime } from '$lib/memoriesStore';
   import { scanPhotoOrientations, cancelOrientationScan, inspectPhotoPaths, isTauri, getOrientationModelStatus, downloadOrientationModel, onOrientationModelProgress } from '$lib/tauri';
   import { pairedHalfTurn, buildOrientationSuggestion, buildOrientationReviewSuggestion, matchesOrientationConfidence, isOrientationCandidate, rotationLabel } from '$lib/orientationSuggestions';
-  import { scanningArchive, activePhotoArchive, defaultPhotoEdits, getPhotoEdits, photoEditKey, orientationEditor, orientationReviewOpen, photoEditStorageError, orientationScan, photoInspections, savedPhotoEdits, savePhotoEdit, applyBatchPhotoEdits, undoBatchPhotoEdits, readContentDetectionPreference, saveContentDetectionPreference } from '$lib/photoEdits';
+  import { hasVisualEdit, scanningArchive, activePhotoArchive, defaultPhotoEdits, getPhotoEdits, photoEditKey, orientationEditor, orientationReviewOpen, photoEditStorageError, orientationScan, photoInspections, savedPhotoEdits, savePhotoEdit, applyBatchPhotoEdits, undoBatchPhotoEdits, readContentDetectionPreference, saveContentDetectionPreference } from '$lib/photoEdits';
   import type { ExplorerMemory, PhotoEdits, PhotoInspection, PipCorner } from '$lib/types';
   import type { PhotoEditUndo } from '$lib/photoEdits';
   import FilterSelect from '../FilterSelect.svelte';
@@ -65,6 +65,9 @@
       marginY: 29.75 * scale * 100,
     };
   })();
+  let tutorial = true;
+  let noSuggestion = false;
+  let badgeTimer: ReturnType<typeof setTimeout>;
   let scanning = false;
   let completed = 0;
   let total = 0;
@@ -114,7 +117,7 @@
     const saved = $savedPhotoEdits[photoEditKey(m.primaryPath || '', $activePhotoArchive)];
     const status = saved?.status;
     const edits = saved?.edits;
-    const modified = !!edits && !!(edits.primaryRotation || edits.secondaryRotation || edits.frame !== 'auto' || edits.pipCorner);
+    const modified = !!edits && hasVisualEdit(edits);
     return ((!onlyCandidates && confidenceLevel === 'all') || cameraMatches) &&
       (statusFilter === 'all' || (statusFilter === 'modified' ? modified : statusFilter === 'unreviewed' ? !status : status === statusFilter)) &&
       (!query || `${m.dateFormatted} ${m.takenAt} ${m.caption || ''}`.toLowerCase().includes(query.toLowerCase()));
@@ -133,7 +136,7 @@
   $: showingSuggestion = !!currentSuggestion && sameLayout(draft, currentSuggestion);
   $: originalLayout = sameLayout(draft, defaultPhotoEdits);
   function sameLayout(a: PhotoEdits, b: PhotoEdits) {
-    return a.primaryRotation === b.primaryRotation && a.secondaryRotation === b.secondaryRotation &&
+    return !!a.primaryFlip === !!b.primaryFlip && !!a.secondaryFlip === !!b.secondaryFlip && a.primaryRotation === b.primaryRotation && a.secondaryRotation === b.secondaryRotation &&
       a.frame === b.frame && (a.pipCorner ?? 'top-left') === (b.pipCorner ?? 'top-left');
   }
 
@@ -145,20 +148,48 @@
 
   onMount(async () => {
 
-    if ($orientationEditor) statusFilter = 'all';
+    try {
+      tutorial = !localStorage.getItem('studio-editing-intro');
+      localStorage.setItem('studio-editing-intro', 'seen');
+    } catch { /* Storage is optional. */ }
+    if ($orientationEditor) { statusFilter = 'all'; expanded = false; showControls = true; }
     // Selecting the initial preview is part of opening the dialog.
     if (!memory && photos[0]) select(visible[0] || photos[0], false);
     await tick();
     dialog.querySelector<HTMLElement>('.preview-pane')?.focus();
+    const initial = $orientationEditor;
     await refreshDetector();
+    if (initial && alive && memory?.id === initial.id) await checkSelected(initial);
   });
+
+  async function checkSelected(item: ExplorerMemory) {
+    const paths = [item.primaryPath, item.secondaryPath].filter((p): p is string => !!p);
+    const content = useContent && modelState === 'ready';
+    const pending = paths.filter(p => content ? !$photoInspections[p]?.content : !$photoInspections[p]);
+    if (scanning) return;
+    try {
+      if (pending.length && isTauri()) {
+        await scanPhotoOrientations(pending, content, crypto.randomUUID(), progress => {
+          if (!alive || (content && progress.phase !== 'content')) return;
+          photoInspections.update(all => ({ ...all, ...Object.fromEntries(progress.results.map(p => [p.path, p])) }));
+        }, () => alive && !scanning);
+      } else if (pending.length) await loadSelectedDimensions(item);
+      if (!alive || memory?.id !== item.id || paths.some(p => !$photoInspections[p] || $photoInspections[p].error ||
+          (content && !$photoInspections[p].content) || flagged($photoInspections[p]))) return;
+      noSuggestion = true;
+      clearTimeout(badgeTimer);
+      badgeTimer = setTimeout(() => noSuggestion = false, 2800);
+    } catch (error) { if (alive) scanError = String(error); }
+  }
   onDestroy(() => {
+    clearTimeout(badgeTimer);
     scanRun++; alive = false; scanningArchive.set(null);
     if (nativeScanId) void cancelOrientationScan(nativeScanId).catch(() => {});
   });
 
   function close() { orientationReviewOpen.set(false); orientationEditor.set(null); }
   function select(next: ExplorerMemory, record = true) {
+    noSuggestion = false;
     memory = next;
     if (record && $orientationEditor?.id !== next.id) orientationEditor.set(next);
     void loadSelectedDimensions(next);
@@ -241,17 +272,19 @@
     select(first);
     void focusPreview();
   }
+  $: currentKey = photoEditKey(memory?.primaryPath || '', $activePhotoArchive);
+  $: undoIndex = decisionHistory.map(entry => entry.key === currentKey && entry.after === selectedDecision).lastIndexOf(true);
   function undoDecision() {
-    const last = decisionHistory.pop();
+    if (undoIndex < 0) return;
+    const [last] = decisionHistory.splice(undoIndex, 1);
     decisionHistory = [...decisionHistory];
-    if (!last || last.archive !== $activePhotoArchive) return;
     savedPhotoEdits.update(all => {
       if (all[last.key] !== last.after) return all;
       const next = { ...all };
       if (last.before) next[last.key] = last.before; else delete next[last.key];
       return next;
     });
-    select(last.memory);
+    draft = getPhotoEdits(last.memory.primaryPath!);
     notice = 'Decision undone. Review this photo again.';
     void focusPreview();
   }
@@ -350,9 +383,16 @@
     if (target !== 'primary' && memory?.secondaryPath) draft = { ...draft, secondaryRotation: (draft.secondaryRotation + delta + 360) % 360 };
     notice = '';
   }
+  $: canReset = (target !== 'secondary' && !!(draft.primaryRotation || draft.primaryFlip)) ||
+    (target !== 'primary' && !!(draft.secondaryRotation || draft.secondaryFlip));
+  function flip() {
+    if (target !== 'secondary') draft = { ...draft, primaryFlip: !draft.primaryFlip };
+    if (target !== 'primary') draft = { ...draft, secondaryFlip: !draft.secondaryFlip };
+    notice = '';
+  }
   function resetCamera() {
-    if (target !== 'secondary') draft = { ...draft, primaryRotation: 0 };
-    if (target !== 'primary') draft = { ...draft, secondaryRotation: 0 };
+    if (target !== 'secondary') draft = { ...draft, primaryFlip: false, primaryRotation: 0 };
+    if (target !== 'primary') draft = { ...draft, secondaryFlip: false, secondaryRotation: 0 };
     notice = '';
   }
   function clearFilters() { query = ''; onlyCandidates = false; cameraFilter = 'any'; confidenceFilter = 'all'; confidenceLevel = 'all'; statusFilter = 'all'; }
@@ -365,13 +405,13 @@
     return cameras ? `${cameras} · ${turns ? 'Rotation suggested' : uncertain ? 'Check rotation' : 'Check layout'}` : primary ? 'No orientation issue found' : item.timeFormatted;
   }
   function save(status: 'adjusted' | 'keep' = 'adjusted', next = false) {
-    if (!memory?.primaryPath) return;
+    if (!memory?.primaryPath || (status === 'adjusted' && !draftChanged && !(reviewMode && next))) return;
     const index = visible.indexOf(memory);
     const following = visible[index + 1] || visible[index - 1];
     const key = photoEditKey(memory.primaryPath, $activePhotoArchive);
     const before = $savedPhotoEdits[key];
     savePhotoEdit(memory.primaryPath, status === 'keep' ? getPhotoEdits(memory.primaryPath) : draft, status);
-    decisionHistory = [...decisionHistory.slice(-29), { memory, key, archive: $activePhotoArchive, before, after: $savedPhotoEdits[key] }];
+    decisionHistory = [...decisionHistory, { memory, key, archive: $activePhotoArchive, before, after: $savedPhotoEdits[key] }];
     if (status === 'keep') { draft = getPhotoEdits(memory.primaryPath); }
     undoBatch = null;
     notice = status === 'keep' ? 'Kept as-is.' : 'Photo adjustments saved.';
@@ -471,14 +511,19 @@
     {#if expanded}
       <button type="button" aria-expanded={showSidebar} on:click={() => showSidebar = !showSidebar}><PanelLeft size={15}/>{showSidebar ? 'Hide sidebar' : 'Show sidebar'}</button>
     {/if}
-    <div class="header-copy"><h2 id="orientation-title">{expanded ? 'Orientation gallery' : 'Orientation & layout'}</h2>
+    <div class="header-copy"><h2 id="orientation-title">{expanded ? 'Editing gallery' : 'Editing'}</h2>
     </div>
     <button type="button" aria-expanded={showShortcuts} on:click={() => showShortcuts = !showShortcuts}><Keyboard size={16}/>Shortcuts</button>
     {#if expanded}
       <button type="button" aria-expanded={showControls} on:click={() => showControls = !showControls}><PanelRight size={15}/>{showControls ? 'Hide controls' : 'Show controls'}</button>
     {/if}
     <button type="button" data-close class="icon-button" on:click={close} aria-label="Close orientation review"><X size={20} /></button>
-    {#if showShortcuts}
+    {#if tutorial}
+      <div class="intro">
+        <span>Choose a camera, rotate or flip it, then compare and save. Edits are non-destructive and never change the original image. Use Saved edits to revisit changes.</span>
+        <button type="button" on:click={() => tutorial = false}>Got it</button>
+      </div>
+    {:else if showShortcuts}
       <div class="keyboard-hints" aria-label="Keyboard shortcuts">
         <span title="Previous / next photo"><kbd>←</kbd><kbd>→</kbd> Browse</span>
         <span title="Primary / secondary / both cameras"><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> Camera</span>
@@ -522,6 +567,10 @@
       </div>
       <div class="review-filters">
         <button type="button" class="review-button" disabled={!candidates.length} on:click={startReview}><Eye size={15} /> Review suggestions</button>
+        <button type="button" class="review-button" on:click={async () => {
+          clearFilters(); statusFilter = 'modified'; reviewMode = false;
+          await tick(); if (visible[0]) select(visible[0]);
+        }}>Saved edits</button>
         <div class="section-heading"><h3>Photos to review</h3><span class="result-count">{visible.length.toLocaleString()}</span></div>
         <label class="search-field"><Search size={15} /><input class="search" type="search" bind:value={query} placeholder="Search date or caption" aria-label="Search orientation review" /></label>
         <div class="status-filter"><span>Show</span><FilterSelect label="Review status" bind:value={statusFilter} options={statusOptions} /></div>
@@ -542,7 +591,7 @@
           <button type="button" class="memory-row" class:selected={memory?.id === item.id} aria-pressed={memory?.id === item.id} on:click={() => select(item)}>
             <span class="row-date">{item.dateFormatted}{#if $savedPhotoEdits[photoEditKey(item.primaryPath || '', $activePhotoArchive)]}<Check size={13} aria-label="Reviewed" />{/if}</span>
             {#if edits && statusFilter === 'modified'}
-              <small>Primary {edits.primaryRotation}° · Secondary {edits.secondaryRotation}° · {edits.frame} {edits.pipCorner || ''}</small>
+              <small>Primary {edits.primaryRotation}°{edits.primaryFlip ? ' flipped' : ''} · Secondary {edits.secondaryRotation}°{edits.secondaryFlip ? ' flipped' : ''} · {edits.frame} {edits.pipCorner || ''}</small>
             {:else}<small>{rowReason(item)}</small>{/if}
             {#if $photoInspections[item.primaryPath || '']?.content?.candidate}<small class="row-confidence">Primary {confidenceLabel($photoInspections[item.primaryPath || ''], manual)}</small>{/if}
             {#if $photoInspections[item.secondaryPath || '']?.content?.candidate}<small class="row-confidence">Secondary {confidenceLabel($photoInspections[item.secondaryPath || ''], manual)}</small>{/if}
@@ -580,12 +629,13 @@
               </div>
             </div>
             <div class="preview-navigation"><button type="button" aria-label="Previous photo" disabled={visible.findIndex(item => item.id === memory?.id) <= 0} use:holdBrowse={-1}><ChevronLeft size={16} /></button><span>{visible.findIndex(item => item.id === memory?.id) >= 0 ? `${visible.findIndex(item => item.id === memory?.id) + 1} / ${visible.length}` : 'Reviewed photo'}</span><button type="button" aria-label="Next photo" disabled={visible.findIndex(item => item.id === memory?.id) < 0 || visible.findIndex(item => item.id === memory?.id) >= visible.length - 1} use:holdBrowse={1}><ChevronRight size={16} /></button></div>
+            {#if noSuggestion}<span class="no-suggestion" role="status">No changes suggested</span>{/if}
             <div class="confidence-readout">
               {#each [memory.primaryPath, memory.secondaryPath] as path, i}
                 {#if path}
                   {@const photo = $photoInspections[path]}
                   {@const prediction = photo?.content}
-                  <div class="camera-score" title={cameraReason(photo)}>
+                  <div class="camera-score" title={(i ? 'Secondary is the original inset camera. ' : 'Primary is the original main camera. ') + 'Confidence estimates how certain the detector is about this camera’s rotation. ' + cameraReason(photo)}>
                     <strong>{i ? 'Secondary' : 'Primary'}</strong>
                     {#if prediction}
                       <span class:manual={doubleTurn || !prediction.confident}>
@@ -609,7 +659,7 @@
               <p class="target-help">{target === 'primary' ? 'Main camera in the original.' : target === 'secondary' ? 'Inset camera in the original.' : 'Turn each camera by the same amount.'}</p>
               <div class="rotation-buttons"><button type="button" on:click={() => rotate(-90)}><RotateCcw size={16} /> Left 90°</button><button type="button" on:click={() => rotate(90)}><RotateCw size={16} /> Right 90°</button></div>
               <small class="rotation-readout">Primary {draft.primaryRotation}°{memory.secondaryPath ? ` · Secondary ${draft.secondaryRotation}°` : ''}</small>
-              <div class="rotation-extras"><button type="button" on:click={() => rotate(180)}><RotateCw size={15} /> Turn 180°</button><button type="button" on:click={resetCamera} title="Reset rotation for the selected camera only"><Undo2 size={14} /> Reset rotation</button></div>
+              <div class="rotation-extras"><button type="button" on:click={() => rotate(180)}>180°</button><button type="button" on:click={flip} aria-pressed={target === 'primary' ? !!draft.primaryFlip : target === 'secondary' ? !!draft.secondaryFlip : !!draft.primaryFlip && !!draft.secondaryFlip}>Flip</button><button type="button" disabled={!canReset} on:click={resetCamera} title="Reset the selected camera">Reset</button></div>
             </fieldset>
             <fieldset class="frame-field"><legend>Export layout</legend>
               <div class="frame-options">{#each ['auto', 'portrait', 'landscape'] as frame}<button type="button" class:active={draft.frame === frame} aria-pressed={draft.frame === frame} on:click={() => { draft = { ...draft, frame: frame as PhotoEdits['frame'] }; }}>{#if frame === 'auto'}<Maximize2 size={18} />{:else if frame === 'portrait'}<RectangleVertical size={18} />{:else}<RectangleHorizontal size={18} />{/if}{frame === 'auto' ? 'Auto' : frame === 'portrait' ? 'Portrait' : 'Landscape'}</button>{/each}</div>
@@ -626,12 +676,12 @@
           {#if notice}<p class="notice" role="status">{notice}</p>{/if}
           <div class="footer-actions">
             <div>
-              <button type="button" disabled={!decisionHistory.length} on:click={undoDecision}><Undo2 size={14} /> Undo decision</button>
-              <button type="button" disabled={!draftChanged && !!selectedDecision} on:click={() => save()}><Check size={15} /> Save</button>
+              <button type="button" disabled={undoIndex < 0} on:click={undoDecision}><Undo2 size={14} /> Undo decision</button>
+              <button type="button" disabled={!draftChanged} on:click={() => save()}><Check size={15} /> Save</button>
             </div>
             <div>
               <button type="button" on:click={() => save('keep', true)}>{reviewMode ? 'Reject & next' : 'Keep as-is & next'}</button>
-              <button type="button" class="primary-button" on:click={() => save('adjusted', true)}>{reviewMode ? 'Approve & next' : 'Save & next'}</button>
+              <button type="button" class="primary-button" disabled={!draftChanged && !reviewMode} on:click={() => save('adjusted', true)}>{reviewMode ? 'Approve & next' : 'Save & next'}</button>
             </div>
           </div>
         </footer>
@@ -725,7 +775,7 @@
   button.active { background: var(--bg-card-hover); border-color: var(--border-focus); color: var(--text-main); }
   .target-help { font-size: 12px; margin-top: 8px; min-height: 18px; }
   .rotation-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 10px 0 8px; } .rotation-buttons button { padding: 9px 4px; font-size: 12px; }
-  .rotation-readout { font-size: 12px; font-variant-numeric: tabular-nums; } .rotation-extras { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 9px; } .rotation-extras button { min-height: 34px; padding: 7px 4px; gap: 4px; font-size: 12px; white-space: nowrap; }
+  .rotation-readout { font-size: 12px; font-variant-numeric: tabular-nums; } .rotation-extras { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 9px; } .rotation-extras button { min-height: 34px; padding: 7px 4px; gap: 4px; font-size: 12px; white-space: nowrap; }
   .frame-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; } .frame-options button { flex-direction: column; gap: 7px; padding: 10px 2px; font-size: 12px; } .frame-field small, .corner-field small { margin-top: 7px; font-size: 12px; }
   .corner-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; } .corner-grid button { padding: 6px 4px; height: 56px; min-height: 56px; }
   .corner-frame { position: relative; flex-shrink: 0; border: 1px solid var(--text-secondary); border-radius: 3px; } .corner-mark { position: absolute; box-sizing: border-box; border: 1px solid currentColor; background: var(--text-secondary); border-radius: 2px; } .corner-grid button.active .corner-mark { background: var(--status-info); border-color: var(--status-info); }
@@ -784,4 +834,13 @@
     .camera-score b { grid-area: auto; }
     .confidence-readout { flex-basis: auto; }
   }
+  .intro { display: flex; align-items: center; gap: 14px; flex-basis: 100%; font-size: 13px; color: var(--text-secondary); }
+  .intro button { flex-shrink: 0; }
+  .preview-pane { position: relative; }
+  .no-suggestion { position: absolute; top: 14px; z-index: 4; align-self: center; border-radius: 7px; background: var(--bg-card); padding: 7px 12px; font-size: 13px; animation: fade-away 2.8s forwards; }
+  @keyframes fade-away { 80% { opacity: 1; } 100% { opacity: 0; } }
+  .preview-pane .confidence-readout { display: flex; flex-wrap: wrap; justify-content: center; align-self: center; flex: 0 0 auto; }
+  .confidence-readout .camera-score { display: inline-flex; gap: 5px; font-size: 11px; padding: 3px 6px; cursor: help; }
+  .confidence-readout .camera-score b { font-size: 12px; }
+  .rotation-extras button[aria-pressed="true"] { color: var(--status-info); }
 </style>

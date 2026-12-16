@@ -93,6 +93,7 @@ try {
   await page.waitForSelector('dialog[open]');
   await page.waitForFunction(() => document.querySelector('dialog .photo-preview')?.getAttribute('aria-busy') === 'false' && document.querySelector('dialog .photo-preview img')?.complete);
   if (process.env.ORIENTATION_UI_SCREENSHOT) await page.screenshot({ path: process.env.ORIENTATION_UI_SCREENSHOT });
+  await click('Got it');
   assert.ok(await page.$eval('dialog [aria-label="Keyboard shortcuts"]', element => element.getBoundingClientRect().height > 0), 'Shortcuts must be visible before entering review');
   await click('Shortcuts');
   assert.equal(await page.$('dialog .keyboard-hints'), null);
@@ -148,7 +149,7 @@ try {
   await page.focus('dialog .preview-pane');
   await page.keyboard.press('g');
   await page.waitForFunction(() => document.querySelector('dialog').classList.contains('expanded'));
-  assert.equal(await page.$eval('dialog h2', element => element.textContent), 'Orientation gallery');
+  assert.equal(await page.$eval('dialog h2', element => element.textContent), 'Editing gallery');
   await click('Show controls');
   assert.notEqual(await page.$eval('dialog .edit-controls', el => getComputedStyle(el).display), 'none');
   await click('Hide controls');
@@ -172,7 +173,7 @@ try {
   await click('Secondary');
   await click('Right 90\u00b0');
   assert.ok((await cornerShape()).inset > 1, 'Secondary rotation immediately updates the inset shape');
-  await click('Reset rotation');
+  await click('Reset');
   await click('Primary');
   await click('Right 90°');
   assert.equal(await page.$eval('dialog .decision-status', element => element.textContent), 'Unsaved changes');
@@ -213,6 +214,9 @@ try {
     return edits.getPhotoEdits(path).primaryRotation;
   }, photos[0]), 90, 'Rescanning must preserve a manual decision');
 
+  await click('Flip');
+  assert.equal(await page.$eval('dialog .rotation-extras button:nth-child(2)', el => el.getAttribute('aria-pressed')), 'true');
+  await click('Flip');
   await click('Both');
   await click('Right 90°');
   await click('Secondary');
@@ -231,7 +235,7 @@ try {
     const edits = await window.__orientationTestImport('photoEdits');
     return edits.getPhotoEdits(path);
   }, photos[0]);
-  assert.deepEqual(saved, { primaryRotation: 180, secondaryRotation: 180, frame: 'landscape', pipCorner: 'bottom-right' });
+  assert.deepEqual(saved, { primaryFlip: false, secondaryFlip: false, primaryRotation: 180, secondaryRotation: 180, frame: 'landscape', pipCorner: 'bottom-right' });
 
   await click('Restore original photo');
   assert.ok(await page.$eval('dialog .recommendation-slot button:last-child', el => el.disabled));
@@ -240,7 +244,7 @@ try {
     const edits = await window.__orientationTestImport('photoEdits'); return edits.getPhotoEdits(path);
   }, photos[0]), saved, 'Restoring the preview does not overwrite saved adjustments');
   await click('Both');
-  await click('Turn 180\u00b0');
+  await click('180°');
   await click('Landscape');
   await page.click('dialog [aria-label="bottom right"]');
   await click('Compare original');
@@ -278,14 +282,26 @@ try {
   await click('Review suggestions');
   await page.waitForFunction(() => document.querySelector('dialog').classList.contains('review-mode'));
   const reviewing = await page.$eval('dialog .photo-title h3', element => element.textContent);
+  const returnToReviewed = async () => {
+    const current = await page.$eval('dialog .photo-title h3', el => el.textContent);
+    if (current !== reviewing) {
+      await page.keyboard.press('z');
+      assert.equal(await page.$eval('dialog .photo-title h3', el => el.textContent), current, 'Undo never changes photos');
+      if (!await page.$('dialog .workbench:not(.hidden)') || await page.$('dialog.hide-sidebar')) await click('Show sidebar');
+      await choose('Review status', 'all');
+      await page.evaluate(name => [...document.querySelectorAll('dialog .memory-row')].find(el => el.textContent.includes(name)).click(), reviewing);
+    }
+  };
   await click('Approve & next');
+  await returnToReviewed();
   await click('Undo decision');
   assert.equal(await page.$eval('dialog .photo-title h3', element => element.textContent), reviewing, 'Undo returns to the decided photo');
   assert.equal(await page.$eval('dialog .decision-status', element => element.textContent) === 'Saved', false, 'Undo removes the accidental approval');
   await click('Reject & next');
+  await returnToReviewed();
   await click('Undo decision');
   assert.equal(await page.$eval('dialog .photo-title h3', element => element.textContent), reviewing, 'Rejections can also be undone');
-  await click('Show sidebar');
+  if (await page.$('dialog.hide-sidebar')) await click('Show sidebar');
   await page.focus('dialog input[type="search"]');
   await page.type('dialog input[type="search"]', 'r');
   assert.equal(await page.$eval('dialog .photo-title h3', element => element.textContent), reviewing, 'Typing in search must not reject a photo');
@@ -301,9 +317,11 @@ try {
   await page.keyboard.press('z');
   assert.equal(await page.$eval('dialog .photo-title h3', element => element.textContent), reviewing);
   await page.keyboard.press('Enter');
+  await returnToReviewed();
   await page.keyboard.press('z');
   assert.equal(await page.$eval('dialog .photo-title h3', element => element.textContent), reviewing, 'Enter approves and advances; Z restores the decided photo');
   await page.keyboard.press('r');
+  await returnToReviewed();
   await page.keyboard.press('z');
   assert.equal(await page.$eval('dialog .photo-title h3', element => element.textContent), reviewing, 'R rejects and advances; Z restores the decided photo');
   await click('Back to editor');

@@ -553,6 +553,7 @@ fn run_toolkit(
                 let ext = config.convert_format.extension();
                 let dest = dir_singles.join(format!("{}.{}", filename_base, ext));
                 photo_edits::open_edited(&src, if role == "primary" { edits.primary_rotation } else if role == "secondary" { edits.secondary_rotation } else { 0 }, PhotoFrame::Auto)
+                    .map(|image| if (role == "primary" && edits.primary_flip) || (role == "secondary" && edits.secondary_flip) { image.fliph() } else { image })
                     .and_then(|image| image_ops::save_rgb_image(&image.into_rgb8(), &dest, &config.convert_format, config.quality))
                     .map(|_| {
                         let ft = filetime::FileTime::from_unix_time(dt.timestamp(), 0);
@@ -594,7 +595,7 @@ fn run_toolkit(
                 pairs_lock.push(PhotoPair {
                     primary: p, secondary: s, dt, location: post.location.as_ref(),
                     caption: post.caption.as_deref(), bts_path: bts_out,
-                    edits: PhotoEdits { primary_rotation: 0, secondary_rotation: 0, ..edits },
+                    edits: PhotoEdits { primary_rotation: 0, secondary_rotation: 0, primary_flip: false, secondary_flip: false, ..edits },
                     capture_timezone,
                 });
             }

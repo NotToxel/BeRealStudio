@@ -42,6 +42,10 @@ if (typeof localStorage !== 'undefined') savedPhotoEdits.subscribe(value => {
   } catch { photoEditStorageError.set('Edits are available for this session, but could not be saved. Free some storage and save again before closing the app.'); }
 });
 
+export function hasVisualEdit(edits: PhotoEdits) {
+  return !!(edits.primaryRotation || edits.secondaryRotation || edits.primaryFlip || edits.secondaryFlip ||
+    edits.frame !== 'auto' || (edits.pipCorner && edits.pipCorner !== 'top-left'));
+}
 export function getSavedPhotoEdit(path: string, archive = get(activePhotoArchive)) {
   return get(savedPhotoEdits)[key(path, archive)];
 }

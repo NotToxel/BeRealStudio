@@ -9,6 +9,8 @@ use super::types::PipCorner;
 #[serde(rename_all = "camelCase", default)]
 pub struct PhotoEdits {
     pub primary_rotation: u16,
+    pub primary_flip: bool,
+    pub secondary_flip: bool,
     pub secondary_rotation: u16,
     pub pip_corner: Option<PipCorner>,
     pub frame: PhotoFrame,
