@@ -15,6 +15,12 @@
   import PhotoPreview from './PhotoPreview.svelte';
   import { defaultPhotoEdits, getPhotoEdits, savedPhotoEdits, activePhotoArchive } from '$lib/photoEdits';
 
+  // Inspection gestures must stay local to each comparison pane.
+  export let reviewEdits: import('$lib/types').PhotoEdits | undefined = undefined;
+  export let reviewSources: Map<string, Promise<HTMLImageElement>> | undefined = undefined;
+  export let onReviewCorner: ((corner: PipCorner) => void) | undefined = undefined;
+  let reviewLayout: import('$lib/viewerLayout').Layout = {};
+  $: { primarySrc; reviewLayout = {}; }
   export let primaryAspect: number | undefined = undefined;
   export let primarySrc: string | undefined = undefined;
   export let secondarySrc: string | undefined = undefined;
@@ -41,8 +47,8 @@
   export let showDebugBadge: boolean | undefined = undefined;
 
   const { layouts, perspective } = viewerLayout();
-  $: layout = layouts.get(primarySrc || '') ?? {};
-  $: swapped = forceSwapped ?? (!!secondarySrc && (layout.swapped ?? (($perspective ?? $globalPerspective) === 'secondary')));
+  $: layout = reviewEdits ? reviewLayout : layouts.get(primarySrc || '') ?? {};
+  $: swapped = forceSwapped ?? (!!secondarySrc && (layout.swapped ?? (!reviewEdits && (($perspective ?? $globalPerspective) === 'secondary'))));
 
   let isPlayingBts = false;
   let isBtsMuted = true;
@@ -63,10 +69,15 @@
   type PipCorner = typeof corners[number];
   let pipCorner: PipCorner = 'top-left';
   let measuredAspect: number | undefined;
-  $: edits = $savedPhotoEdits && $activePhotoArchive && primarySrc ? getPhotoEdits(primarySrc) : defaultPhotoEdits;
+  $: edits = reviewEdits ?? ($savedPhotoEdits && $activePhotoArchive && primarySrc ? getPhotoEdits(primarySrc) : defaultPhotoEdits);
   $: pipCorner = layout.corner ?? edits.pipCorner ?? 'top-left';
   function moveInset(corner: PipCorner) {
     if (!primarySrc) return;
+    if (reviewEdits) {
+      if (onReviewCorner) onReviewCorner(corner);
+      else reviewLayout = { ...layout, corner };
+      return;
+    }
     layout = { ...layout, corner };
     layouts.set(primarySrc, layout);
     rememberExportLayout(primarySrc, layout);
@@ -83,13 +94,15 @@
   $: expectedPhotoAspect = displayEdits.frame === 'portrait' ? 3 / 4
     : displayEdits.frame === 'landscape' ? 4 / 3
     : sourceAspect && (displayEdits.primaryRotation % 180 ? 1 / sourceAspect : sourceAspect);
+  // A corner-only edit reuses the current render and emits no new dimensions.
+  $: primaryTurn = displayEdits.primaryRotation;
+  $: photoFrame = displayEdits.frame;
   $: {
-    // A new source or framing needs its own measured ratio.
     primarySrc;
     secondarySrc;
     photoSwapped;
-    displayEdits.primaryRotation;
-    displayEdits.frame;
+    primaryTurn;
+    photoFrame;
     measuredAspect = undefined;
   }
   $: photoAspect = measuredAspect ?? expectedPhotoAspect ?? 3 / 4;
@@ -110,6 +123,7 @@
   function toggleSwap(e?: Event) {
     if ((!interactive && !allowPreviewSwap) || forceSwapped !== undefined || !primarySrc || !secondarySrc) return;
     e?.stopPropagation();
+    if (reviewEdits) { reviewLayout = { ...layout, swapped: !swapped }; return; }
     layout = { ...layout, swapped: !swapped };
     layouts.set(primarySrc, layout);
     rememberExportLayout(primarySrc, layout);
@@ -563,6 +577,8 @@
   bind:this={containerEl}
   class="bereal-frame-container size-{size}"
   class:interactive
+  class:review-frame={!!reviewEdits}
+  style:--photo-aspect={photoAspect}
   class:fill-tile={fillTile}
   class:is-hovered={isHovered}
   style:aspect-ratio={isPhotoPair && !fillTile ? photoAspect : undefined}
@@ -626,7 +642,7 @@
         <track kind="captions" />
       </video>
     {:else if photoMode && primarySrc}
-      <PhotoPreview primaryPath={(photoSwapped ? secondarySrc : primarySrc) || primarySrc} secondaryPath={secondarySrc ? (photoSwapped ? primarySrc : secondarySrc) : undefined} edits={displayEdits} corner={pipCorner} native={false} maxSize={previewMaxSize ?? (size === 'lg' ? 900 : size === 'md' ? 400 : 200)} fill={fillTile} crop={fillTile} {alt} expectedAspect={expectedPhotoAspect} separateInset={separatePhotoInset || fillTile || size === 'lg' || interactive} {showSwapTooltip} {mediaTransform} {animateZoom} onInsetClick={interactive || allowPreviewSwap ? toggleSwap : undefined} onInsetMove={interactive ? moveInset : undefined} on:dimensions={(event) => measuredAspect = event.detail.width / event.detail.height} />
+      <PhotoPreview {reviewSources} primaryPath={(photoSwapped ? secondarySrc : primarySrc) || primarySrc} secondaryPath={secondarySrc ? (photoSwapped ? primarySrc : secondarySrc) : undefined} edits={displayEdits} corner={pipCorner} native={false} maxSize={previewMaxSize ?? (size === 'lg' ? 900 : size === 'md' ? 400 : 200)} fill={fillTile} crop={fillTile} {alt} expectedAspect={expectedPhotoAspect} separateInset={separatePhotoInset || fillTile || size === 'lg' || interactive} {showSwapTooltip} {mediaTransform} {animateZoom} onInsetClick={interactive || allowPreviewSwap ? toggleSwap : undefined} onInsetMove={interactive ? moveInset : undefined} on:dimensions={(event) => measuredAspect = event.detail.width / event.detail.height} />
     {:else if largeImage}
       <img
         src={largeImage}
@@ -639,7 +655,7 @@
       />
     {:else}
       <div class="media-placeholder">
-        <span class="placeholder-text">Photo Unavailable</span>
+        <span class="placeholder-text">Photo unavailable</span>
       </div>
     {/if}
   </div>
@@ -680,7 +696,7 @@
           >
             {#if isPlayingBts}
               <Pause size={size === 'lg' ? 12 : 11} class="bts-icon" />
-              <span>BTS Playing</span>
+              <span>BTS playing</span>
             {:else}
               <Film size={size === 'lg' ? 12 : 11} class="bts-icon" />
               <span>{badgeText}</span>
@@ -729,7 +745,7 @@
 
           {#if debugInfo || lateExact}
             <div class="popover-detail-row">
-              <span class="detail-label">Timing Offset:</span>
+              <span class="detail-label">Timing offset</span>
               <span class="detail-value">{lateExact || debugInfo}</span>
             </div>
           {/if}
@@ -962,7 +978,7 @@
     >
       {#if isPlayingBts}
         <Pause size={12} />
-        <span>BTS Playing</span>
+        <span>BTS playing</span>
       {:else}
         <Film size={12} />
         <span>BTS</span>
@@ -1054,6 +1070,12 @@
   .bereal-frame-container.size-lg {
     border-radius: 24px;
     box-shadow: 0 16px 40px rgba(0, 0, 0, 0.8);
+  }
+
+  .bereal-frame-container.review-frame {
+    width: min(100cqw, calc(100cqh * var(--photo-aspect)));
+    border-radius: var(--radius-md);
+    box-shadow: none;
   }
 
   .large-canvas-wrap {

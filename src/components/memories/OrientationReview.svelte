@@ -2,14 +2,14 @@
   import NavigationState from '$components/NavigationState.svelte';
   import Toggle from '$components/Toggle.svelte';
   import { onDestroy, onMount, tick } from 'svelte';
-  import { explorerData, isMemoryVideo, getSafeImageSrc } from '$lib/memoriesStore';
+  import { explorerData, isMemoryVideo, getSafeImageSrc, formatMemoryCaptureTime } from '$lib/memoriesStore';
   import { scanPhotoOrientations, cancelOrientationScan, inspectPhotoPaths, isTauri, getOrientationModelStatus, downloadOrientationModel, onOrientationModelProgress } from '$lib/tauri';
-  import { buildOrientationSuggestion, buildOrientationReviewSuggestion, matchesOrientationConfidence, isOrientationCandidate, rotationLabel } from '$lib/orientationSuggestions';
-  import { activePhotoArchive, defaultPhotoEdits, getPhotoEdits, photoEditKey, orientationEditor, orientationReviewOpen, photoEditStorageError, photoInspections, savedPhotoEdits, savePhotoEdit, applyBatchPhotoEdits, undoBatchPhotoEdits, readContentDetectionPreference, saveContentDetectionPreference } from '$lib/photoEdits';
+  import { pairedHalfTurn, buildOrientationSuggestion, buildOrientationReviewSuggestion, matchesOrientationConfidence, isOrientationCandidate, rotationLabel } from '$lib/orientationSuggestions';
+  import { activePhotoArchive, defaultPhotoEdits, getPhotoEdits, photoEditKey, orientationEditor, orientationReviewOpen, photoEditStorageError, orientationScan, photoInspections, savedPhotoEdits, savePhotoEdit, applyBatchPhotoEdits, undoBatchPhotoEdits, readContentDetectionPreference, saveContentDetectionPreference } from '$lib/photoEdits';
   import type { ExplorerMemory, PhotoEdits, PhotoInspection, PipCorner } from '$lib/types';
   import type { PhotoEditUndo } from '$lib/photoEdits';
   import FilterSelect from '../FilterSelect.svelte';
-  import PhotoPreview from './PhotoPreview.svelte';
+  import DualCameraFrame from './DualCameraFrame.svelte';
   import X from 'lucide-svelte/icons/circle-x';
   import RotateCcw from 'lucide-svelte/icons/rotate-ccw';
   import RotateCw from 'lucide-svelte/icons/rotate-cw';
@@ -24,6 +24,9 @@
   import Maximize2 from 'lucide-svelte/icons/maximize-2';
   import ChevronLeft from 'lucide-svelte/icons/chevron-left';
   import ChevronRight from 'lucide-svelte/icons/chevron-right';
+  import Keyboard from 'lucide-svelte/icons/keyboard';
+  import PanelLeft from 'lucide-svelte/icons/panel-left';
+  import PanelRight from 'lucide-svelte/icons/panel-right';
   import Eye from 'lucide-svelte/icons/eye';
 
   let dialog: HTMLDialogElement;
@@ -32,14 +35,17 @@
   let target: 'primary' | 'secondary' | 'both' = 'primary';
   let comparing = false;
   let expanded = false;
+  let showSidebar = false;
+  let showControls = false;
+  let showShortcuts = true;
   let reviewMode = false;
-  let originalRatio = 3 / 4;
+  const reviewSources = new Map<string, Promise<HTMLImageElement>>();
   let decisionHistory: Array<{ memory: ExplorerMemory; key: string; archive: string; before: typeof selectedDecision; after: typeof selectedDecision }> = [];
   $: frameRatio = (() => {
     if (draft.frame === 'portrait') return 3 / 4;
     if (draft.frame === 'landscape') return 4 / 3;
     const photo = $photoInspections[memory?.primaryPath || ''];
-    if (!photo?.width || !photo?.height) return previewRatio;
+    if (!photo?.width || !photo?.height) return 3 / 4;
     return draft.primaryRotation % 180 ? photo.height / photo.width : photo.width / photo.height;
   })();
   $: insetRatio = (() => {
@@ -69,9 +75,9 @@
   let scanSeconds = 0;
   let listLimit = 200;
   let scanError = '';
-  let scanned = false;
+  let scanned = !!$orientationScan?.finished;
   let useContent = readContentDetectionPreference();
-  let scanWithContent = false;
+  let scanWithContent = $orientationScan?.content ?? false;
   let modelState: 'checking' | 'missing' | 'downloading' | 'ready' | 'unavailable' | 'error' = 'checking';
   let modelError = '';
   let downloadPercentage = 0;
@@ -88,7 +94,7 @@
     { value: '95', label: 'Verified rotations · 95%+' }, { value: '99', label: 'Verified rotations · 99%+' },
     { value: 'uncertain', label: 'Uncertain rotations' }, { value: 'layout', label: 'Layout / metadata only' },
   ];
-  let onlyCandidates = false;
+  let onlyCandidates = !!$orientationScan?.completed.size && !$orientationEditor;
   let cameraFilter = 'any';
   let statusFilter = 'unreviewed';
   let query = '';
@@ -98,7 +104,10 @@
   $: photos = ($explorerData?.memories || []).filter(m => !isMemoryVideo(m) && !!m.primaryPath);
   $: visible = photos.filter(m => {
     const p = $photoInspections[m.primaryPath || ''], s = $photoInspections[m.secondaryPath || ''];
-    const matches = (photo?: PhotoInspection) => flagged(photo) && matchesOrientationConfidence(photo, confidenceLevel) && (confidenceFilter === 'all' || (confidenceFilter === 'strong' ? photo?.content?.confident && photo.content.rotation !== 0 : photo?.content?.candidate && !photo.content.confident));
+    const manual = pairedHalfTurn(p, s);
+    const matches = (photo?: PhotoInspection) => manual
+      ? (confidenceLevel === 'all' || confidenceLevel === 'uncertain') && confidenceFilter !== 'strong'
+      : flagged(photo) && matchesOrientationConfidence(photo, confidenceLevel) && (confidenceFilter === 'all' || (confidenceFilter === 'strong' ? photo?.content?.confident && photo.content.rotation !== 0 : photo?.content?.candidate && !photo.content.confident));
     const primaryFlag = matches(p), secondaryFlag = matches(s);
     const cameraMatches = cameraFilter === 'any' ? primaryFlag || secondaryFlag : cameraFilter === 'primary' ? primaryFlag : cameraFilter === 'secondary' ? secondaryFlag : primaryFlag && secondaryFlag;
     const saved = $savedPhotoEdits[photoEditKey(m.primaryPath || '', $activePhotoArchive)];
@@ -113,18 +122,20 @@
   $: failed = photos.filter(m => $photoInspections[m.primaryPath || '']?.error || $photoInspections[m.secondaryPath || '']?.error).length;
   $: contentFailed = photos.filter(m => $photoInspections[m.primaryPath || '']?.contentError || $photoInspections[m.secondaryPath || '']?.contentError).length;
   $: if ($orientationEditor) select($orientationEditor);
-  $: landscapeHint = memory && (() => {
-    const p = $photoInspections[memory.primaryPath || ''];
-    const w = p?.width || memory.width || 0, h = p?.height || memory.height || 0;
-    return draft.primaryRotation % 180 === 0 ? w > h : h > w;
-  })();
-  $: availableSuggestions = visible.filter(m => suggestion(m) !== null && (m.id !== memory?.id || !hasDraftChanges(draft, memory)));
+  $: batchCandidates = visible.filter(m => suggestion(m) !== null);
+  $: availableSuggestions = draftChanged ? batchCandidates.filter(m => m.id !== memory?.id) : batchCandidates;
   $: { query; cameraFilter; statusFilter; confidenceFilter; confidenceLevel; onlyCandidates; listLimit = 200; }
   $: selectedDecision = memory ? $savedPhotoEdits[photoEditKey(memory.primaryPath || '', $activePhotoArchive)] : undefined;
   $: draftChanged = !!memory && !!($savedPhotoEdits && hasDraftChanges(draft, memory));
-  $: currentSuggestion = memory && $photoInspections && reviewSuggestion(memory);
-  $: showingSuggestion = currentSuggestion && draft.primaryRotation === currentSuggestion.primaryRotation && draft.secondaryRotation === currentSuggestion.secondaryRotation && draft.frame === currentSuggestion.frame && draft.pipCorner === currentSuggestion.pipCorner;
-  let previewRatio = 3 / 4;
+  $: currentSuggestion = memory && !selectedDecision && $photoInspections && reviewSuggestion(memory);
+  $: doubleTurn = memory && pairedHalfTurn($photoInspections[memory.primaryPath || ''], $photoInspections[memory.secondaryPath || '']);
+  $: showingSuggestion = !!currentSuggestion && sameLayout(draft, currentSuggestion);
+  $: originalLayout = sameLayout(draft, defaultPhotoEdits);
+  function sameLayout(a: PhotoEdits, b: PhotoEdits) {
+    return a.primaryRotation === b.primaryRotation && a.secondaryRotation === b.secondaryRotation &&
+      a.frame === b.frame && (a.pipCorner ?? 'top-left') === (b.pipCorner ?? 'top-left');
+  }
+
 
   onMount(async () => {
     dialog.showModal();
@@ -166,6 +177,40 @@
       });
     } catch { /* Rendering still reports failures; scanning can retry metadata. */ }
   }
+  // Pointer holds mirror keyboard repeat. Leave normal clicks (including
+  // assistive technology clicks) to the native button.
+  function holdBrowse(button: HTMLButtonElement, delta: number) {
+    let timer: ReturnType<typeof setTimeout>;
+    let repeated = false;
+    function stop() { clearTimeout(timer); }
+    function start(event: PointerEvent) {
+      if (!event.isPrimary || event.button !== 0) return;
+      repeated = false;
+      button.setPointerCapture(event.pointerId);
+      function repeat() {
+        if (button.disabled) return;
+        repeated = true;
+        navigate(delta);
+        timer = setTimeout(repeat, 120);
+      }
+      timer = setTimeout(repeat, 380);
+    }
+    function click(event: MouseEvent) {
+      if (!repeated || event.detail === 0) navigate(delta);
+      repeated = false;
+    }
+    button.addEventListener('pointerdown', start);
+    button.addEventListener('lostpointercapture', stop);
+    button.addEventListener('click', click);
+    window.addEventListener('blur', stop);
+    return { destroy() {
+      stop();
+      button.removeEventListener('pointerdown', start);
+      button.removeEventListener('lostpointercapture', stop);
+      button.removeEventListener('click', click);
+      window.removeEventListener('blur', stop);
+    } };
+  }
   function navigate(delta: number) {
     const index = visible.findIndex(item => item.id === memory?.id);
     const next = visible[index + delta];
@@ -206,7 +251,7 @@
   }
   function keyboard(event: KeyboardEvent) {
     if ((event.target as HTMLElement).closest('input, select, textarea, [contenteditable="true"], [role="combobox"], [role="listbox"], [role="option"], summary')) return;
-    if (event.defaultPrevented || event.altKey || event.repeat) return;
+    if (event.defaultPrevented || event.altKey || (event.repeat && !['ArrowLeft', 'ArrowRight'].includes(event.key))) return;
     const key = event.key.toLowerCase();
     if ((event.ctrlKey || event.metaKey) && key === 'z') { event.preventDefault(); undoDecision(); return; }
     if (event.ctrlKey || event.metaKey) return;
@@ -228,7 +273,7 @@
   function flagged(p?: PhotoInspection) { return isOrientationCandidate(p); }
   function hasDraftChanges(edits: PhotoEdits, selected: ExplorerMemory) {
     const saved = getPhotoEdits(selected.primaryPath || '');
-    return edits.primaryRotation !== saved.primaryRotation || edits.secondaryRotation !== saved.secondaryRotation || edits.frame !== saved.frame || edits.pipCorner !== saved.pipCorner;
+    return !sameLayout(edits, saved);
   }
   function cameraReason(p?: PhotoInspection) {
     if (!p) return 'Not scanned';
@@ -250,11 +295,20 @@
     if (scanWithContent && (!primary?.content || (item.secondaryPath && !secondary?.content))) return null;
     return buildOrientationReviewSuggestion(primary, secondary);
   }
-  function confidenceLabel(photo?: PhotoInspection) {
-    if (!photo?.content) return photo?.error ? 'Unreadable' : photo?.contentError ? 'Detection failed' : 'Not analyzed';
+  function modelScore(score: number) {
+    return score > .999 ? '>99.9%' : Math.floor(Math.max(0, score) * 1000) / 10 + '%';
+  }
+  function confidenceLabel(photo?: PhotoInspection, manual = false) {
+    if (!photo?.content) {
+      if (photo?.error) return 'Unreadable';
+      if (photo?.contentError) return 'Detection failed';
+      if (!photo) return 'Pending';
+      if (photo.exifOrientation !== 1) return 'EXIF corrected';
+      return photo.width > photo.height ? 'Landscape' : photo.width === photo.height ? 'Square' : 'Portrait';
+    }
     const content = photo.content;
-    const score = `${Math.round(Math.max(0, Math.min(1, content.score)) * 100)}%`;
-    return `${content.candidate ? `${content.rotation}°` : content.rotation === 0 && content.confident ? 'Upright' : 'Uncertain'} · ${score}${content.candidate ? content.confident ? ' · verified' : ' · review' : ''}`;
+    const score = modelScore(content.score);
+    return `${content.candidate ? `${content.rotation}°` : content.rotation === 0 && content.confident ? 'Upright' : 'Uncertain'} · ${score}${content.candidate ? content.confident && !manual ? ' · verified' : ' · review' : ''}`;
   }
   async function refreshDetector() {
     if (!isTauri()) { modelState = 'unavailable'; return; }
@@ -268,7 +322,7 @@
   }
   function restoreOriginalLayout() {
     draft = { ...defaultPhotoEdits };
-    notice = 'Original rotation, auto layout and top-left inset restored for this photo. Save to keep this change.';
+    notice = '';
   }
   async function installDetector(force = false) {
     modelState = 'downloading'; modelError = ''; downloadPercentage = 0;
@@ -320,9 +374,9 @@
     void focusPreview();
   }
   function applySuggestion() {
-    if (!memory) return;
+    if (!memory || showingSuggestion) return;
     const suggested = reviewSuggestion(memory);
-    if (suggested) { draft = suggested; comparing = true; notice = 'Suggestion previewed. Save to keep it.'; }
+    if (suggested) { draft = suggested; comparing = true; notice = ''; }
   }
   function applyBatch() {
     const keepDraft = memory && hasDraftChanges(draft, memory);
@@ -353,9 +407,18 @@
   async function scan() {
     const run = ++scanRun;
     scanning = true; stopping = false; scanned = false; scanError = ''; completed = 0; cachedResults = 0; scanSeconds = 0; scanPhase = 'metadata';
-    const paths = [...new Set(photos.flatMap(m => [m.primaryPath, m.secondaryPath].filter((p): p is string => !!p)))];
-    total = paths.length;
+    const allPaths = [...new Set(photos.flatMap(m => [m.primaryPath, m.secondaryPath].filter((p): p is string => !!p)))];
     const content = useContent && modelState === 'ready';
+    const previous = $orientationScan;
+    const session = previous && !previous.finished && previous.content === content
+      ? previous : { content, finished: false, completed: new Set<string>() };
+    orientationScan.set(session);
+    const paths = allPaths.filter(path => !session.completed.has(path));
+    total = paths.length;
+    function publish(results: PhotoInspection[], final: boolean) {
+      if (final) for (const photo of results) session.completed.add(photo.path);
+      photoInspections.update(all => Object.assign(all, Object.fromEntries(results.map(photo => [photo.path, photo]))));
+    }
     scanWithContent = content;
     onlyCandidates = true;
     if (!content) { confidenceFilter = 'all'; confidenceLevel = 'all'; }
@@ -367,20 +430,22 @@
           scanPhase = progress.phase; completed = progress.completed; total = progress.total; cachedResults = progress.cached;
           // Publish one batch without cloning every earlier inspection, and
           // keep the selected draft independent of incoming scan results.
-          if (progress.results.length) photoInspections.update(all => Object.assign(all, Object.fromEntries(progress.results.map(photo => [photo.path, photo]))));
+          if (progress.results.length) publish(progress.results, !content || progress.phase === 'content');
         }, () => alive && run === scanRun && !stopping);
         if (run !== scanRun || !alive) return;
         cachedResults = result.cached; scanSeconds = result.elapsedMs / 1000;
-        notice = result.stopped ? 'Scan stopped. Completed results are saved; scan again to continue.' : '';
+        notice = result.stopped ? 'Scan stopped. Resume to check the remaining photos.' : '';
       } else {
         for (let i = 0; i < paths.length; i += 32) {
           const result = await Promise.all(paths.slice(i, i + 32).map(inspectBrowser));
           if (run !== scanRun) return;
-          photoInspections.update(all => Object.assign(all, Object.fromEntries(result.map(photo => [photo.path, photo]))));
+          publish(result, true);
           completed = Math.min(total, i + result.length);
         }
       }
-      scanned = true; onlyCandidates = true;
+      session.finished = allPaths.every(path => session.completed.has(path));
+      orientationScan.set(session);
+      scanned = session.finished; onlyCandidates = true;
     } catch (e) { if (run === scanRun) scanError = `Scan failed. Try again: ${String(e)}`; }
     finally { if (run === scanRun) { scanning = false; stopping = false; nativeScanId = ''; } }
   }
@@ -395,9 +460,19 @@
 
 <NavigationState name="orientation-expanded" bind:value={expanded} initial={false} layer={false} />
 <NavigationState name="orientation-review-mode" bind:value={reviewMode} initial={false} layer={false} />
-<dialog bind:this={dialog} class="orientation-dialog" class:expanded class:review-mode={reviewMode} on:cancel={close} on:keydown|stopPropagation={keyboard} aria-labelledby="orientation-title">
+<dialog bind:this={dialog} class="orientation-dialog" class:expanded class:hide-sidebar={expanded && !showSidebar} class:hide-controls={expanded && !showControls} class:review-mode={reviewMode} on:cancel={close} on:keydown|stopPropagation={keyboard} aria-labelledby="orientation-title">
   <header class="dialog-header">
+    {#if expanded}
+      <button type="button" aria-expanded={showSidebar} on:click={() => showSidebar = !showSidebar}><PanelLeft size={15}/>{showSidebar ? 'Hide sidebar' : 'Show sidebar'}</button>
+    {/if}
     <div class="header-copy"><h2 id="orientation-title">{expanded ? 'Orientation gallery' : 'Orientation & layout'}</h2>
+    </div>
+    <button type="button" aria-expanded={showShortcuts} on:click={() => showShortcuts = !showShortcuts}><Keyboard size={16}/>Shortcuts</button>
+    {#if expanded}
+      <button type="button" aria-expanded={showControls} on:click={() => showControls = !showControls}><PanelRight size={15}/>{showControls ? 'Hide controls' : 'Show controls'}</button>
+    {/if}
+    <button type="button" data-close class="icon-button" on:click={close} aria-label="Close orientation review"><X size={20} /></button>
+    {#if showShortcuts}
       <div class="keyboard-hints" aria-label="Keyboard shortcuts">
         <span title="Previous / next photo"><kbd>←</kbd><kbd>→</kbd> Browse</span>
         <span title="Primary / secondary / both cameras"><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> Camera</span>
@@ -405,15 +480,15 @@
         <span><kbd>C</kbd> Compare</span><span><kbd>G</kbd> Large gallery</span>
         <span><kbd>A</kbd> Suggestion</span><span><kbd>S</kbd> Save</span>
         <span><kbd>Enter</kbd> Save + next</span><span><kbd>R</kbd> Keep + next</span><span><kbd>Z</kbd> Undo</span>
-      </div></div>
-    <button type="button" data-close class="icon-button" on:click={close} aria-label="Close orientation review"><X size={20} /></button>
+      </div>
+    {/if}
   </header>
   <div class="workbench">
     <aside aria-label="Find and review photos">
       <div class="scan-section">
         <div class="section-heading"><h3>Find photos to review</h3><Scan size={16} /></div>
         <p>Check both cameras for sideways, upside-down or landscape photos.</p>
-        <button type="button" class="scan-button" disabled={scanning || !photos.length || modelState === 'checking' || modelState === 'downloading'} on:click={scan}><Scan size={16} /> {scanning ? scanPhase === 'waiting' ? 'Stopping previous scan…' : scanPhase === 'metadata' ? 'Checking metadata…' : 'Checking photo content…' : scanned ? 'Scan again' : 'Scan photos'}</button>
+        <button type="button" class="scan-button" disabled={scanning || !photos.length || modelState === 'checking' || modelState === 'downloading'} on:click={scan}><Scan size={16} /> {scanning ? scanPhase === 'waiting' ? 'Stopping previous scan…' : scanPhase === 'metadata' ? 'Checking metadata…' : 'Checking photo content…' : scanned ? 'Scan again' : $orientationScan && $orientationScan.content === (useContent && modelState === 'ready') ? 'Resume scan' : 'Scan photos'}</button>
         {#if scanning}
           <progress aria-label={scanPhase === 'metadata' ? 'Metadata scan progress' : 'Content scan progress'} max={total || 1} value={completed}></progress>
           <div class="scan-progress"><span>{completed.toLocaleString()} / {total.toLocaleString()} camera images</span><button type="button" class="text-button" disabled={stopping} on:click={stopScan}>{stopping ? 'Stopping…' : 'Stop'}</button></div>
@@ -452,14 +527,15 @@
       </div>
       <div class="memory-list" aria-label="Photos to review">
         {#each visible.slice(0, listLimit) as item (item.id)}
+          {@const manual = pairedHalfTurn($photoInspections[item.primaryPath || ''], $photoInspections[item.secondaryPath || ''])}
           {@const edits = $savedPhotoEdits[photoEditKey(item.primaryPath || '', $activePhotoArchive)]?.edits}
           <button type="button" class="memory-row" class:selected={memory?.id === item.id} aria-pressed={memory?.id === item.id} on:click={() => select(item)}>
             <span class="row-date">{item.dateFormatted}{#if $savedPhotoEdits[photoEditKey(item.primaryPath || '', $activePhotoArchive)]}<Check size={13} aria-label="Reviewed" />{/if}</span>
             {#if edits && statusFilter === 'modified'}
               <small>Primary {edits.primaryRotation}° · Secondary {edits.secondaryRotation}° · {edits.frame} {edits.pipCorner || ''}</small>
             {:else}<small>{rowReason(item)}</small>{/if}
-            {#if $photoInspections[item.primaryPath || '']?.content?.candidate}<small class="row-confidence">Primary {confidenceLabel($photoInspections[item.primaryPath || ''])}</small>{/if}
-            {#if $photoInspections[item.secondaryPath || '']?.content?.candidate}<small class="row-confidence">Secondary {confidenceLabel($photoInspections[item.secondaryPath || ''])}</small>{/if}
+            {#if $photoInspections[item.primaryPath || '']?.content?.candidate}<small class="row-confidence">Primary {confidenceLabel($photoInspections[item.primaryPath || ''], manual)}</small>{/if}
+            {#if $photoInspections[item.secondaryPath || '']?.content?.candidate}<small class="row-confidence">Secondary {confidenceLabel($photoInspections[item.secondaryPath || ''], manual)}</small>{/if}
           </button>
         {:else}<div class="empty-list"><p>{query ? 'No photos match your search.' : scanning ? 'Results will appear as photos are checked.' : 'No photos match these filters.'}</p><button type="button" class="text-button" on:click={clearFilters}>Show all photos</button></div>{/each}
         {#if visible.length > listLimit}<button type="button" class="show-more" on:click={() => listLimit += 200}>Show more ({visible.length - listLimit} remaining)</button>{/if}
@@ -474,8 +550,9 @@
     <section class="editor" aria-label="Photo adjustments">
       {#if memory}
         <div class="editor-heading">
-          <div class="photo-title"><h3>{memory.dateFormatted}</h3><span>{memory.timeFormatted}</span><span class="decision-status" class:unsaved={draftChanged}>{draftChanged ? 'Unsaved changes' : selectedDecision ? selectedDecision.status === 'keep' ? 'Kept as-is' : 'Saved' : 'Not reviewed'}</span></div>
-          <div class="view-actions"><button type="button" class:active={expanded} aria-pressed={expanded} aria-keyshortcuts="g" title="Open or close the large gallery (G)" on:click={toggleGallery}><Maximize2 size={15} />{expanded ? 'Back to editor' : 'Large gallery'}</button>
+          <div class="photo-title"><h3>{memory.dateFormatted}</h3><time datetime={memory.takenAt} title={formatMemoryCaptureTime(memory)}>{memory.timeFormatted}</time><span class="decision-status" class:unsaved={draftChanged}>{draftChanged ? 'Unsaved changes' : selectedDecision ? selectedDecision.status === 'keep' ? 'Kept as-is' : 'Saved' : 'Not reviewed'}</span></div>
+          <div class="view-actions">
+          <button type="button" class:active={expanded} aria-pressed={expanded} aria-keyshortcuts="g" title="Open or close the large gallery (G)" on:click={toggleGallery}><Maximize2 size={15} />{expanded ? 'Back to editor' : 'Large gallery'}</button>
           <button type="button" class="compare-button" class:active={comparing} aria-pressed={comparing} on:click={() => comparing = !comparing}><Eye size={15} />{comparing ? 'Single preview' : 'Compare original'}</button></div>
         </div>
         <div class="editor-content">
@@ -484,30 +561,42 @@
               {#if comparing}
                 <div class="preview-stage original-stage">
                   <span class="preview-caption">Original</span>
-                  <div class="preview-boundary"><PhotoPreview fill expectedAspect={originalRatio} primaryPath={memory.primaryPath || ''} secondaryPath={memory.secondaryPath} edits={defaultPhotoEdits} alt="Original photo layout" on:dimensions={event => originalRatio = event.detail.width / event.detail.height} /></div>
+                  <div class="preview-boundary"><DualCameraFrame size="lg" {reviewSources} primarySrc={memory.primaryPath} secondarySrc={memory.secondaryPath} reviewEdits={defaultPhotoEdits} alt="Original photo layout" /></div>
                 </div>
               {/if}
               <div class="preview-stage">
-                <span class="preview-caption">{showingSuggestion ? 'Suggested result' : 'Edited result'} <span class="preview-rotation">{target === 'both' ? `Both cameras · ${draft.primaryRotation}° / ${draft.secondaryRotation}°` : target === 'secondary' ? `Secondary camera · ${draft.secondaryRotation}°` : `Primary camera · ${draft.primaryRotation}°`}</span></span>
-                <div class="preview-boundary"><PhotoPreview fill expectedAspect={frameRatio} primaryPath={memory.primaryPath || ''} secondaryPath={memory.secondaryPath} edits={draft} on:dimensions={event => previewRatio = event.detail.width / event.detail.height} /></div>
+                <span class="preview-caption">{showingSuggestion ? 'Suggested result' : 'Edited result'}</span>
+                <div class="preview-boundary"><DualCameraFrame size="lg" {reviewSources} primarySrc={memory.primaryPath} secondarySrc={memory.secondaryPath} reviewEdits={draft} onReviewCorner={pipCorner => draft = { ...draft, pipCorner }} alt="Edited photo layout" /></div>
               </div>
             </div>
-            <div class="preview-navigation"><button type="button" aria-label="Previous photo" disabled={visible.findIndex(item => item.id === memory?.id) <= 0} on:click={() => navigate(-1)}><ChevronLeft size={16} /></button><span>{visible.findIndex(item => item.id === memory?.id) >= 0 ? `${visible.findIndex(item => item.id === memory?.id) + 1} / ${visible.length}` : 'Reviewed photo'}</span><button type="button" aria-label="Next photo" disabled={visible.findIndex(item => item.id === memory?.id) < 0 || visible.findIndex(item => item.id === memory?.id) >= visible.length - 1} on:click={() => navigate(1)}><ChevronRight size={16} /></button></div>
-            <div class="confidence-readout" title="Model confidence scores are not a guarantee of correct orientation. Unusual camera angles can still be wrong."><span>Primary <strong>{confidenceLabel($photoInspections[memory.primaryPath || ''])}</strong></span>{#if memory.secondaryPath}<span>Secondary <strong>{confidenceLabel($photoInspections[memory.secondaryPath])}</strong></span>{/if}</div>
-            <div class="recommendation-slot" aria-label="Suggested adjustments">
-            {#if currentSuggestion}
-              <div class="suggestion-strip"><div class="suggestion-chips"><strong>{[$photoInspections[memory.primaryPath || ''], $photoInspections[memory.secondaryPath || '']].some(photo => photo?.content?.candidate && !photo.content.confident) ? 'Uncertain suggestion · review visually' : 'Suggestion'}</strong>{#if currentSuggestion.primaryRotation}<span><RotateCw size={13} /> Primary {currentSuggestion.primaryRotation}°</span>{/if}{#if currentSuggestion.secondaryRotation}<span><RotateCw size={13} /> Secondary {currentSuggestion.secondaryRotation}°</span>{/if}<span>{currentSuggestion.frame === 'landscape' ? 'Landscape' : 'Auto layout'}</span></div><button type="button" class="suggestion" on:click={applySuggestion}>Preview suggestion</button></div>
-            {:else}
-              <p class="preview-help">No suggested change. Adjust manually or scan for suggestions.</p>
-            {/if}
-            {#if landscapeHint && draft.frame !== 'landscape'}<p class="landscape-hint"><RectangleHorizontal size={14} />A landscape layout may suit this photo. <button type="button" class="text-button" on:click={() => { draft = { ...draft, frame: 'landscape' }; }}>Try landscape</button></p>{/if}
+            <div class="preview-navigation"><button type="button" aria-label="Previous photo" disabled={visible.findIndex(item => item.id === memory?.id) <= 0} use:holdBrowse={-1}><ChevronLeft size={16} /></button><span>{visible.findIndex(item => item.id === memory?.id) >= 0 ? `${visible.findIndex(item => item.id === memory?.id) + 1} / ${visible.length}` : 'Reviewed photo'}</span><button type="button" aria-label="Next photo" disabled={visible.findIndex(item => item.id === memory?.id) < 0 || visible.findIndex(item => item.id === memory?.id) >= visible.length - 1} use:holdBrowse={1}><ChevronRight size={16} /></button></div>
+            <div class="confidence-readout">
+              {#each [memory.primaryPath, memory.secondaryPath] as path, i}
+                {#if path}
+                  {@const photo = $photoInspections[path]}
+                  {@const prediction = photo?.content}
+                  <div class="camera-score" title={cameraReason(photo)}>
+                    <strong>{i ? 'Secondary' : 'Primary'}</strong>
+                    {#if prediction}
+                      <span class:manual={doubleTurn || !prediction.confident}>
+                        {prediction.candidate ? prediction.rotation + '°' : prediction.confident ? 'Upright' : 'Unclear'}
+                        {prediction.candidate ? doubleTurn || !prediction.confident ? ' · Review' : ' · Verified' : ''}
+                      </span>
+                      <b title="Model score, not a guarantee of correct orientation">{prediction.score ? modelScore(prediction.score) : '—'}</b>
+                    {:else}<span>{confidenceLabel(photo)}</span>{/if}
+                  </div>
+                {/if}
+              {/each}
             </div>
-            <details class="evidence"><summary>Detection details <ChevronDown size={13} /></summary><div><p><strong>Primary:</strong> {cameraReason($photoInspections[memory.primaryPath || ''])}</p>{#if memory.secondaryPath}<p><strong>Secondary:</strong> {cameraReason($photoInspections[memory.secondaryPath])}</p>{/if}<p>Metadata corrections already appear in the preview. A landscape photo may already be upright.</p></div></details>
+            <div class="recommendation-slot" aria-label="Suggested adjustments">
+              <button type="button" class="suggestion" disabled={!currentSuggestion || showingSuggestion} on:click={applySuggestion}><Eye size={15}/>Preview suggestion</button>
+              <button type="button" disabled={originalLayout} on:click={restoreOriginalLayout}><Undo2 size={14}/>Restore original photo</button>
+            </div>
           </div>
           <div class="edit-controls">
             <fieldset><legend>Rotate camera</legend>
               <div class="segmented camera-tabs">{#each ['primary', 'secondary', 'both'] as camera}<button type="button" class:active={target === camera} aria-pressed={target === camera} disabled={camera !== 'primary' && !memory.secondaryPath} on:click={() => target = camera as typeof target}>{camera === 'primary' ? 'Primary' : camera === 'secondary' ? 'Secondary' : 'Both'}</button>{/each}</div>
-              <p class="target-help">{target === 'primary' ? 'The large photo in the background.' : target === 'secondary' ? 'The smaller photo in the inset.' : 'Turn each camera by the same amount.'}</p>
+              <p class="target-help">{target === 'primary' ? 'Main camera in the original.' : target === 'secondary' ? 'Inset camera in the original.' : 'Turn each camera by the same amount.'}</p>
               <div class="rotation-buttons"><button type="button" on:click={() => rotate(-90)}><RotateCcw size={16} /> Left 90°</button><button type="button" on:click={() => rotate(90)}><RotateCw size={16} /> Right 90°</button></div>
               <small class="rotation-readout">Primary {draft.primaryRotation}°{memory.secondaryPath ? ` · Secondary ${draft.secondaryRotation}°` : ''}</small>
               <div class="rotation-extras"><button type="button" on:click={() => rotate(180)}><RotateCw size={15} /> Turn 180°</button><button type="button" on:click={resetCamera} title="Reset rotation for the selected camera only"><Undo2 size={14} /> Reset rotation</button></div>
@@ -524,8 +613,17 @@
         </div>
         <footer>
           {#if $photoEditStorageError}<p class="error" role="alert">{$photoEditStorageError}</p>{/if}
-          <p class="notice" role="status">{notice || (draftChanged ? 'Preview only. Save to use these changes in photo exports.' : selectedDecision ? 'Saved for photo exports. Your original files stay unchanged.' : 'Changes apply to photo exports. Your original files stay unchanged.')}</p>
-          <div class="footer-actions"><div><button type="button" disabled={!decisionHistory.length} on:click={undoDecision}><Undo2 size={14} /> Undo decision</button><button type="button" on:click={restoreOriginalLayout} title="Reset both rotations, export layout and inset position for this photo"><Undo2 size={14} /> Restore original photo</button></div><div><button type="button" on:click={() => save('keep', true)}>{reviewMode ? 'Reject & next' : 'Keep as-is & next'}</button><button type="button" disabled={!draftChanged && !!selectedDecision} on:click={() => save()}><Check size={15} /> Save</button><button type="button" class="primary-button" on:click={() => save('adjusted', true)}>{reviewMode ? 'Approve & next' : 'Save & next'}</button></div></div>
+          {#if notice}<p class="notice" role="status">{notice}</p>{/if}
+          <div class="footer-actions">
+            <div>
+              <button type="button" disabled={!decisionHistory.length} on:click={undoDecision}><Undo2 size={14} /> Undo decision</button>
+              <button type="button" disabled={!draftChanged && !!selectedDecision} on:click={() => save()}><Check size={15} /> Save</button>
+            </div>
+            <div>
+              <button type="button" on:click={() => save('keep', true)}>{reviewMode ? 'Reject & next' : 'Keep as-is & next'}</button>
+              <button type="button" class="primary-button" on:click={() => save('adjusted', true)}>{reviewMode ? 'Approve & next' : 'Save & next'}</button>
+            </div>
+          </div>
         </footer>
       {:else}<div class="no-photo"><h3>No photos to review</h3><p>Import a BeReal archive to adjust its photo exports.</p></div>{/if}
     </section>
@@ -533,73 +631,75 @@
 </dialog>
 
 <style>
-  .orientation-dialog { width: min(1280px, calc(100vw - 40px)); max-width: none; height: min(900px, calc(100dvh - 56px)); max-height: none; margin: auto; padding: 0; border: 1px solid var(--border-medium); border-radius: var(--radius-lg); background: var(--bg-main); color: var(--text-main); overflow: hidden; }
+  .orientation-dialog { width: min(1480px, calc(100vw - 40px)); max-width: none; height: min(1020px, calc(100dvh - 24px)); max-height: none; margin: auto; padding: 0; border: 1px solid var(--border-medium); border-radius: var(--radius-lg); background: var(--bg-main); color: var(--text-main); overflow: hidden; }
   .orientation-dialog[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
   .orientation-dialog::backdrop { background: var(--bg-overlay); }
-  .dialog-header { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 20px 24px; border-bottom: 1px solid var(--border-subtle); }
+  .dialog-header { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 12px 20px; border-bottom: 1px solid var(--border-subtle); }
   h2 { font-size: 21px; font-weight: 650; letter-spacing: -.02em; margin: 0; } h3 { font-size: 13px; font-weight: 600; margin: 0; }
   p { color: var(--text-secondary); font-size: 12px; line-height: 1.6; margin: 5px 0 0; }
-  small { display: block; color: var(--text-secondary); font-size: 11px; line-height: 1.55; }
+  small { display: block; color: var(--text-secondary); font-size: 12px; line-height: 1.55; }
   button { display: inline-flex; gap: 6px; align-items: center; justify-content: center; border: 1px solid var(--border-medium); border-radius: var(--radius-sm); background: var(--bg-card); color: var(--text-main); padding: 8px 10px; font-size: 12px; font-weight: 500; cursor: pointer; transition: background var(--transition-fast), border-color var(--transition-fast); }
   button:hover:not(:disabled) { background: var(--bg-card-hover); border-color: var(--border-focus); } button:disabled { opacity: .45; cursor: default; }
   button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--status-info); outline-offset: 3px; }
   .icon-button { border: 0; background: transparent; padding: 8px; color: var(--text-secondary); }
-  .text-button { border: 0; padding: 3px 0; background: transparent; color: var(--text-secondary); font-size: 11px; }
+  .text-button { border: 0; padding: 3px 0; background: transparent; color: var(--text-secondary); font-size: 12px; }
   .text-button:hover:not(:disabled) { background: transparent; color: var(--text-main); }
-  .workbench { display: grid; grid-template-columns: 264px minmax(0, 1fr); min-height: 0; }
+  .workbench { display: grid; grid-template-columns: 288px minmax(0, 1fr); min-height: 0; }
   aside { display: flex; flex-direction: column; min-height: 0; overflow: auto; border-right: 1px solid var(--border-subtle); background: var(--bg-input); }
   .scan-section { display: grid; gap: 8px; padding: 18px; border-bottom: 1px solid var(--border-subtle); max-height: 46%; overflow: auto; flex-shrink: 0; }
   .section-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; } .section-heading > :global(svg) { color: var(--text-secondary); }
   .scan-section > p { margin: 0; } .scan-button { width: 100%; background: var(--text-main); border-color: var(--text-main); color: var(--text-inverse); margin: 3px 0; }
   .scan-button:hover:not(:disabled) { color: var(--text-main); }
   .scan-summary { color: var(--text-main); font-weight: 500; } .scan-timing { font-variant-numeric: tabular-nums; }
-  .download-button { font-size: 11px; }
+  .download-button { font-size: 12px; }
   progress { width: 100%; height: 5px; accent-color: var(--status-info); border: 0; border-radius: 3px; }
-  .scan-progress { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 11px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+  .scan-progress { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
   .review-filters { padding: 16px 18px 10px; flex-shrink: 0; }
-  .result-count { font-size: 11px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+  .result-count { font-size: 12px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
   .search-field { position: relative; display: flex; align-items: center; margin-top: 12px; } .search-field > :global(svg) { position: absolute; left: 9px; color: var(--text-secondary); pointer-events: none; }
-  label { font-size: 11px; color: var(--text-secondary); }
+  label { font-size: 12px; color: var(--text-secondary); }
   .search { width: 100%; padding: 8px; background: var(--bg-main); color: var(--text-main); border: 1px solid var(--border-medium); border-radius: var(--radius-sm); font-size: 12px; }
   .search { padding-left: 30px; } .search::placeholder { color: var(--text-secondary); }
-  .filter-field { display: grid; gap: 6px; color: var(--text-secondary); font-size: 11px; }
-  .confidence-filter { display: grid; gap: 6px; margin-top: 12px; font-size: 11px; color: var(--text-secondary); }
-  .confidence-readout { display: flex; flex-wrap: wrap; gap: 6px 18px; color: var(--text-secondary); font-size: 11px; }
-  .confidence-readout strong { color: var(--text-main); font-weight: 500; margin-left: 5px; }
+  .filter-field { display: grid; gap: 6px; color: var(--text-secondary); font-size: 12px; }
+  .confidence-filter { display: grid; gap: 6px; margin-top: 12px; font-size: 12px; color: var(--text-secondary); }
   .row-confidence { color: var(--status-info); }
-  .header-copy { min-width: 0; } .keyboard-hints { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 9px; color: var(--text-secondary); font-size: 11px; } .keyboard-hints > span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+  .header-copy { min-width: 0; } .keyboard-hints { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 9px; color: var(--text-secondary); font-size: 12px; } .keyboard-hints > span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
   .keyboard-hints kbd { padding: 1px 3px; }
   kbd { font: inherit; color: var(--text-main); background: var(--bg-input); border: 1px solid var(--border-medium); border-radius: 3px; padding: 1px 5px; }
-  .preview-pane:focus-visible { outline: 2px solid var(--status-info); outline-offset: -3px; }
-  .status-filter { display: grid; gap: 6px; margin-top: 12px; font-size: 11px; color: var(--text-secondary); } .status-filter :global(.filter-select-trigger) { flex: 1; }
-  summary { display: flex; align-items: center; gap: 7px; list-style: none; cursor: pointer; color: var(--text-secondary); font-size: 11px; } summary::-webkit-details-marker { display: none; } summary > :global(svg:last-child) { margin-left: auto; transition: transform var(--transition-fast); } details[open] > summary > :global(svg:last-child) { transform: rotate(180deg); }
+  .preview-pane:focus-visible { outline: 1px solid var(--border-medium); outline-offset: -1px; }
+  .status-filter { display: grid; gap: 6px; margin-top: 12px; font-size: 12px; color: var(--text-secondary); } .status-filter :global(.filter-select-trigger) { flex: 1; }
+  summary { display: flex; align-items: center; gap: 7px; list-style: none; cursor: pointer; color: var(--text-secondary); font-size: 12px; } summary::-webkit-details-marker { display: none; } summary > :global(svg:last-child) { margin-left: auto; transition: transform var(--transition-fast); } details[open] > summary > :global(svg:last-child) { transform: rotate(180deg); }
   .filters-panel { margin-top: 12px; } .filter-options { display: grid; gap: 10px; margin-top: 12px; }
   .memory-list { flex: 1 0 120px; min-height: 80px; overflow: auto; padding: 0 8px 10px; }
   .memory-row { display: flex; align-items: stretch; flex-direction: column; gap: 5px; width: 100%; text-align: left; background: transparent; border: 1px solid transparent; padding: 11px 10px; margin: 2px 0; }
   .row-date { display: flex; align-items: center; justify-content: space-between; font-size: 12px; } .row-date > :global(svg) { color: var(--status-success); }
-  .memory-row small { font-size: 10px; } .memory-row.selected { background: var(--bg-card-hover); border-color: var(--border-medium); } .memory-row.selected .row-date { color: var(--status-info); }
+  .memory-row small { font-size: 12px; } .memory-row.selected { background: var(--bg-card-hover); border-color: var(--border-medium); } .memory-row.selected .row-date { color: var(--status-info); }
   .empty-list { padding: 12px 10px; } .empty-list .text-button { margin-top: 8px; color: var(--status-info); } .show-more { width: 100%; }
-  .batch-actions { padding: 12px 18px; border-top: 1px solid var(--border-subtle); display: grid; gap: 7px; flex-shrink: 0; } .batch-button { width: 100%; } .batch-actions small { font-size: 10px; }
+  .batch-actions { padding: 12px 18px; border-top: 1px solid var(--border-subtle); display: grid; gap: 7px; flex-shrink: 0; } .batch-button { width: 100%; } .batch-actions small { font-size: 12px; }
   .editor { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; min-height: 0; }
   .editor-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 16px 20px; }
-  .photo-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; } .photo-title h3 { font-size: 14px; } .photo-title > span { font-size: 11px; color: var(--text-secondary); }
-  .photo-title .decision-status { border-left: 1px solid var(--border-medium); padding-left: 12px; } .photo-title .unsaved { color: var(--status-warning); } .compare-button { flex-shrink: 0; font-size: 11px; }
-  .editor-content { display: grid; grid-template-columns: minmax(0, 1fr) 246px; min-height: 0; }
+  .photo-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; } .photo-title h3 { font-size: 14px; } .photo-title > span { font-size: 12px; color: var(--text-secondary); }
+  .photo-title .decision-status { border-left: 1px solid var(--border-medium); padding-left: 12px; } .photo-title .unsaved { color: var(--status-warning); } .compare-button { flex-shrink: 0; font-size: 12px; }
+  .editor-content { display: grid; grid-template-columns: minmax(0, 1fr) 268px; min-height: 0; }
   .preview-pane { display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; padding: 0 18px 16px 20px; overflow: auto; }
   .preview-pair { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1; min-height: 220px; gap: 12px; }
   .preview-pair.comparing { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .preview-stage { position: relative; container-type: size; flex: 1; min-height: 160px; display: flex; justify-content: center; align-items: center; background: var(--bg-card); border-radius: var(--radius-md); padding: 32px 12px 12px; }
-  .preview-caption { position: absolute; top: 10px; left: 12px; color: var(--text-secondary); font-size: 10px; } .comparing .preview-caption { color: var(--status-info); }
+  .preview-caption { font-weight: 600; position: absolute; top: 10px; left: 12px; color: var(--text-secondary); font-size: 12px; } .comparing .preview-stage:not(.original-stage) .preview-caption { color: var(--status-info); }
   .preview-pane { gap: 8px; scrollbar-gutter: stable; }
   .preview-pair { min-height: 160px; }
-  .preview-boundary { width: 100%; height: 100%; min-height: 0; min-width: 0; }
-  .preview-rotation { margin-left: 8px; font-variant-numeric: tabular-nums; }
-  .recommendation-slot { height: 76px; flex: 0 0 76px; overflow: auto; scrollbar-gutter: stable; }
-  .evidence[open] > div { height: 96px; overflow: auto; }
-  .confidence-readout { height: 32px; flex: 0 0 32px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .confidence-readout > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .photo-title { display: grid; grid-template-columns: minmax(0, 1fr) 54px; gap: 2px 10px; min-width: 0; flex: 1; }
-  .photo-title h3 { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .preview-boundary { display: grid; place-items: center; container-type: size; width: 100%; height: 100%; min-height: 0; min-width: 0; }
+  .recommendation-slot { display: flex; justify-content: center; gap: 6px; flex: none; }
+  .recommendation-slot button { padding-inline: 8px; }
+  .suggestion:not(:disabled) { color: var(--status-info); }
+  .preview-navigation button { touch-action: none; user-select: none; }
+  .dialog-header { flex-wrap: wrap; gap: 8px; }
+  .dialog-header .header-copy { flex: 1; }
+  .dialog-header .keyboard-hints { flex-basis: 100%; margin-top: 0; }
+  .footer-actions { flex-wrap: wrap; }
+  .photo-title { display: grid; grid-template-columns: minmax(0, max-content) auto; gap: 2px 10px; min-width: 0; flex: 1; }
+  .photo-title time { color: var(--status-info); font-size: 15px; font-weight: 550; font-variant-numeric: tabular-nums; }
+  .photo-title h3 { font-size: 16px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .photo-title .decision-status { grid-column: 1 / -1; height: 18px; border-left: 0; padding-left: 0; }
   .editor-heading { min-height: 64px; padding-top: 10px; padding-bottom: 10px; }
   .view-actions button { min-width: 124px; }
@@ -607,40 +707,71 @@
   .preview-navigation { height: 34px; flex: 0 0 34px; }
   .preview-navigation > span { min-width: 86px; text-align: center; }
   .footer-actions > div:last-child > button:last-child { min-width: 110px; }
-  .preview-boundary :global(.photo-preview) { border-radius: 3px; }
-  .preview-help { font-size: 11px; margin: 0; }
-  .suggestion-strip { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 0; border-bottom: 1px solid var(--border-subtle); } .suggestion-strip strong { font-size: 12px; font-weight: 500; } .suggestion { color: var(--status-info); font-size: 11px; }
-  .landscape-hint { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; font-size: 11px; margin: 0; } .landscape-hint .text-button { color: var(--status-info); text-decoration: underline; text-underline-offset: 3px; }
-  .evidence { flex-shrink: 0; } .evidence summary { justify-content: flex-start; } .evidence summary > :global(svg:last-child) { margin-left: 0; } .evidence > div { margin-top: 8px; padding: 0 0 4px; } .evidence p { font-size: 11px; overflow-wrap: anywhere; } .evidence strong { font-weight: 500; color: var(--text-main); }
   .edit-controls { padding: 0 18px 18px; border-left: 1px solid var(--border-subtle); overflow: auto; }
   fieldset { border: 0; padding: 0; margin: 0; min-width: 0; } fieldset + fieldset { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border-subtle); }
   legend { float: left; width: 100%; font-size: 12px; font-weight: 600; margin-bottom: 8px; } legend + * { clear: both; }
   .segmented { display: flex; gap: 2px; padding: 3px; background: var(--bg-input); border-radius: var(--radius-sm); }
-  .segmented button { flex: 1; background: transparent; border-color: transparent; padding: 6px 5px; font-size: 11px; }
+  .segmented button { flex: 1; background: transparent; border-color: transparent; padding: 6px 5px; font-size: 12px; }
   button.active { background: var(--bg-card-hover); border-color: var(--border-focus); color: var(--text-main); }
-  .target-help { font-size: 11px; margin-top: 8px; min-height: 18px; }
-  .rotation-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 10px 0 8px; } .rotation-buttons button { padding: 9px 4px; font-size: 11px; }
-  .rotation-readout { font-size: 10px; font-variant-numeric: tabular-nums; } .rotation-extras { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 9px; } .rotation-extras button { min-height: 34px; padding: 7px 4px; gap: 4px; font-size: 10px; white-space: nowrap; }
-  .frame-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; } .frame-options button { flex-direction: column; gap: 7px; padding: 10px 2px; font-size: 10px; } .frame-field small, .corner-field small { margin-top: 7px; font-size: 10px; }
+  .target-help { font-size: 12px; margin-top: 8px; min-height: 18px; }
+  .rotation-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 10px 0 8px; } .rotation-buttons button { padding: 9px 4px; font-size: 12px; }
+  .rotation-readout { font-size: 12px; font-variant-numeric: tabular-nums; } .rotation-extras { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 9px; } .rotation-extras button { min-height: 34px; padding: 7px 4px; gap: 4px; font-size: 12px; white-space: nowrap; }
+  .frame-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; } .frame-options button { flex-direction: column; gap: 7px; padding: 10px 2px; font-size: 12px; } .frame-field small, .corner-field small { margin-top: 7px; font-size: 12px; }
   .corner-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; } .corner-grid button { padding: 6px 4px; height: 56px; min-height: 56px; }
   .corner-frame { position: relative; flex-shrink: 0; border: 1px solid var(--text-secondary); border-radius: 3px; } .corner-mark { position: absolute; box-sizing: border-box; border: 1px solid currentColor; background: var(--text-secondary); border-radius: 2px; } .corner-grid button.active .corner-mark { background: var(--status-info); border-color: var(--status-info); }
   .top-left { top: var(--inset-y); left: var(--inset-x); } .top-right { top: var(--inset-y); right: var(--inset-x); } .bottom-left { bottom: var(--inset-y); left: var(--inset-x); } .bottom-right { bottom: var(--inset-y); right: var(--inset-x); }
-  .error { color: var(--status-error); } footer { padding: 10px 20px 16px; border-top: 1px solid var(--border-subtle); background: var(--bg-main); } .notice { font-size: 11px; margin: 0 0 10px; min-height: 18px; }
+  .error { color: var(--status-error); } footer { padding: 10px 20px 16px; border-top: 1px solid var(--border-subtle); background: var(--bg-main); } .notice { font-size: 12px; margin: 0 0 10px; min-height: 18px; }
   .footer-actions { display: flex; justify-content: space-between; align-items: center; gap: 10px; } .footer-actions > div { display: flex; flex-wrap: wrap; gap: 6px; }
   .primary-button { color: var(--text-inverse); background: var(--status-info); border-color: var(--status-info); } .primary-button:hover:not(:disabled) { background: #7dd3fc; color: var(--text-inverse); border-color: #7dd3fc; }
   .no-photo { padding: 24px; }
   .view-actions { flex-shrink: 0; display: flex; flex-wrap: wrap; gap: 6px; }
-  .view-actions button { font-size: 11px; }
+  .view-actions button { font-size: 12px; }
   .review-button { width: 100%; margin-bottom: 16px; }
-  .preview-navigation { display: flex; justify-content: center; align-items: center; gap: 16px; font-size: 11px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
-  .suggestion-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-  .suggestion-chips span { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--status-info); }
+  .preview-navigation { display: flex; justify-content: center; align-items: center; gap: 16px; font-size: 12px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
   .orientation-dialog.expanded { width: calc(100vw - 24px); height: calc(100dvh - 24px); }
-  .expanded .editor-content { grid-template-columns: minmax(0, 1fr); }
-  .expanded .edit-controls { display: none; }
+  .hide-controls .editor-content { grid-template-columns: minmax(0, 1fr); }
+  .hide-controls .edit-controls { display: none; }
   .expanded .preview-pane { padding-right: 20px; }
-  .memory-row { content-visibility: auto; contain-intrinsic-size: auto 57px; }
-  @media (max-width: 760px) { .expanded .workbench { grid-template-columns: minmax(0, 1fr); } .expanded aside { display: none; } .preview-pair.comparing { min-height: 300px; } .preview-stage { padding-left: 6px; padding-right: 6px; } }
+  .memory-row:nth-child(n+12) { content-visibility: auto; contain-intrinsic-size: auto 57px; }
+  .confidence-readout { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; flex: 0 0 54px; }
+  .camera-score { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px 6px; padding: 7px 12px; background: var(--bg-card); border-radius: var(--radius-sm); font-size: 13px; }
+  .camera-score strong { font-weight: 600; }
+  .camera-score span { grid-row: 2; color: var(--text-secondary); }
+  .camera-score .manual { color: var(--status-warning); }
+  .camera-score b { grid-area: 1 / 2 / 3; font-size: 16px; color: var(--status-info); font-variant-numeric: tabular-nums; }
+  .hide-sidebar .workbench { grid-template-columns: minmax(0,1fr); }
+  .hide-sidebar aside { display: none; }
+  @media (min-width: 1100px) {
+  .expanded .confidence-readout { flex-basis: 36px; }
+  .expanded .preview-caption { font-size: 14px; }
+  .expanded .camera-score { grid-template-columns: auto 1fr auto; gap: 10px; }
+  .expanded .camera-score span { grid-area: 1 / 2; }
+  .expanded .camera-score b { grid-area: 1 / 3; }
+  }
+  .scan-section, .review-filters, .batch-actions { padding: 12px 14px; }
+  .review-button { margin-bottom: 10px; }
+  .scan-section > p:first-of-type { display: none; }
+  .status-filter, .confidence-filter, .search-field, .filters-panel { margin-top: 8px; }
+  .notice { height: auto; margin-bottom: 6px; }
+  footer { padding: 8px 16px 12px; }
+  @media (max-width: 1120px) {
+    .keyboard-hints { gap: 4px; }
+    .keyboard-hints > span { gap: 2px; }
+    .camera-score { padding: 6px; font-size: 12px; }
+    .camera-score b { font-size: 13px; }
+    .footer-actions button { font-size: 12px; padding: 8px 6px; }
+    .rotation-extras button, .frame-options button { font-size: 11px; }
+    .rotation-extras button :global(svg) { display: none; }
+    .view-actions button { min-width: auto; }
+  }
+  @media (max-width: 760px) { .preview-pair.comparing { min-height: 300px; } .preview-stage { padding-left: 6px; padding-right: 6px; } }
   @media (max-width: 1050px) { .workbench { grid-template-columns: 238px minmax(0, 1fr); } .editor-content { grid-template-columns: minmax(0, 1fr) 216px; } .edit-controls { padding: 0 12px 0; } fieldset + fieldset { margin-top: 8px; padding-top: 6px; } .preview-pane { padding-left: 16px; padding-right: 12px; } .editor-heading { padding: 10px 16px; } .scan-section, .review-filters, .batch-actions { padding-left: 14px; padding-right: 14px; } }
   @media (max-width: 760px) { .orientation-dialog { width: calc(100vw - 16px); height: calc(100dvh - 24px); } .workbench { grid-template-columns: 210px minmax(0, 1fr); } .editor-content { display: flex; flex-direction: column; overflow: auto; } .preview-pane { overflow: visible; flex-shrink: 0; min-height: 320px; } .preview-stage { min-height: 220px; } .edit-controls { overflow: visible; border-left: 0; padding: 16px; } .editor-heading, .photo-title { align-items: flex-start; } .editor-heading { flex-direction: column; } .footer-actions { align-items: flex-start; } footer { padding: 10px 12px; } }
+  @media (max-width: 960px) {
+    .recommendation-slot button { padding-inline: 4px; font-size: 11px; }
+    .recommendation-slot button :global(svg) { display: none; }
+    .camera-score { grid-template-columns: 1fr; }
+    .camera-score b { grid-area: auto; }
+    .confidence-readout { flex-basis: auto; }
+  }
 </style>

@@ -7,6 +7,8 @@ export const activePhotoArchive = writable('');
 export const orientationEditor = navigation.store<ExplorerMemory | null>('orientation-editor', null, false, undefined, 'orientation-photo');
 export const orientationReviewOpen = navigation.store('orientation-review', false, true);
 export const photoInspections = writable<Record<string, PhotoInspection>>({});
+// Retain the last scan across dialog mounts, including partial progress.
+export const orientationScan = writable<{ content: boolean; finished: boolean; completed: Set<string> } | null>(null);
 export const photoEditStorageError = writable('');
 export interface SavedPhotoEdit {
   archive: string;

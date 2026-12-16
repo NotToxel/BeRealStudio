@@ -24,7 +24,7 @@ use std::{
 };
 
 // Bump for any preprocessing, engine, threshold, or verification-policy change.
-const CACHE_SCHEMA: &str = "onnx-cpu-v3";
+const CACHE_SCHEMA: &str = "onnx-cpu-v4";
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -147,6 +147,36 @@ fn prepare(source: PhotoInspection, cache: &Path) -> Prepared {
     }
 }
 
+fn analyze(
+    item: Prepared,
+    model: &Path,
+    cache: &Path,
+    extra: Option<&orientation_detector::OrientationDetector>,
+) -> (PhotoInspection, bool) {
+    match item {
+        Prepared::Cached(inspection) => (inspection, true),
+        Prepared::Failed(inspection) => (inspection, false),
+        Prepared::Image {
+            key,
+            mut inspection,
+            thumbnail,
+        } => {
+            let prediction = match extra {
+                Some(detector) => detector.predict_thumbnail(thumbnail),
+                None => orientation_detector::inspect_thumbnail(model, thumbnail),
+            };
+            match prediction {
+                Ok(prediction) => {
+                    inspection.content = Some(prediction);
+                    save_cached(cache, &key, &inspection);
+                }
+                Err(error) => inspection.content_error = Some(format!("{error:#}")),
+            }
+            (inspection, false)
+        }
+    }
+}
+
 pub fn run_scan(
     paths: Vec<String>,
     model: Option<&Path>,
@@ -194,63 +224,82 @@ pub fn run_scan(
                 // Prepare a bounded group in parallel while inference consumes
                 // the previous group. Never hold decoded export-sized images.
                 for chunk in inspections.chunks(4) {
-                    if cancel.load(Ordering::Acquire) { break; }
-                    let prepared: Vec<_> = chunk.par_iter().map(|inspection| {
-                        prepare(inspection.clone(), cache)
-                    }).collect();
+                    if cancel.load(Ordering::Acquire) {
+                        break;
+                    }
+                    let prepared: Vec<_> = chunk
+                        .par_iter()
+                        .map(|inspection| prepare(inspection.clone(), cache))
+                        .collect();
                     for item in prepared {
-                        if cancel.load(Ordering::Acquire) || sender.send(item).is_err() { return; }
+                        if cancel.load(Ordering::Acquire) || sender.send(item).is_err() {
+                            return;
+                        }
                     }
                 }
             });
             let mut pending = Vec::new();
             let mut emitted = Instant::now();
             let mut loaded = false;
-            for prepared in receiver.iter() {
+            // Keep the second session local to this scan. Only pay for it on
+            // larger uncached scans with room for two four-thread sessions.
+            let parallel =
+                total >= 32 && std::thread::available_parallelism().is_ok_and(|n| n.get() >= 12);
+            let secondary = std::cell::OnceCell::new();
+            let mut images = receiver.iter();
+            while let Some(first) = images.next() {
                 if cancel.load(Ordering::Acquire) {
                     break;
                 }
-                let result = match prepared {
-                    Prepared::Cached(inspection) => {
-                        summary.cached += 1;
-                        inspection
-                    }
-                    Prepared::Failed(inspection) => inspection,
-                    Prepared::Image {
-                        key,
-                        mut inspection,
-                        thumbnail,
-                    } => {
-                        // A fully cached scan never loads or compiles the model.
-                        if !loaded {
-                            orientation_detector::ensure_detector_loaded(model)
-                                .context("Content scan could not start")?;
-                            loaded = true;
-                        }
-                        if cancel.load(Ordering::Acquire) {
-                            break;
-                        }
-                        match orientation_detector::inspect_thumbnail(model, thumbnail) {
-                            Ok(prediction) => {
-                                inspection.content = Some(prediction);
-                                save_cached(cache, &key, &inspection);
-                            }
-                            Err(error) => inspection.content_error = Some(format!("{error:#}")),
-                        }
-                        inspection
-                    }
+                let second = if parallel && matches!(first, Prepared::Image { .. }) {
+                    images.next()
+                } else {
+                    None
                 };
-                summary.completed += 1;
-                pending.push(result);
-                if pending.len() >= 16 || emitted.elapsed().as_millis() >= 150 {
-                    report(ScanProgress {
-                        phase: "content",
-                        completed: summary.completed,
-                        total,
-                        cached: summary.cached,
-                        results: std::mem::take(&mut pending),
-                    })?;
-                    emitted = Instant::now();
+                let pair = matches!(second, Some(Prepared::Image { .. }));
+                if !loaded && matches!(first, Prepared::Image { .. }) {
+                    orientation_detector::ensure_detector_loaded(model)
+                        .context("Content scan could not start")?;
+                    loaded = true;
+                }
+                let extra = if pair {
+                    secondary
+                        .get_or_init(|| {
+                            orientation_detector::OrientationDetector::load(model)
+                                .map_err(|error| log::debug!("Using a single detector: {error:#}"))
+                                .ok()
+                        })
+                        .as_ref()
+                } else {
+                    None
+                };
+                if cancel.load(Ordering::Acquire) {
+                    break;
+                }
+                let (one, two) = match (second, extra) {
+                    (Some(next), Some(detector)) => rayon::join(
+                        || analyze(first, model, cache, None),
+                        || Some(analyze(next, model, cache, Some(detector))),
+                    ),
+                    (next, _) => (
+                        analyze(first, model, cache, None),
+                        next.map(|item| analyze(item, model, cache, None)),
+                    ),
+                };
+                for (result, cached) in std::iter::once(one).chain(two) {
+                    summary.cached += usize::from(cached);
+                    summary.completed += 1;
+                    pending.push(result);
+                    if pending.len() >= 16 || emitted.elapsed().as_millis() >= 150 {
+                        report(ScanProgress {
+                            phase: "content",
+                            completed: summary.completed,
+                            total,
+                            cached: summary.cached,
+                            results: std::mem::take(&mut pending),
+                        })?;
+                        emitted = Instant::now();
+                    }
                 }
             }
             // Drop the receiver before joining the bounded producer, including
@@ -278,6 +327,44 @@ pub fn run_scan(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires pinned model and photographic fixtures"]
+    fn benchmark_archive_scan() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/orientation-test");
+        let dir = root.join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir(&dir).unwrap();
+        let paths: Vec<_> = (0..60)
+            .map(|i| {
+                let path = dir.join(format!("{i}.jpg"));
+                let mut bytes =
+                    fs::read(root.join(["scene.jpg", "portrait.jpg", "desk.jpg"][i % 3])).unwrap();
+                bytes.push(i as u8);
+                fs::write(&path, bytes).unwrap();
+                path.to_string_lossy().into_owned()
+            })
+            .collect();
+        let model = root.join("model.onnx");
+        for expected in [0, paths.len()] {
+            let summary = run_scan(
+                paths.clone(),
+                Some(&model),
+                &dir,
+                &AtomicBool::new(false),
+                |progress| {
+                    if progress.phase == "content" {
+                        assert!(progress.results.iter().all(|photo| photo.content.is_some()));
+                    }
+                    Ok(())
+                },
+            )
+            .unwrap();
+            println!("{summary:?}");
+            assert_eq!(summary.completed, paths.len());
+            assert_eq!(summary.cached, expected);
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     #[ignore = "requires the pinned model and photos; verifies real streaming, cancellation and disk-cache reuse"]

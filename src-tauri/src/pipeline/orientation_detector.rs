@@ -139,7 +139,17 @@ impl OrientationDetector {
                 rotate(DynamicImage::ImageRgb8(thumbnail), prediction.rotation)?.to_rgb8();
             let (input, _) = preprocess_thumbnail(&corrected);
             let checked = self.classify(input)?;
-            if checked.rotation != 0 || checked.score < 0.80 {
+            // A half turn preserves the horizon. Require strong evidence in
+            // both directions, and report the weaker of the two scores.
+            let minimum = if prediction.rotation == 180 {
+                0.98
+            } else {
+                MIN_SCORE
+            };
+            if checked.rotation == 0 {
+                prediction.score = prediction.score.min(checked.score);
+            }
+            if checked.rotation != 0 || prediction.score < minimum {
                 prediction.confident = false;
                 prediction.reason = Some("Rotation check is uncertain; review manually".into());
             }
@@ -431,10 +441,12 @@ mod tests {
                 let result = detector.predict(image).unwrap();
                 println!("{name} input={applied} expected={expected} result={result:?}");
                 assert_eq!(result.rotation, expected, "{name}, applied {applied}");
-                assert!(
-                    result.confident,
-                    "Expected a verified strong prediction: {name}, applied {applied}"
-                );
+                if applied == 180 {
+                    assert!(result.candidate);
+                    assert_eq!(result.confident, result.score >= 0.98);
+                } else {
+                    assert!(result.confident, "{name}, applied {applied}");
+                }
             }
         }
         let empty = detector.predict(DynamicImage::new_rgb8(300, 400)).unwrap();

@@ -14,6 +14,11 @@ describe('content-based orientation suggestions', () => {
     expect(buildOrientationSuggestion(upsideDown)?.primaryRotation).toBe(180);
   });
 
+  test('reserves paired half turns for visual review even at high scores', () => {
+    expect(buildOrientationSuggestion(photo(180), photo(180))).toBeNull();
+    expect(buildOrientationReviewSuggestion(photo(180), photo(180))?.secondaryRotation).toBe(180);
+  });
+
   test('keeps primary and secondary recommendations independent', () => {
     expect(buildOrientationSuggestion(photo(0), photo(270))).toEqual({ primaryRotation: 0, secondaryRotation: 270, frame: 'auto' });
     expect(buildOrientationSuggestion(photo(90), photo(180))).toEqual({ primaryRotation: 90, secondaryRotation: 180, frame: 'landscape' });

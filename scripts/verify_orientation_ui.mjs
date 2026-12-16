@@ -94,8 +94,11 @@ try {
   await page.waitForFunction(() => document.querySelector('dialog .photo-preview')?.getAttribute('aria-busy') === 'false' && document.querySelector('dialog .photo-preview img')?.complete);
   if (process.env.ORIENTATION_UI_SCREENSHOT) await page.screenshot({ path: process.env.ORIENTATION_UI_SCREENSHOT });
   assert.ok(await page.$eval('dialog [aria-label="Keyboard shortcuts"]', element => element.getBoundingClientRect().height > 0), 'Shortcuts must be visible before entering review');
+  await click('Shortcuts');
+  assert.equal(await page.$('dialog .keyboard-hints'), null);
+  await click('Shortcuts');
   const stableLayout = () => page.evaluate(() => Object.fromEntries([
-    '.editor-heading', '.preview-stage', '.preview-navigation', '.confidence-readout', '.recommendation-slot', '.evidence', 'footer',
+    '.editor-heading', '.preview-stage', '.preview-navigation', '.confidence-readout', '.recommendation-slot', 'footer',
   ].map(selector => { const rect = document.querySelector(`dialog ${selector}`).getBoundingClientRect(); return [selector, { top: rect.top, height: rect.height }]; })));
   const beforeNext = await stableLayout();
   holdDesk = true;
@@ -132,11 +135,23 @@ try {
     const memory = await window.__orientationTestImport('memoriesStore');
     memory.explorerData.update(data => ({ ...data, memories: data.memories.map((item, index) => index === 1 ? { ...item, primaryPath: original } : item) }));
   }, photos[1]);
+  await page.focus('dialog .preview-pane');
+  await page.keyboard.down('ArrowLeft');
+  await page.keyboard.down('ArrowLeft');
+  await page.keyboard.up('ArrowLeft');
+  assert.equal(await page.$eval('dialog .photo-title h3', el => el.textContent), 'Photo 1');
+  await page.hover('dialog [aria-label="Next photo"]');
+  await page.mouse.down();
+  await page.waitForFunction(() => document.querySelector('dialog .photo-title h3').textContent === 'Photo 3');
+  await page.mouse.up();
   await page.click('dialog .memory-row:first-child');
   await page.focus('dialog .preview-pane');
   await page.keyboard.press('g');
   await page.waitForFunction(() => document.querySelector('dialog').classList.contains('expanded'));
   assert.equal(await page.$eval('dialog h2', element => element.textContent), 'Orientation gallery');
+  await click('Show controls');
+  assert.notEqual(await page.$eval('dialog .edit-controls', el => getComputedStyle(el).display), 'none');
+  await click('Hide controls');
   await page.keyboard.press(']');
   assert.match(await page.$eval('dialog .rotation-readout', element => element.textContent), /Primary 90/);
   await page.keyboard.press('2');
@@ -209,7 +224,7 @@ try {
   await page.waitForFunction(() => {
     const preview = document.querySelector('dialog .photo-preview');
     const image = preview?.querySelector('img');
-    return preview?.getAttribute('aria-busy') === 'false' && image?.complete && Math.abs(image.naturalWidth / image.naturalHeight - 4 / 3) < 0.01;
+    return preview?.getAttribute('aria-busy') === 'false' && image?.complete && Math.abs(preview.clientWidth / preview.clientHeight - 4 / 3) < 0.01;
   });
   await click('Save');
   const saved = await page.evaluate(async path => {
@@ -219,7 +234,7 @@ try {
   assert.deepEqual(saved, { primaryRotation: 180, secondaryRotation: 180, frame: 'landscape', pipCorner: 'bottom-right' });
 
   await click('Restore original photo');
-  assert.match(await page.$eval('dialog .notice', element => element.textContent), /this photo/);
+  assert.ok(await page.$eval('dialog .recommendation-slot button:last-child', el => el.disabled));
   assert.match(await page.$eval('dialog .rotation-readout', element => element.textContent), /Primary 0.*Secondary 0/);
   assert.deepEqual(await page.evaluate(async path => {
     const edits = await window.__orientationTestImport('photoEdits'); return edits.getPhotoEdits(path);
@@ -237,6 +252,27 @@ try {
   await click('Large gallery');
   assert.equal(await page.$eval('dialog .edit-controls', element => getComputedStyle(element).display), 'none');
   if (process.env.ORIENTATION_UI_SCREENSHOT) await page.screenshot({ path: process.env.ORIENTATION_UI_SCREENSHOT.replace('.png', '-comparison.png') });
+  for (const selector of ['.original-stage', '.preview-stage:not(.original-stage)']) {
+    const pane = 'dialog ' + selector;
+    const camera = pane + ' .review-media img';
+    const original = await page.$eval(camera, img => img.src);
+    await page.click(pane + ' .inset-hit');
+    await page.waitForFunction((camera, original) => document.querySelector(camera)?.src !== original && document.querySelector(camera)?.complete, {}, camera, original);
+    await page.click(camera, { count: 2 });
+    await page.waitForSelector(pane + ' .zoom-floating-controls');
+    const box = await page.$eval(pane + ' .photo-preview', el => el.getBoundingClientRect().toJSON());
+    const inset = await page.$eval(pane + ' .inset-hit', el => el.getBoundingClientRect().toJSON());
+    await page.mouse.move(inset.x + inset.width / 2, inset.y + inset.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * .85, box.y + box.height * .15, { steps: 5 });
+    await page.mouse.up();
+    await page.waitForFunction(pane => {
+      const rect = document.querySelector(pane + ' .photo-preview').getBoundingClientRect();
+      const corner = document.querySelector(pane + ' .inset-hit').getBoundingClientRect();
+      return corner.left > rect.left + rect.width / 2 && corner.top < rect.top + rect.height / 2;
+    }, {}, pane);
+  }
+  assert.equal(await page.$eval('dialog [aria-label="top right"]', el => el.getAttribute('aria-pressed')), 'true');
   await click('Back to editor');
   await click('Single preview');
   await click('Review suggestions');
@@ -249,6 +285,7 @@ try {
   await click('Reject & next');
   await click('Undo decision');
   assert.equal(await page.$eval('dialog .photo-title h3', element => element.textContent), reviewing, 'Rejections can also be undone');
+  await click('Show sidebar');
   await page.focus('dialog input[type="search"]');
   await page.type('dialog input[type="search"]', 'r');
   assert.equal(await page.$eval('dialog .photo-title h3', element => element.textContent), reviewing, 'Typing in search must not reject a photo');
@@ -258,6 +295,7 @@ try {
   await page.keyboard.press('Backspace');
   await page.focus('dialog .preview-pane');
   await page.keyboard.press('a');
+  assert.ok(await page.$eval('dialog .suggestion', el => el.disabled));
   await page.keyboard.press('s');
   await page.waitForFunction(() => document.querySelector('dialog .decision-status').textContent === 'Saved');
   await page.keyboard.press('z');
@@ -312,6 +350,11 @@ try {
   await page.waitForFunction(() => document.querySelectorAll('dialog .memory-row').length === 200);
   await page.type('dialog input[type="search"]', 'Archive item 10000');
   await page.waitForFunction(() => document.querySelectorAll('dialog .memory-row').length === 1 && document.querySelector('dialog .memory-row').textContent.includes('Archive item 10000'));
+  await page.click('dialog [aria-label="Close orientation review"]');
+  await page.waitForSelector('dialog[open]', {hidden:true});
+  await page.click('[title="Review photo orientation and landscape layouts"]');
+  await page.waitForSelector('dialog .scan-summary');
+  assert.equal(await page.$eval('dialog .scan-button', el => el.textContent.trim()), 'Scan again');
   await page.goto(`${base}/?demo=1&view=about`, { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('.model-license');
   assert.match(await page.$eval('.model-license', element => element.textContent), /Copyright \(c\) 2025 Duarte Barbosa/);

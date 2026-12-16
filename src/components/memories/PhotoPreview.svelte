@@ -6,6 +6,7 @@
   import { defaultPhotoEdits } from '$lib/photoEdits';
   import type { PhotoEdits, PipCorner } from '$lib/types';
 
+  export let reviewSources: Map<string, Promise<HTMLImageElement>> | undefined = undefined;
   export let primaryPath = '';
   export let secondaryPath: string | undefined = undefined;
   export let edits: PhotoEdits = { ...defaultPhotoEdits };
@@ -48,6 +49,7 @@
   const sources = new Map<string, Promise<HTMLImageElement>>();
 
   onMount(() => {
+    if (reviewSources) { visible = true; return; }
     const observer = new IntersectionObserver(entries => {
       if (entries.some(e => e.isIntersecting)) { visible = true; observer.disconnect(); }
     });
@@ -80,6 +82,10 @@
     if (nextKey !== sourceKey) { dataUrl = ''; sourceKey = nextKey; }
     loading = true;
     error = '';
+    if (reviewSources) {
+      void renderReview(p, s, e, id);
+      return;
+    }
     timer = setTimeout(async () => {
       try {
         const result = await withDeadline(renderPreview(p, s, k, e, c, useNative, split), 15000, "Preview is taking too long.");
@@ -101,6 +107,28 @@
         }
       } finally { if (id === request) loading = false; }
     }, 25);
+  }
+
+  // CSS turns the decoded source pixels without encoding a JPEG for every change.
+  async function renderReview(p: string, s: string | undefined, e: PhotoEdits, id: number) {
+    try {
+      const [main, small] = await withDeadline(Promise.all([load(p), s ? load(s) : null]), 15000, 'Preview timed out');
+      if (id !== request) return;
+      const ratio = (img: HTMLImageElement, turn: number) => turn % 180
+        ? img.naturalHeight / img.naturalWidth : img.naturalWidth / img.naturalHeight;
+      aspect = e.frame === 'auto' ? ratio(main, e.primaryRotation) : e.frame === 'portrait' ? 3 / 4 : 4 / 3;
+      dataUrl = main.src;
+      insetUrl = small?.src ?? '';
+      if (small) {
+        const r = ratio(small, e.secondaryRotation);
+        const scale = Math.min(1, aspect) / 1080 * 100;
+        inset = { x: 29.75 * scale / aspect, y: 29.75 * scale,
+          w: (428 * Math.min(1, r) + 8) * scale / aspect, h: (428 * Math.min(1, 1 / r) + 8) * scale };
+      }
+      dispatch('dimensions', { width: aspect, height: 1 });
+    } catch {
+      if (id === request) error = 'Photo preview unavailable.';
+    } finally { if (id === request) loading = false; }
   }
 
   async function renderPreview(p: string, s: string | undefined, k: string, e: PhotoEdits, c: PipCorner, useNative: boolean, split: boolean) {
@@ -167,11 +195,12 @@
   }
 
   function load(path: string): Promise<HTMLImageElement> {
-    const existing = sources.get(path);
+    const cache = reviewSources ?? sources;
+    const existing = cache.get(path);
     if (existing) return existing;
-    while (sources.size >= 2) sources.delete(sources.keys().next().value!);
-    const pending = decodeSource(path).catch(error => { sources.delete(path); throw error; });
-    sources.set(path, pending);
+    while (cache.size >= (reviewSources ? 6 : 2)) cache.delete(cache.keys().next().value!);
+    const pending = decodeSource(path).catch(error => { if (cache.get(path) === pending) cache.delete(path); throw error; });
+    cache.set(path, pending);
     return pending;
   }
   async function decodeSource(path: string): Promise<HTMLImageElement> {
@@ -264,8 +293,12 @@
   }
 </script>
 
-<div class="photo-preview" class:fill class:crop class:loading bind:this={host} style:aspect-ratio={fill ? undefined : loading || !dataUrl ? skeletonAspect : aspect} aria-busy={loading}>
-  {#if dataUrl}<img src={dataUrl} {alt} class="preview-image" class:animate-zoom={animateZoom} style:transform={mediaTransform} draggable="false" />{/if}
+<div class="photo-preview" class:direct={!!reviewSources} class:fill class:crop class:loading bind:this={host} style:aspect-ratio={fill ? undefined : loading || !dataUrl ? skeletonAspect : aspect} aria-busy={loading}>
+  {#if dataUrl && reviewSources}
+    <div class="review-media" class:animate-zoom={animateZoom} style:transform={mediaTransform}>
+      <img class:quarter={edits.primaryRotation % 180 !== 0} src={dataUrl} {alt} draggable="false" style:rotate={edits.primaryRotation + 'deg'} />
+    </div>
+  {:else if dataUrl}<img src={dataUrl} {alt} class="preview-image" class:animate-zoom={animateZoom} style:transform={mediaTransform} draggable="false" />{/if}
   {#if (loading || !dataUrl) && !error}
     <div class="preview-skeleton" role="status" aria-label="Loading photo preview" style:--skeleton-ratio={skeletonAspect}>
       <div class="skeleton-photo" aria-hidden="true">
@@ -313,7 +346,7 @@
       title={showSwapTooltip ? (onInsetMove ? 'Drag to snap to a corner · Click to swap cameras' : 'Swap camera views') : undefined}
     >
       {#if insetUrl}
-        <img class="inset-image" src={insetUrl} alt="" draggable="false" />
+        <img class="inset-image" class:quarter={!!reviewSources && edits.secondaryRotation % 180 !== 0} style:rotate={reviewSources ? edits.secondaryRotation + "deg" : undefined} src={insetUrl} alt="" draggable="false" />
       {:else if dragPosition}
         <span
           class="inset-drag-image"
@@ -329,6 +362,11 @@
 
 <style>
   .photo-preview { position: relative; width: 100%; background: black; overflow: hidden; }
+  .review-media, .direct .inset-hit { display: grid; place-items: center; grid-template: 100% / 100%; container-type: size; }
+  .review-media { width: 100%; height: 100%; }
+  .direct { container-type: size; }
+  .direct .inset-hit { overflow: hidden; border: max(1px, .37cqmin) solid black; border-radius: 3.06cqmin; }
+  .direct img.quarter { max-width: none; max-height: none; width: 100cqh; height: 100cqw; }
   .photo-preview.fill { height: 100%; container-type: size; background: transparent; }
   .loading img { visibility: hidden; }
   .preview-skeleton { position: absolute; inset: 0; display: grid; place-items: center; container-type: size; }
