@@ -1,3 +1,4 @@
+import { DEFAULT_IMAGE_QUALITY } from './exportDefaults';
 import {
   archiveMetadata,
   currentArchive,
@@ -112,7 +113,7 @@ export function loadDemoArchive() {
     dateRangeStart: '2024-01-01',
     dateRangeEnd: '2024-12-31',
     convertFormat: 'Jpeg',
-    quality: 92,
+    quality: DEFAULT_IMAGE_QUALITY,
     createCombined: true,
     createReversed: false,
     createMotionPhotos: true,

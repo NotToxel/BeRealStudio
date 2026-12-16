@@ -74,7 +74,7 @@
     background: var(--bg-main);
     color: var(--text-main);
     font: inherit;
-    font-size: 12px;
+    font-size: var(--type-support);
   }
   .country-input :global(button) {
     position: absolute;

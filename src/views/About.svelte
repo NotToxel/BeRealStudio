@@ -31,7 +31,7 @@
     </div>
     <h1 class="font-bold">BeReal Studio</h1>
     <span class="version-tag"
-      >Version {APP_VERSION} &bull; Open Source Desktop Suite</span
+      >Version {APP_VERSION} &bull; Open source desktop suite</span
     >
     <p class="subtitle text-secondary">
       The all-in-one, privacy-first desktop suite to restore, process,
@@ -45,7 +45,7 @@
     <div class="card section-card">
       <div class="card-title-row">
         <Download size={20} class="text-sky-400" />
-        <h2 class="title-sm">How to Download Your Archive from BeReal</h2>
+        <h2 class="title-sm">How to download your archive from BeReal</h2>
       </div>
 
       <ol class="gdpr-step-list text-secondary">
@@ -115,7 +115,7 @@
     <div class="card section-card">
       <div class="card-title-row">
         <Award size={20} class="text-amber-400" />
-        <h2 class="title-sm">Credits &amp; Acknowledgments</h2>
+        <h2 class="title-sm">Credits and acknowledgments</h2>
       </div>
 
       <h3 class="title-sm">Projects that shaped BeReal Studio</h3>
@@ -290,7 +290,7 @@
             title="Open Issue Tracker"
           >
             <Bug size={13} class="text-rose-400" />
-            <span>Report Issue</span>
+            <span>Report an issue</span>
             <ExternalLink size={11} class="text-secondary" />
           </button>
         </div>
@@ -310,9 +310,9 @@
 
       <div class="tech-grid">
         <div class="tech-item">
-          <strong>Local Photo Orientation</strong>
+          <strong>Local photo orientation</strong>
           <span class="text-secondary"><a href="https://github.com/duartebarbosadev/deep-image-orientation-detection" target="_blank" rel="noreferrer">Duarte Barbosa’s EfficientNetV2 orientation model</a> (MIT), running locally with ONNX Runtime (MIT) and ort (MIT / Apache-2.0).</span>
-          <details><summary>Model license</summary><pre class="model-license">{orientationModelLicense}</pre></details>
+          <details><summary class="studio-disclosure">Model license</summary><pre class="model-license">{orientationModelLicense}</pre></details>
         </div>
         <div class="tech-item">
           <strong>Tauri v2 + Rust</strong>
@@ -347,7 +347,7 @@
           >
         </div>
         <div class="tech-item">
-          <strong>FFmpeg Streaming Pipe</strong>
+          <strong>FFmpeg streaming pipe</strong>
           <span class="text-secondary"
             >Raw video frame streaming for H.264 recap video encoding</span
           >

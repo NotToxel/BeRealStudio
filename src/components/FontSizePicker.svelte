@@ -3,7 +3,7 @@
   import { normalizeRecapFontSize } from '$lib/recapFontSize';
 
   export let value = 100;
-  export let label = 'Font Size';
+  export let label = 'Font size';
 
   const presets = [
     { label: 'S', value: 60 },

@@ -160,7 +160,7 @@
       <span>Back to Home</span>
     </button>
     <div class="header-titles">
-      <h1 class="title-md font-bold">Activity History</h1>
+      <h1 class="title-md font-bold">Activity history</h1>
       <span class="badge badge-sky tabular-nums">
         {$activityHistory.length} {$activityHistory.length === 1 ? 'entry' : 'entries'}
       </span>
@@ -170,10 +170,10 @@
         type="button"
         class="clear-history btn btn-ghost btn-sm text-muted hover:text-red-400"
         on:click={() => (showClearConfirm = true)}
-        title="Clear All Activity History"
+        title="Clear all activity history"
       >
         <Trash2 size={13} />
-        <span>Clear History</span>
+        <span>Clear history</span>
       </button>
     {/if}
   </div>
@@ -191,7 +191,7 @@
     >
       <div class="modal-head">
         <AlertTriangle size={20} class="text-amber-400" />
-        <h3 id="clear-history-title" class="title-sm font-bold text-white">Clear Activity History?</h3>
+        <h3 id="clear-history-title" class="title-sm font-bold text-white">Clear activity history?</h3>
       </div>
       <p class="modal-body text-secondary text-sm">
         Clear all activity records? Output files will stay on disk.
@@ -201,7 +201,7 @@
           Cancel
         </button>
         <button type="button" class="btn btn-danger btn-sm" on:click={handleClearAll}>
-          Yes, Clear History
+          Yes, Clear history
         </button>
       </div>
     </dialog>
@@ -216,7 +216,7 @@
       <div class="section-header">
         <div class="section-header-left">
           <Sparkles size={16} class="text-amber-400" />
-          <h2 class="title-sm font-bold text-white">Active Operations Queue</h2>
+          <h2 class="title-sm font-bold text-white">Running jobs</h2>
           <ActivityStatus status="running" label={`${runningJobs.length} ${runningJobs.length === 1 ? 'job running' : 'jobs running'}`} />
         </div>
       </div>
@@ -283,13 +283,13 @@
                   title="View full-screen live progress and streaming logs"
                 >
                   <Maximize2 size={13} />
-                  <span>Live View</span>
+                  <span>Live view</span>
                 </button>
                 <button
                   type="button"
                   class="btn btn-ghost btn-sm"
                   on:click={() => toggleLogs(job.id)}
-                  title="Toggle Live Log Output"
+                  title="Toggle live log"
                 >
                   <Terminal size={13} />
                   <span>Logs ({job.logs.length})</span>
@@ -314,7 +314,7 @@
             <!-- Multi-Stage Progress Bar -->
             <div class="job-progress-wrap">
               <div class="job-progress-info">
-                <span class="job-progress-label text-xs text-secondary font-medium">Pipeline Execution</span>
+                <span class="job-progress-label text-xs text-secondary font-medium">Progress</span>
                 <span class="job-progress-pct tabular-nums font-bold text-amber-400">{job.percentage.toFixed(2)}%</span>
               </div>
               <div class="job-track">
@@ -326,12 +326,12 @@
             {#if expandedLogs[job.id]}
               <div class="job-logs-console" transition:slide={{ duration: 220 }}>
                 <div class="logs-console-head">
-                  <span class="logs-console-title tabular-nums text-xs text-muted">Real-Time Event Stream</span>
+                  <span class="logs-console-title tabular-nums text-xs text-muted">Live events</span>
                   <span class="badge badge-dark tabular-nums text-xs">{job.logs.length} events</span>
                 </div>
                 <div class="logs-scroll-area">
                   {#if job.logs.length === 0}
-                    <div class="log-empty tabular-nums text-xs text-muted">Awaiting telemetry logs...</div>
+                    <div class="log-empty tabular-nums text-xs text-muted">Waiting for activity…</div>
                   {:else}
                     {#each job.logs as log}
                       <div class="log-line log-{log.level.toLowerCase()}">
@@ -361,7 +361,7 @@
           <div class="active-task-titles">
             <div class="title-row">
               <span class="active-title font-bold text-white">
-                {$activeFeature === 'toolkit' ? 'Photo Processing Suite' : 'Recap Video Generator'}
+                {$activeFeature === 'toolkit' ? 'Photo processing' : 'Recap video generator'}
               </span>
               <ActivityStatus status="running" label={processingStageLabel($progressState.stage)} />
             </div>
@@ -374,7 +374,7 @@
         <div class="active-task-actions">
           <button type="button" class="btn btn-accent-yellow btn-sm" on:click={() => currentView.set('processing')}>
             <ExternalLink size={13} />
-            <span>View Live Terminal</span>
+            <span>View live log</span>
           </button>
           <button type="button" class="btn btn-danger btn-sm" on:click={handleCancelLegacy}>
             <XCircle size={13} />
@@ -395,7 +395,7 @@
       <div class="section-header">
         <div class="section-header-left">
           <Layers size={16} class="text-sky-400" />
-          <h2 class="title-sm font-bold text-white">Session Tasks</h2>
+          <h2 class="title-sm font-bold text-white">Session tasks</h2>
         </div>
       </div>
 
@@ -431,7 +431,7 @@
               <button
                 type="button"
                 class="btn-delete"
-                title="Dismiss Task"
+                title="Dismiss task"
                 on:click={() => removeActiveJob(job.id)}
               >
                 <Trash2 size={13} />
@@ -452,18 +452,18 @@
       <div class="empty-icon-circle">
         <History size={28} class="text-secondary" />
       </div>
-      <h2 class="title-sm font-semibold text-white">No Activity Yet</h2>
+      <h2 class="title-sm font-semibold text-white">No activity yet</h2>
       <p class="empty-desc text-secondary text-sm">
         Archive imports, Memories exports, photo processing, and recap videos will appear here.
       </p>
       <div class="empty-actions">
         <button type="button" class="btn btn-accent-yellow btn-sm" on:click={() => currentView.set('toolkit-config')}>
           <Camera size={14} />
-          <span>Process Photos</span>
+          <span>Process photos</span>
         </button>
         <button type="button" class="btn btn-accent-violet btn-sm" on:click={() => currentView.set('recapper-config')}>
           <Film size={14} />
-          <span>Create Recap Video</span>
+          <span>Create recap video</span>
         </button>
       </div>
     </div>
@@ -518,7 +518,7 @@
               <button
                 type="button"
                 class="btn-delete"
-                title="Remove From History"
+                title="Remove from history"
                 on:click={() => deleteActivityRecord(item.id)}
               >
                 <Trash2 size={13} />
@@ -567,11 +567,11 @@
 
   </div>
 
-  <Modal bind:open={showJobCancelModal} title="Cancel Photo Processing?" maxWidth="460px">
+  <Modal bind:open={showJobCancelModal} title="Cancel photo processing?" maxWidth="460px">
     <svelte:fragment slot="title">
       <div class="flex items-center gap-2">
         <AlertTriangle size={20} class="text-amber-400" />
-        <h3 class="title-sm font-bold text-white">Cancel Photo Processing?</h3>
+        <h3 class="title-sm font-bold text-white">Cancel photo processing?</h3>
       </div>
     </svelte:fragment>
 
@@ -589,15 +589,15 @@
     <svelte:fragment slot="footer">
       <div class="flex justify-end gap-2 flex-wrap">
         <button type="button" class="btn btn-secondary btn-sm" on:click={() => (showJobCancelModal = false)}>
-          Continue Processing
+          Continue processing
         </button>
         <button type="button" class="btn btn-secondary btn-sm text-amber-400" on:click={() => handleConfirmJobCancel(false)}>
           <Check size={13} />
-          <span>Keep Files &amp; Cancel</span>
+          <span>Keep files and cancel</span>
         </button>
         <button type="button" class="btn btn-danger btn-sm" on:click={() => handleConfirmJobCancel(true)}>
           <Trash2 size={13} />
-          <span>Delete Files &amp; Cancel</span>
+          <span>Delete files and cancel</span>
         </button>
       </div>
     </svelte:fragment>
@@ -613,6 +613,13 @@
     gap: 24px;
     padding-bottom: 40px;
   }
+
+  .header-titles h1 {
+    font-size: var(--type-page);
+    line-height: 1.1;
+    letter-spacing: -0.04em;
+  }
+  .section-header h2 { font-size: var(--type-section); }
 
   .top-nav {
     display: grid;
@@ -750,18 +757,18 @@
   }
 
   .activity-title {
-    font-size: 13.5px;
+    font-size: var(--type-control);
   }
 
   .time-row {
     display: flex;
     align-items: center;
     gap: 5px;
-    font-size: 11px;
+    font-size: var(--type-caption);
   }
 
   .rel-time {
-    font-size: 10.5px;
+    font-size: var(--type-caption);
   }
 
   .head-right {
@@ -817,7 +824,7 @@
     display: flex;
     align-items: baseline;
     gap: 8px;
-    font-size: 11.5px;
+    font-size: var(--type-support);
   }
 
   .path-label {
@@ -1089,7 +1096,7 @@
   }
 
   .log-line {
-    font-size: 11px;
+    font-size: var(--type-caption);
     line-height: 1.4;
     display: flex;
     gap: 6px;

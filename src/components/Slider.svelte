@@ -8,12 +8,12 @@
   export let disabled: boolean = false;
   export let accentColor: 'yellow' | 'violet' | 'emerald' | 'cyan' = 'yellow';
 
-  $: percent = Math.min(Math.max(((value - min) / (max - min)) * 100, 0), 100);
+  $: percent = max <= min ? 0 : Math.min(Math.max(((value - min) / (max - min)) * 100, 0), 100);
 </script>
 
 <div class="slider-group" class:disabled>
   <div class="header">
-    <label class="label" for="slider-input">{label}</label>
+    <span class="label">{label}</span>
     <span class="value-badge badge-{accentColor}">{value}{unit}</span>
   </div>
 
@@ -23,7 +23,8 @@
       style="width: {percent}%;"
     ></div>
     <input
-      id="slider-input"
+      aria-label={label}
+      aria-valuetext={unit ? value + unit : undefined}
       type="range"
       class="range-input input-{accentColor}"
       bind:value
@@ -55,13 +56,13 @@
   }
 
   .label {
-    font-size: 13px;
+    font-size: var(--type-control);
     font-weight: 500;
     color: var(--text-main);
   }
 
   .value-badge {
-    font-size: 11px;
+    font-size: var(--type-caption);
     font-variant-numeric: tabular-nums;
     font-weight: 600;
     padding: 2px 8px;

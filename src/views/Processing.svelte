@@ -121,7 +121,7 @@
     <div class="actions-group">
       <button type="button" class="btn btn-secondary btn-sm" on:click={handleRunInBackground} title="Continue working while processing runs in background">
         <Minimize2 size={14} />
-        <span>{$isProcessing ? 'Hide to Background' : 'Return to Configuration'}</span>
+        <span>{$isProcessing ? 'Run in background' : 'Return to configuration'}</span>
       </button>
 
       <button type="button" class="btn btn-danger btn-sm" on:click={handleCancelClick} disabled={!$isProcessing || pending || $progressState.stage === "Publishing" || $progressState.stage === "Starting"}>
@@ -141,11 +141,11 @@
     <p class="text-rose-400 text-sm" role="alert">{cancellationError}</p>
   {/if}
 
-  <Modal bind:open={showCancelModal} title="Cancel Photo Processing?" maxWidth="460px">
+  <Modal bind:open={showCancelModal} title="Cancel photo processing?" maxWidth="460px">
     <svelte:fragment slot="title">
       <div class="modal-head-row">
         <AlertTriangle size={20} class="text-amber-400" />
-        <h3 class="title-sm font-bold text-white">Cancel Photo Processing?</h3>
+        <h3 class="title-sm font-bold text-white">Cancel photo processing?</h3>
       </div>
     </svelte:fragment>
 
@@ -161,15 +161,15 @@
     <svelte:fragment slot="footer">
       <div class="cancel-modal-actions">
         <button type="button" class="btn btn-secondary btn-sm" on:click={() => (showCancelModal = false)}>
-          Continue Processing
+          Continue processing
         </button>
         <button type="button" class="btn btn-secondary btn-sm text-amber-400" on:click={() => handleConfirmCancel(false)}>
           <Check size={13} />
-          <span>Keep Files &amp; Cancel</span>
+          <span>Keep files and cancel</span>
         </button>
         <button type="button" class="btn btn-danger btn-sm" disabled={!job} on:click={() => handleConfirmCancel(true)}>
           <Trash2 size={13} />
-          <span>Delete Files &amp; Cancel</span>
+          <span>Delete files and cancel</span>
         </button>
       </div>
     </svelte:fragment>
@@ -180,7 +180,7 @@
       <div class="dest-info">
         <FolderOpen size={16} class={isRecapper ? 'text-purple-400' : 'text-amber-400'} />
         <div class="dest-text-group">
-          <span class="dest-label">Output Destination:</span>
+          <span class="dest-label">Output folder</span>
           <span class="dest-path tabular-nums text-muted">{currentOutputPath}</span>
         </div>
       </div>
@@ -191,7 +191,7 @@
         title="Open destination folder in system file explorer"
       >
         <ExternalLink size={12} />
-        <span>Open Destination Folder</span>
+        <span>Open destination folder</span>
       </button>
     </div>
   {/if}
@@ -269,7 +269,7 @@
   }
 
   .text-sub {
-    font-size: 12.5px;
+    font-size: var(--type-control);
     font-variant-numeric: tabular-nums;
   }
 
@@ -308,14 +308,14 @@
   }
 
   .dest-label {
-    font-size: 12px;
+    font-size: var(--type-support);
     font-weight: 600;
     color: var(--text-main);
   }
 
   .dest-path {
     font-family: var(--font-ui);
-    font-size: 11.5px;
+    font-size: var(--type-support);
     overflow-wrap: anywhere;
   }
 

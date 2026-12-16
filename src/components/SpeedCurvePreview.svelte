@@ -166,7 +166,7 @@
 {#if animated}
   <div class="timeline-wrap">
     <div class="timeline-head">
-      <span class="timeline-label">Timeline Pacing &amp; Hold Dynamics:</span>
+      <span class="timeline-label">Timeline pacing and holds</span>
       <div class="timeline-badges">
         {#if startPadding > 0}
           <span class="pad-badge pad-start tabular-nums">Start Hold: {startPadding.toFixed(1)}s</span>
@@ -306,7 +306,7 @@
   }
 
   .pad-badge {
-    font-size: 10px;
+    font-size: var(--type-caption);
     padding: 1px 5px;
     border-radius: 3px;
     background: rgba(255, 255, 255, 0.07);
@@ -326,7 +326,7 @@
   }
 
   .mode-badge {
-    font-size: 10.5px;
+    font-size: var(--type-caption);
     font-weight: 600;
   }
 

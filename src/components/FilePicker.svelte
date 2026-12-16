@@ -91,7 +91,7 @@
         class:btn-missing={isMissing}
         on:click={() => handleBrowse(false)}
         {disabled}
-        title="Select BeReal .ZIP File"
+        title="Select a BeReal ZIP file"
       >
         <FileCode size={14} class="text-amber-400" />
         <span>ZIP</span>
@@ -102,7 +102,7 @@
         class:btn-missing={isMissing}
         on:click={() => handleBrowse(true)}
         {disabled}
-        title="Select Unzipped BeReal Export Folder"
+        title="Select an extracted BeReal folder"
       >
         <FolderOpen size={14} class="text-sky-400" />
         <span>Folder</span>
@@ -142,13 +142,13 @@
   }
 
   .label {
-    font-size: 13px;
+    font-size: var(--type-control);
     font-weight: 500;
     color: var(--text-main);
   }
 
   .required-tag {
-    font-size: 11px;
+    font-size: var(--type-caption);
     color: var(--status-warning);
     font-weight: 600;
   }
@@ -177,7 +177,7 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    font-size: 11.5px;
+    font-size: var(--type-support);
     color: #f87171;
     font-weight: 600;
     animation: fadeIn 0.2s ease-in;
@@ -199,7 +199,7 @@
     min-width: 0;
     font-family: var(--font-ui);
     font-variant-numeric: tabular-nums;
-    font-size: 12.5px;
+    font-size: var(--type-control);
     transition: border-color var(--transition-normal), box-shadow var(--transition-normal), background var(--transition-normal);
   }
 
@@ -225,7 +225,7 @@
 
   .btn-sm-pick {
     padding: 0 10px;
-    font-size: 12px;
+    font-size: var(--type-support);
     gap: 4px;
     white-space: nowrap;
   }

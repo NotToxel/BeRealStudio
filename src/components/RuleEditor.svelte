@@ -151,7 +151,7 @@
   >
     <div class="header-left">
       <MapPin size={15} class="text-sky-400" />
-      <span class="title-sm font-semibold">Advanced Location Formatting Rules</span>
+      <span class="title-sm font-semibold">Advanced location formatting rules</span>
       {#if matchRules.length > 0}
         <span class="badge badge-sky tabular-nums">{matchRules.length} custom rule{matchRules.length > 1 ? 's' : ''}</span>
       {:else}
@@ -179,12 +179,12 @@
         <div class="header-tools">
           <button type="button" class="btn-link-help" on:click={openIsoGuide} title="Open ISO 3166-1 Country Codes List on Wikipedia">
             <Globe size={12} class="text-sky-400" />
-            <span>ISO Country Codes List</span>
+            <span>ISO country codes</span>
             <ExternalLink size={10} />
           </button>
           <button type="button" class="btn btn-secondary btn-sm" on:click={addRule}>
             <Plus size={13} />
-            <span>Add Custom Rule</span>
+            <span>Add custom rule</span>
           </button>
         </div>
       </div>
@@ -210,14 +210,14 @@
             <Lightbulb size={16} class="text-amber-400" />
           </div>
           <div class="suggestion-content">
-            <span class="suggestion-title">Format Example Suggestion:</span>
+            <span class="suggestion-title">Example format</span>
             <span class="suggestion-desc">
               By default, locations show as <code>{'{city}, {country}'}</code>. You can add a rule for specific countries like the US to show <code>{'{city}, {state}'}</code>.
             </span>
           </div>
           <button type="button" class="btn btn-secondary btn-sm suggestion-btn" on:click={addExampleSuggestion}>
             <Plus size={12} />
-            <span>Add US Example Rule</span>
+            <span>Add US example rule</span>
           </button>
         </div>
       {/if}
@@ -233,7 +233,7 @@
             <div class="rule-head">
               <div class="priority-indicator">
                 <span class="priority-num">{idx + 1}</span>
-                <span class="rule-type-tag">Custom Match Rule</span>
+                <span class="rule-type-tag">Custom match rule</span>
               </div>
 
               <div class="rule-actions">
@@ -355,12 +355,12 @@
           </div>
         {/each}
 
-        <!-- Default Fallback Rule Card -->
+        <!-- Default fallback rule Card -->
         <div class="rule-card fallback-card">
           <div class="rule-head">
             <div class="priority-indicator">
               <span class="priority-num fallback-badge">&infin;</span>
-              <span class="rule-type-tag fallback-tag">Default Fallback Rule</span>
+              <span class="rule-type-tag fallback-tag">Default fallback rule</span>
             </div>
             <span class="fallback-hint">Applies to all other memories</span>
           </div>
@@ -444,7 +444,7 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    font-size: 11.5px;
+    font-size: var(--type-support);
     color: var(--text-muted);
   }
 
@@ -481,7 +481,7 @@
     color: #38bdf8;
     padding: 4px 9px;
     border-radius: var(--radius-sm);
-    font-size: 11px;
+    font-size: var(--type-caption);
     font-weight: 500;
     cursor: pointer;
     transition: all var(--transition-fast);
@@ -494,7 +494,7 @@
   }
 
   .priority-note {
-    font-size: 11.5px;
+    font-size: var(--type-support);
     color: var(--text-secondary);
   }
 
@@ -527,13 +527,13 @@
   }
 
   .suggestion-title {
-    font-size: 11.5px;
+    font-size: var(--type-support);
     font-weight: 600;
     color: #ffe600;
   }
 
   .suggestion-desc {
-    font-size: 11px;
+    font-size: var(--type-caption);
     color: var(--text-secondary);
     line-height: 1.35;
   }
@@ -603,7 +603,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 11px;
+    font-size: var(--type-caption);
     font-weight: 700;
     color: var(--text-main);
   }
@@ -614,7 +614,7 @@
   }
 
   .rule-type-tag {
-    font-size: 11px;
+    font-size: var(--type-caption);
     font-weight: 600;
     color: var(--text-secondary);
   }
@@ -624,7 +624,7 @@
   }
 
   .fallback-hint {
-    font-size: 11px;
+    font-size: var(--type-caption);
     color: var(--text-muted);
     font-style: italic;
   }
@@ -674,7 +674,7 @@
 
   .cond-prefix,
   .cond-op {
-    font-size: 11.5px;
+    font-size: var(--type-support);
     color: var(--text-muted);
     font-weight: 500;
   }
@@ -685,7 +685,7 @@
     flex-wrap: wrap;
     gap: 6px 12px;
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: var(--type-support);
   }
 
   .save-status p {
@@ -711,7 +711,7 @@
     min-width: 0;
     min-height: 36px;
     padding: 4px 8px;
-    font-size: 12px;
+    font-size: var(--type-support);
     background: #14141a;
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-sm);
@@ -722,7 +722,7 @@
     flex: 1;
     min-width: 140px;
     padding: 4px 8px;
-    font-size: 12px;
+    font-size: var(--type-support);
     background: transparent;
     border: 1px dashed var(--border-subtle);
     border-radius: var(--radius-sm);
@@ -752,7 +752,7 @@
   }
 
   .format-label {
-    font-size: 11.5px;
+    font-size: var(--type-support);
     font-weight: 600;
     color: var(--text-secondary);
     white-space: nowrap;
@@ -761,7 +761,7 @@
   .input-format {
     flex: 1;
     padding: 5px 10px;
-    font-size: 12.5px;
+    font-size: var(--type-control);
     background: #14141a;
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-sm);
@@ -776,13 +776,13 @@
   }
 
   .tokens-label {
-    font-size: 10.5px;
+    font-size: var(--type-caption);
     color: var(--text-muted);
   }
 
   .token-pill {
     padding: 2px 6px;
-    font-size: 10.5px;
+    font-size: var(--type-caption);
     font-variant-numeric: tabular-nums;
     color: var(--text-secondary);
     background: #181822;
@@ -808,12 +808,12 @@
   }
 
   .preview-label {
-    font-size: 10.5px;
+    font-size: var(--type-caption);
     color: var(--text-muted);
   }
 
   .preview-value {
-    font-size: 11.5px;
+    font-size: var(--type-support);
     color: #38bdf8;
     font-weight: 600;
   }

@@ -77,7 +77,7 @@
     </dl>
     {#if activity.photoExport}
       <details class="export-settings">
-        <summary>Export settings</summary>
+        <summary class="studio-disclosure">Export settings</summary>
         <dl class="job-facts">
           {#each exportSettings(activity.photoExport.settings) as setting (setting.label)}
             <div>

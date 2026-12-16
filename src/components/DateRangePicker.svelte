@@ -21,7 +21,7 @@
   export let totalCount: number = 0;
   export let selectedCount: number = 0;
   export let accentColor: 'yellow' | 'purple' = 'yellow';
-  export let title: string = 'Date Range & Timeline';
+  export let title: string = 'Date range and timeline';
   export let loading = false;
   export let reserveTimeline = false;
   export let activity = false;
@@ -701,7 +701,7 @@
             type="button"
             class="reset-btn"
             on:click={() => setPreset('all')}
-            title="Reset to Full Timeline"
+            title="Reset to full timeline"
           >
             <RotateCcw size={11} />
             <span>Reset</span>
@@ -740,7 +740,7 @@
               <!-- svelte-ignore a11y_no_static_element_interactions -->
               <div class="custom-dropdown-popover popover-container" on:click|stopPropagation>
                 <div class="dropdown-popover-header">
-                  <span class="font-bold text-white text-xs">Available Months</span>
+                  <span class="font-bold text-white text-xs">Available months</span>
                   <span class="badge badge-neutral text-xs tabular-nums">{availableMonths.length} Months</span>
                 </div>
                 <div class="dropdown-popover-list">
@@ -1041,7 +1041,7 @@
     <div class="cal-input-container">
       <span class="input-label-row">
         <Calendar size={13} class={isPurple ? 'text-purple-400' : 'text-amber-400'} />
-        <span>From Date (Start)</span>
+        <span>Start date</span>
       </span>
       <button
         type="button"
@@ -1051,7 +1051,7 @@
       >
         <div class="trigger-left">
           <span class="cal-badge">FROM</span>
-          <span class="trigger-date-text">{formatDisplayDate(startDate || domainStart) || 'Choose start date...'}</span>
+          <span class="trigger-date-text">{formatDisplayDate(startDate || domainStart) || 'Choose start date…'}</span>
         </div>
         <div class="trigger-right">
           <Calendar size={14} class={isPurple ? 'text-purple-400' : 'text-amber-400'} />
@@ -1063,7 +1063,7 @@
     <div class="cal-input-container">
       <span class="input-label-row">
         <Calendar size={13} class={isPurple ? 'text-purple-400' : 'text-amber-400'} />
-        <span>To Date (End)</span>
+        <span>End date</span>
       </span>
       <button
         type="button"
@@ -1073,7 +1073,7 @@
       >
         <div class="trigger-left">
           <span class="cal-badge cal-badge-to">TO</span>
-          <span class="trigger-date-text">{formatDisplayDate(endDate || domainEnd) || 'Choose end date...'}</span>
+          <span class="trigger-date-text">{formatDisplayDate(endDate || domainEnd) || 'Choose end date…'}</span>
         </div>
         <div class="trigger-right">
           <Calendar size={14} class={isPurple ? 'text-purple-400' : 'text-amber-400'} />
@@ -1096,7 +1096,7 @@
               on:click={() => (activeCalendarPicker = 'start')}
             >
               <span class="cal-tab-dot dot-from"></span>
-              <span>Start Date</span>
+              <span>Start date</span>
             </button>
             <button
               type="button"
@@ -1105,7 +1105,7 @@
               on:click={() => (activeCalendarPicker = 'end')}
             >
               <span class="cal-tab-dot dot-to"></span>
-              <span>End Date</span>
+              <span>End date</span>
             </button>
           </div>
 
@@ -1113,7 +1113,7 @@
             type="button"
             class="cal-close-btn"
             on:click={closePopovers}
-            title="Close Calendar"
+            title="Close calendar"
           >
             <X size={14} />
           </button>
@@ -1121,13 +1121,13 @@
 
         <!-- Month Navigation Bar -->
         <div class="cal-month-nav-row">
-          <button type="button" class="cal-nav-btn" on:click={prevCalMonth} title="Previous Month" disabled={Boolean(domainStart && calendarMonth <= domainStart.slice(0, 7))}>
+          <button type="button" class="cal-nav-btn" on:click={prevCalMonth} title="Previous month" disabled={Boolean(domainStart && calendarMonth <= domainStart.slice(0, 7))}>
             <ChevronLeft size={16} />
           </button>
           <span class="cal-month-heading tabular-nums font-bold">
             {FULL_MONTH_NAMES[calViewMonth]} {calViewYear}
           </span>
-          <button type="button" class="cal-nav-btn" on:click={nextCalMonth} title="Next Month" disabled={Boolean(domainEnd && calendarMonth >= domainEnd.slice(0, 7))}>
+          <button type="button" class="cal-nav-btn" on:click={nextCalMonth} title="Next month" disabled={Boolean(domainEnd && calendarMonth >= domainEnd.slice(0, 7))}>
             <ChevronRight size={16} />
           </button>
         </div>
@@ -1432,7 +1432,7 @@
   }
 
   .m-count-pill {
-    font-size: 10px;
+    font-size: var(--type-caption);
     color: var(--text-muted);
     background: rgba(255, 255, 255, 0.05);
     padding: 1px 5px;
@@ -1450,7 +1450,7 @@
     border: 1px solid transparent;
     color: var(--text-secondary);
     padding: 2px 6px;
-    font-size: 10.5px;
+    font-size: var(--type-caption);
     font-variant-numeric: tabular-nums;
     font-weight: 500;
     border-radius: calc(var(--radius-sm) - 2px);
@@ -1749,7 +1749,7 @@
     display: grid;
     grid-template-columns: repeat(7, 1fr);
     text-align: center;
-    font-size: 10px;
+    font-size: var(--type-caption);
     font-weight: 600;
     color: var(--text-muted);
   }

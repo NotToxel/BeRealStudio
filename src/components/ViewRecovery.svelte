@@ -13,12 +13,12 @@
   <p>{retry ? 'Try opening this view again. If that fails, reload the app.' : 'Reload the app to try again.'}</p>
   <div>
     {#if retry}
-      <button type="button" class="btn btn-primary" on:click={retry}>Try again</button>
+      <button type="button" class="btn btn-primary btn-md" on:click={retry}>Try again</button>
       {#if $currentView !== 'home'}
-        <button type="button" class="btn btn-secondary" on:click={() => currentView.set('home')}>Go to Home</button>
+        <button type="button" class="btn btn-secondary btn-md" on:click={() => currentView.set('home')}>Go to Home</button>
       {/if}
     {/if}
-    <button type="button" class="btn" class:btn-primary={!retry} class:btn-secondary={!!retry} on:click={() => window.location.reload()}>
+    <button type="button" class="btn btn-md" class:btn-primary={!retry} class:btn-secondary={!!retry} on:click={() => window.location.reload()}>
       <RotateCw size={17} aria-hidden="true" /> Reload app
     </button>
   </div>

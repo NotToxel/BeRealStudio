@@ -169,7 +169,7 @@
       <div class="tz-card-info">
         <div class="tz-title-row">
           <span class="tz-title font-bold text-white text-sm">{label}</span>
-          <span class="badge badge-yellow tabular-nums text-xs">DST Aware</span>
+          <span class="badge badge-yellow tabular-nums text-xs">DST-aware</span>
           <span class="badge badge-sky tabular-nums text-xs">EXIF OffsetTime</span>
         </div>
 
@@ -467,7 +467,7 @@
   }
 
   .tz-title {
-    font-size: 13.5px;
+    font-size: var(--type-control);
     letter-spacing: -0.01em;
   }
 
@@ -494,7 +494,7 @@
   }
 
   .active-tz-label {
-    font-size: 11px;
+    font-size: var(--type-caption);
   }
 
   .tz-card-right {
@@ -634,7 +634,7 @@
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-sm);
     color: #ffffff;
-    font-size: 11.5px;
+    font-size: var(--type-support);
     outline: none;
     transition: border-color 0.15s ease, box-shadow 0.15s ease;
   }
@@ -679,7 +679,7 @@
     background: transparent;
     border: none;
     color: var(--text-muted, #94a3b8);
-    font-size: 10.5px;
+    font-size: var(--type-caption);
     font-weight: 600;
     cursor: pointer;
     white-space: nowrap;
@@ -699,7 +699,7 @@
 
   .tz-count-pill {
     margin-left: auto;
-    font-size: 9.5px;
+    font-size: var(--type-caption);
     font-variant-numeric: tabular-nums;
     color: var(--text-muted, #94a3b8);
     padding: 1px 5px;
@@ -727,7 +727,7 @@
     background: #181822;
     border: 1px solid var(--border-subtle);
     color: var(--text-muted);
-    font-size: 10px;
+    font-size: var(--type-caption);
     font-weight: 600;
     cursor: pointer;
     white-space: nowrap;
@@ -816,7 +816,7 @@
   }
 
   .option-label {
-    font-size: 10px;
+    font-size: var(--type-caption);
     line-height: 1.2;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -824,7 +824,7 @@
   }
 
   .current-badge {
-    font-size: 9.5px;
+    font-size: var(--type-caption);
     font-weight: 700;
     color: #fbbf24;
     background: rgba(245, 158, 11, 0.15);
@@ -836,7 +836,7 @@
   .tz-empty-msg {
     text-align: center;
     padding: 18px 10px;
-    font-size: 11px;
+    font-size: var(--type-caption);
     color: var(--text-muted);
   }
 
@@ -852,11 +852,11 @@
     display: flex;
     align-items: center;
     gap: 4px;
-    font-size: 9.5px;
+    font-size: var(--type-caption);
   }
 
   .btn-close-popover {
-    font-size: 10.5px;
+    font-size: var(--type-caption);
     font-weight: 600;
     color: var(--text-muted);
     background: transparent;

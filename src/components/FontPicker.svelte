@@ -12,34 +12,73 @@
   import Type from 'lucide-svelte/icons/type';
 
   export let selectedPath: string = 'inter';
-  export let label: string = 'Font Family';
+  export let label: string = 'Font family';
 
   let customFonts: FontInfo[] = [];
-  let isCustomFile = false;
-  let customFileName = '';
   let isOpen = false;
   let searchQuery = '';
   let pickerRef: HTMLElement;
+  let trigger: HTMLButtonElement;
+  let limit = 40;
+  $: query = searchQuery.trim().toLowerCase();
+  $: if (!isOpen) { searchQuery = ''; limit = 40; }
 
-  $: {
-    const isBuiltin = BUILTIN_FONT_OPTIONS.some((b) => b.id === selectedPath);
-    const isSystem = customFonts.some((f) => f.path === selectedPath);
-    isCustomFile = Boolean(selectedPath) && !isBuiltin && !isSystem && (selectedPath.includes('/') || selectedPath.includes('\\'));
-    if (isCustomFile) {
-      customFileName = selectedPath.split(/[/\\]/).pop() || selectedPath;
-    }
+  function closeMenu() {
+    isOpen = false;
+    trigger?.focus({ preventScroll: true });
   }
 
-  $: currentBuiltin = BUILTIN_FONT_OPTIONS.find((b) => b.id === selectedPath);
-  $: currentSystem = customFonts.find((f) => f.path === selectedPath);
+  function placeMenu(panel: HTMLElement) {
+    function position(event?: Event) {
+      if (event?.target instanceof Node && panel.contains(event.target)) return;
+      const rect = pickerRef.getBoundingClientRect();
+      let top = 8, bottom = innerHeight - 8;
+      for (let parent = pickerRef.parentElement; parent; parent = parent.parentElement) {
+        if (!/(auto|scroll|hidden|clip)/.test(getComputedStyle(parent).overflowY)) continue;
+        const bounds = parent.getBoundingClientRect();
+        top = Math.max(top, bounds.top);
+        bottom = Math.min(bottom, bounds.bottom);
+      }
+      if (rect.bottom <= top || rect.top >= bottom) { isOpen = false; return; }
+      const above = rect.top - top - 6;
+      const below = bottom - rect.bottom - 6;
+      const flip = below < 280 && above > below;
+      const width = Math.min(innerWidth - 16, rect.width);
+      panel.style.width = width + 'px';
+      panel.style.left = Math.max(8, Math.min(rect.left, innerWidth - width - 8)) + 'px';
+      panel.style.top = flip ? 'auto' : rect.bottom + 6 + 'px';
+      panel.style.bottom = flip ? innerHeight - rect.top + 6 + 'px' : 'auto';
+      panel.style.maxHeight = Math.min(280, Math.max(0, flip ? above : below)) + 'px';
+    }
+    panel.showPopover();
+    position();
+    panel.querySelector('input')?.focus({ preventScroll: true });
+    window.addEventListener('scroll', position, true);
+    window.addEventListener('resize', position);
+    return { destroy() {
+      window.removeEventListener('scroll', position, true);
+      window.removeEventListener('resize', position);
+      // Navigation can dismiss the popover in the capture phase before local key handlers.
+      queueMicrotask(() => {
+        if (document.activeElement === document.body && trigger?.isConnected) {
+          trigger.focus({ preventScroll: true });
+        }
+      });
+    }};
+  }
+
+  $: currentBuiltin = BUILTIN_FONT_OPTIONS.find(font => font.id === selectedPath);
+  $: currentSystem = customFonts.find(font => font.path === selectedPath);
+  $: isCustomFile = !currentBuiltin && !currentSystem && /[\\/]/.test(selectedPath);
+  $: customFileName = isCustomFile ? selectedPath.split(/[/\\]/).pop() || selectedPath : '';
 
   $: filteredBuiltins = BUILTIN_FONT_OPTIONS.filter((f) =>
-    f.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    f.category.toLowerCase().includes(searchQuery.toLowerCase())
+    f.name.toLowerCase().includes(query) ||
+    f.category.toLowerCase().includes(query)
   );
 
   $: filteredSystemFonts = customFonts.filter((f) =>
-    f.family.toLowerCase().includes(searchQuery.toLowerCase())
+    f.family.toLowerCase().includes(query)
   );
 
   async function handleBrowseCustomFont() {
@@ -60,7 +99,7 @@
 
   function selectFont(idOrPath: string) {
     selectedPath = idOrPath;
-    isOpen = false;
+    closeMenu();
   }
 
   function handleOutsideClick(e: MouseEvent) {
@@ -98,7 +137,7 @@
           <Type size={14} class="text-amber-400" />
           <span class="font-name tabular-nums">{customFileName}</span>
         </div>
-        <button type="button" class="btn-clear" title="Remove Custom Font" on:click={handleResetCustom}>
+        <button type="button" class="btn-clear" title="Remove custom font" on:click={handleResetCustom}>
           <X size={13} />
         </button>
       </div>
@@ -106,6 +145,9 @@
       <!-- Custom Trigger Box -->
       <button
         id="font-trigger"
+        bind:this={trigger}
+        aria-haspopup="dialog"
+        aria-expanded={isOpen}
         type="button"
         class="custom-font-trigger"
         class:is-open={isOpen}
@@ -113,7 +155,7 @@
       >
         <div class="trigger-left">
           <span class="font-preview-tag">
-            {currentBuiltin ? currentBuiltin.name : currentSystem ? currentSystem.family : 'Select Font'}
+            {currentBuiltin ? currentBuiltin.name : currentSystem ? currentSystem.family : 'Select font'}
           </span>
           {#if currentBuiltin}
             <span class="category-badge">{currentBuiltin.category}</span>
@@ -126,72 +168,78 @@
     <button
       type="button"
       class="btn btn-secondary btn-browse-font"
-      title="Load Custom .TTF or .OTF Font File"
+      title="Load a custom TTF or OTF font"
       on:click={handleBrowseCustomFont}
     >
       <FolderOpen size={14} class="text-amber-400" />
-      <span>Load File...</span>
+      <span>Load file…</span>
     </button>
   </div>
 
   <!-- Custom Popover Dropdown Menu -->
   {#if isOpen}
     <div
-      class="custom-font-menu card"
+      class="custom-font-menu"
+      popover="manual"
+      use:placeMenu
       role="dialog"
-      aria-label="Font Selection Menu"
+      aria-label="Choose a font"
       tabindex="-1"
       on:click|stopPropagation
-      on:keydown={(e) => e.key === 'Escape' && (isOpen = false)}
+      on:keydown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); closeMenu(); } }}
     >
       <div class="menu-search-box">
         <Search size={13} class="text-muted" />
         <input
           type="text"
           class="menu-search-input"
-          placeholder="Search fonts..."
+          placeholder="Search fonts…"
+          aria-label="Search fonts"
+          on:input={() => limit = 40}
           bind:value={searchQuery}
         />
         {#if searchQuery}
-          <button type="button" class="clear-search-btn" on:click={() => (searchQuery = '')}>
+          <button type="button" aria-label="Clear font search" class="clear-search-btn" on:click={() => (searchQuery = '')}>
             <X size={11} />
           </button>
         {/if}
       </div>
 
       <div class="menu-scroll-area">
-        <!-- Curated Built-in Fonts -->
-        <div class="font-group">
-          <span class="group-title">Curated Built-in Fonts</span>
-          <div class="font-options-list">
-            {#each filteredBuiltins as font}
-              <button
-                type="button"
-                class="font-option-item"
-                class:active={selectedPath === font.id}
-                on:click={() => selectFont(font.id)}
-              >
-                <div class="font-item-left">
-                  <span class="font-item-name">{font.name}</span>
-                </div>
+        {#if !filteredBuiltins.length && !filteredSystemFonts.length}
+          <p role="status">No matching fonts</p>
+        {/if}
+        {#if filteredBuiltins.length}
+          <div class="font-group">
+            <span class="group-title">Built-in fonts</span>
+            <div class="font-options-list">
+              {#each filteredBuiltins as font}
+                <button
+                  type="button"
+                  class="font-option-item"
+                  class:active={selectedPath === font.id}
+                  on:click={() => selectFont(font.id)}
+                >
+                  <div class="font-item-left">
+                    <span class="font-item-name">{font.name}</span>
+                  </div>
 
-                <div class="font-item-right">
-                  <span class="badge badge-subtle">{font.category}</span>
-                  {#if selectedPath === font.id}
-                    <Check size={13} class="text-amber-400" />
-                  {/if}
-                </div>
-              </button>
-            {/each}
+                  <div class="font-item-right">
+                    <span class="badge badge-subtle">{font.category}</span>
+                    {#if selectedPath === font.id}
+                      <Check size={13} class="text-amber-400" />
+                    {/if}
+                  </div>
+                </button>
+              {/each}
+            </div>
           </div>
-        </div>
-
-        <!-- System Fonts (if available) -->
+        {/if}
         {#if filteredSystemFonts.length > 0}
           <div class="font-group">
-            <span class="group-title">System Fonts ({filteredSystemFonts.length})</span>
+            <span class="group-title">System fonts ({filteredSystemFonts.length})</span>
             <div class="font-options-list">
-              {#each filteredSystemFonts.slice(0, 40) as font}
+              {#each filteredSystemFonts.slice(0, limit) as font}
                 <button
                   type="button"
                   class="font-option-item"
@@ -206,6 +254,9 @@
                   {/if}
                 </button>
               {/each}
+              {#if filteredSystemFonts.length > limit}
+                <button type="button" class="btn btn-secondary btn-sm" on:click={() => limit += 40}>Show more fonts</button>
+              {/if}
             </div>
           </div>
         {/if}
@@ -229,7 +280,7 @@
   }
 
   .label {
-    font-size: 12.5px;
+    font-size: var(--type-control);
     font-weight: 500;
     color: var(--text-main);
   }
@@ -242,6 +293,7 @@
   }
 
   .custom-font-trigger {
+    min-width: 0;
     flex: 1;
     display: flex;
     align-items: center;
@@ -273,7 +325,7 @@
   }
 
   .font-preview-tag {
-    font-size: 13px;
+    font-size: var(--type-control);
     font-weight: 600;
     color: var(--text-main);
     white-space: nowrap;
@@ -282,7 +334,7 @@
   }
 
   .category-badge {
-    font-size: 9.5px;
+    font-size: var(--type-caption);
     font-weight: 600;
     padding: 1px 5px;
     border-radius: 4px;
@@ -294,7 +346,7 @@
   .btn-browse-font {
     white-space: nowrap;
     padding: 5px 10px;
-    font-size: 12px;
+    font-size: var(--type-support);
     min-height: 32px;
     flex-shrink: 0;
   }
@@ -319,7 +371,7 @@
   }
 
   .font-name {
-    font-size: 12px;
+    font-size: var(--type-support);
     color: var(--text-main);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -341,37 +393,22 @@
     color: var(--status-error);
   }
 
-  /* Popover Menu with Smooth Spring Entrance */
-  @keyframes popoverDrop {
-    from {
-      opacity: 0;
-      transform: translateY(-6px) scale(0.98);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0) scale(1);
-    }
-  }
-
   .custom-font-menu {
-    position: absolute;
-    top: calc(100% + 4px);
-    left: 0;
-    right: 0;
-    z-index: 200;
+    position: fixed;
+    inset: auto;
+    margin: 0;
     background: #121218;
     border: 1px solid var(--border-medium);
     border-radius: var(--radius-md);
     box-shadow: 0 12px 32px rgba(0, 0, 0, 0.75);
     display: flex;
     flex-direction: column;
-    max-height: 260px;
+    max-height: 280px;
     overflow: hidden;
-    animation: popoverDrop 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-    transform-origin: top center;
   }
 
   .menu-search-box {
+    flex-shrink: 0;
     display: flex;
     align-items: center;
     gap: 6px;
@@ -385,7 +422,7 @@
     background: transparent;
     border: none;
     outline: none;
-    font-size: 12px;
+    font-size: var(--type-support);
     color: var(--text-main);
   }
 
@@ -396,7 +433,16 @@
     cursor: pointer;
   }
 
+  .menu-scroll-area p {
+    padding: 14px;
+    text-align: center;
+    color: var(--text-secondary);
+    font-size: var(--type-support);
+  }
+
   .menu-scroll-area {
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
     overflow-y: auto;
     padding: 5px;
     display: flex;
@@ -411,7 +457,7 @@
   }
 
   .group-title {
-    font-size: 10px;
+    font-size: var(--type-caption);
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.05em;
@@ -455,7 +501,8 @@
   }
 
   .font-item-name {
-    font-size: 12.5px;
+    overflow-wrap: anywhere;
+    font-size: var(--type-control);
     font-weight: 600;
     color: var(--text-main);
   }
@@ -474,7 +521,7 @@
   .badge-subtle {
     background: #181822;
     color: var(--text-secondary);
-    font-size: 9.5px;
+    font-size: var(--type-caption);
     padding: 1px 5px;
     border-radius: 4px;
   }

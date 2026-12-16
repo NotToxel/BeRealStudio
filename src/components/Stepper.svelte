@@ -102,7 +102,7 @@
   }
 
   .label {
-    font-size: 12.5px;
+    font-size: var(--type-control);
     font-weight: 500;
     color: var(--text-secondary);
   }
@@ -136,7 +136,7 @@
   .preset-pill {
     min-width: 36px;
     padding: 4px 7px;
-    font-size: 11px;
+    font-size: var(--type-caption);
     font-weight: 600;
     color: var(--text-muted);
     background: transparent;
@@ -274,7 +274,7 @@
     border: none;
     color: var(--text-main);
     text-align: right;
-    font-size: 12.5px;
+    font-size: var(--type-control);
     font-weight: 700;
     outline: none;
     appearance: textfield;
@@ -295,7 +295,7 @@
   }
 
   .unit-badge {
-    font-size: 9.5px;
+    font-size: var(--type-caption);
     font-weight: 700;
     color: var(--text-muted);
     background: rgba(255, 255, 255, 0.06);

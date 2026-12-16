@@ -12,6 +12,12 @@
   import ChevronUp from 'lucide-svelte/icons/chevron-up';
 
   let showDetails = false;
+  let body: HTMLElement;
+
+  function revealLog(log: HTMLElement) {
+    // Keep the dialog and its footer anchored while revealing the expanded text.
+    queueMicrotask(() => { if (log.isConnected) body.scrollTop = body.scrollHeight; });
+  }
   let copied = false;
   let copyError = '';
   let copyResetTimer: ReturnType<typeof setTimeout> | undefined;
@@ -109,7 +115,7 @@
       </div>
 
       <!-- Modal Body -->
-      <div class="modal-body">
+      <div class="modal-body" bind:this={body}>
         <!-- Explanation -->
         <p class="error-msg text-secondary text-sm">
           {$activeError.message}
@@ -124,7 +130,7 @@
           <div class="suggestion-box">
             <div class="suggestion-head">
               <Lightbulb size={16} class="text-amber-400" />
-              <strong class="text-white text-xs font-semibold">How to Resolve This:</strong>
+              <strong class="text-white text-xs font-semibold">How to resolve this</strong>
             </div>
             <div class="suggestion-content tabular-nums text-xs text-secondary">
               {diagnosis.suggestion}
@@ -132,15 +138,16 @@
           </div>
         {/if}
 
-        <!-- Collapsible Technical Details -->
+        <!-- Collapsible Technical details -->
         <div class="details-section">
           <button
             type="button"
             class="details-toggle"
+            aria-expanded={showDetails}
             on:click={() => (showDetails = !showDetails)}
           >
             <Terminal size={13} />
-            <span>{showDetails ? 'Hide' : 'Show'} Raw Diagnostic Log</span>
+            <span>{showDetails ? 'Hide' : 'Show'} diagnostic log</span>
             {#if showDetails}
               <ChevronUp size={12} />
             {:else}
@@ -149,7 +156,7 @@
           </button>
 
           {#if showDetails}
-            <pre class="details-box tabular-nums">{diagnosis.rawDetails}</pre>
+            <pre class="details-box tabular-nums" use:revealLog>{diagnosis.rawDetails}</pre>
           {/if}
         </div>
       </div>
@@ -159,10 +166,10 @@
         <button type="button" class="btn btn-secondary btn-sm" on:click={handleCopyReport}>
           {#if copied}
             <Check size={13} class="text-emerald-400" />
-            <span>Copied to Clipboard!</span>
+            <span>Copied</span>
           {:else}
             <Copy size={13} />
-            <span>Copy Diagnostic Report</span>
+            <span>Copy diagnostic report</span>
           {/if}
         </button>
         <button type="button" class="btn btn-primary btn-sm" on:click={handleClose}>
@@ -191,6 +198,8 @@
   }
 
   .modal {
+    max-height: 100%;
+    overflow-wrap: anywhere;
     width: 100%;
     max-width: 540px;
     background: #141419;
@@ -204,6 +213,9 @@
   }
 
   .modal-header {
+    flex-shrink: 0;
+    max-height: 25vh;
+    overflow-y: auto;
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
@@ -211,6 +223,7 @@
   }
 
   .header-left {
+    min-width: 0;
     display: flex;
     align-items: center;
     gap: 12px;
@@ -245,7 +258,14 @@
     background: rgba(255, 255, 255, 0.08);
   }
 
+  .modal-body > * { flex-shrink: 0; }
+  .modal-body :global(*) { user-select: text; }
   .modal-body {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+    user-select: text;
     display: flex;
     flex-direction: column;
     gap: 14px;
@@ -290,7 +310,7 @@
     background: transparent;
     border: none;
     color: var(--text-muted);
-    font-size: 12px;
+    font-size: var(--type-support);
     cursor: pointer;
     padding: 0;
   }
@@ -300,11 +320,12 @@
   }
 
   .details-box {
+    user-select: text;
     background: #0a0a0d;
     border: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: var(--radius-md);
     padding: 12px;
-    font-size: 11.5px;
+    font-size: var(--type-support);
     color: #94a3b8;
     max-height: 160px;
     overflow-y: auto;
@@ -314,6 +335,8 @@
   }
 
   .modal-footer {
+    flex-shrink: 0;
+    flex-wrap: wrap;
     display: flex;
     justify-content: space-between;
     align-items: center;

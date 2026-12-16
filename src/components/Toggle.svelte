@@ -1,5 +1,4 @@
 <script lang="ts">
-  import type { ComponentType } from 'svelte';
   import Info from 'lucide-svelte/icons/info';
 
   export let label: string;
@@ -47,9 +46,14 @@
   <div
     class="toggle-left"
     role="button"
-    tabindex="0"
+    tabindex={disabled ? -1 : 0}
+    aria-disabled={disabled}
     on:click={toggle}
-    on:keydown={(e) => (e.key === 'Enter' || e.key === ' ') && toggle()}
+    on:keydown|self={(event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      toggle();
+    }}
   >
     {#if icon}
       <div class="toggle-icon-wrap accent-{accentColor}">
@@ -206,7 +210,7 @@
   }
 
   .badge-mini {
-    font-size: 9.5px;
+    font-size: var(--type-caption);
     font-weight: 700;
     padding: 1.5px 5.5px;
     border-radius: 4px;
@@ -248,13 +252,13 @@
   }
 
   .label-text {
-    font-size: 13.5px;
+    font-size: var(--type-control);
     font-weight: 600;
     color: var(--text-main);
   }
 
   .desc-text {
-    font-size: 11.5px;
+    font-size: var(--type-support);
     color: var(--text-muted);
     line-height: 1.35;
   }
@@ -321,7 +325,7 @@
   }
 
   .tooltip-title {
-    font-size: 12px;
+    font-size: var(--type-support);
     font-weight: 700;
     color: #ffffff;
   }
@@ -335,20 +339,20 @@
     border-radius: 4px;
     padding: 5px 8px;
     margin-bottom: 7px;
-    font-size: 11px;
+    font-size: var(--type-caption);
     font-weight: 500;
     color: #fcd34d;
     line-height: 1.35;
   }
 
   .tooltip-disabled-notice .notice-icon {
-    font-size: 11px;
+    font-size: var(--type-caption);
     line-height: 1.35;
     flex-shrink: 0;
   }
 
   .tooltip-desc {
-    font-size: 11.5px;
+    font-size: var(--type-support);
     color: var(--text-secondary);
     line-height: 1.4;
     margin: 0;

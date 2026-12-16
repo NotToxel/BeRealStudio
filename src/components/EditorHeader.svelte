@@ -19,7 +19,7 @@
   }
 
   h1 {
-    font-size: clamp(27px, 5vw, 66px);
+    font-size: var(--type-page);
     font-weight: 760;
     line-height: 1;
     letter-spacing: -0.04em;

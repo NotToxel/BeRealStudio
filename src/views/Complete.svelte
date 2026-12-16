@@ -3,6 +3,7 @@
   import type { ProcessingResult } from '$lib/types';
   import {
     currentView,
+    activeError,
     activeFeature,
     recapperConfig,
     recapPhotos,
@@ -68,13 +69,19 @@
     }
   }
 
+  let logPath = '';
+  let exporting = false;
   async function handleExportLogs() {
+    if (exporting) return;
+    exporting = true;
+    logPath = '';
     try {
       const defaultName = `bereal_studio_debug_${Date.now()}.log`;
-      const path = await exportDebugLog(defaultName);
-      alert(`Debug log exported successfully to:\n${path}`);
+      logPath = await exportDebugLog(defaultName);
     } catch (e) {
-      alert(`Export failed: ${e}`);
+      activeError.set({ title: 'Log export failed', message: 'Could not save the diagnostic log.', details: String(e) });
+    } finally {
+      exporting = false;
     }
   }
 
@@ -102,7 +109,7 @@
   {#if !result}
     <div class="card celebration-card">
       <div class="celebrate-text">
-        <h1 class="title-lg font-bold text-white">No Completed Job</h1>
+        <h1 class="title-lg font-bold text-white">No completed job</h1>
         <p class="text-secondary subtitle">Open Activity to see your recent jobs and exports.</p>
       </div>
       <button type="button" class="btn btn-secondary btn-sm" on:click={() => currentView.set('activity')}>
@@ -122,7 +129,7 @@
 
     <div class="celebrate-text">
       <h1 class="title-lg font-bold text-white">
-        {hasIssues ? 'Processing Finished With Issues' : !hasOutput ? 'No Files Generated' : isRecapper ? 'Recap Video Generated' : 'Photo Processing Complete'}
+        {hasIssues ? 'Processing finished with issues' : !hasOutput ? 'No files generated' : isRecapper ? 'Recap video generated' : 'Photo processing complete'}
       </h1>
       <p class="text-secondary subtitle">
         {#if hasIssues}
@@ -142,41 +149,41 @@
         {#if outputPath}
         <button type="button" class="btn btn-accent-violet btn-sm" on:click={handlePlayVideo}>
           <Play size={14} />
-          <span>Open in Video Player</span>
+          <span>Open in video player</span>
         </button>
 
         <button type="button" class="btn btn-secondary btn-sm" on:click={handleOpenOutput}>
           <FolderOpen size={14} />
-          <span>Show in File Explorer</span>
+          <span>Show in folder</span>
         </button>
 
         {/if}
         <button type="button" class="btn btn-secondary btn-sm" on:click={() => currentView.set('recapper-config')}>
           <RotateCcw size={14} />
-          <span>Create Another Recap</span>
+          <span>Create another recap</span>
         </button>
       {:else}
         {#if outputPath}
         <button type="button" class="btn btn-primary btn-sm" on:click={handleOpenOutput}>
           <FolderOpen size={14} />
-          <span>Open Output in File Explorer</span>
+          <span>Open output folder</span>
         </button>
 
         <button type="button" class="btn btn-accent-violet btn-sm" on:click={handleOpenRecapper}>
           <Film size={14} />
-          <span>Generate Recap Video Now &rarr;</span>
+          <span>Create recap video</span>
         </button>
 
         {/if}
         <button type="button" class="btn btn-secondary btn-sm" on:click={() => currentView.set('toolkit-config')}>
           <Camera size={14} />
-          <span>Process More Photos</span>
+          <span>Process more photos</span>
         </button>
       {/if}
 
       <button type="button" class="btn btn-secondary btn-sm" on:click={() => currentView.set('activity')}>
         <History size={14} />
-        <span>View Activity History</span>
+        <span>View activity history</span>
       </button>
 
       <button type="button" class="btn btn-secondary btn-sm" on:click={() => currentView.set('home')}>
@@ -184,11 +191,12 @@
         <span>Return to Home</span>
       </button>
 
-      <button type="button" class="btn btn-ghost btn-sm" on:click={handleExportLogs}>
+      <button type="button" class="btn btn-ghost btn-sm" disabled={exporting} on:click={handleExportLogs}>
         <Download size={14} />
-        <span>Export Log</span>
+        <span>{exporting ? 'Exporting…' : 'Export log'}</span>
       </button>
     </div>
+    {#if logPath}<p class="log-path" role="status">Log saved to {logPath}</p>{/if}
   </div>
 
   {#if !previewUrl}
@@ -217,7 +225,7 @@
     <div class="metric-card card">
       <div class="metric-head">
         <Camera size={16} class="text-amber-400" />
-        <span class="text-secondary">{isRecapper ? 'Source Images' : 'Processed Memories'}</span>
+        <span class="text-secondary">{isRecapper ? 'Source images' : 'Processed memories'}</span>
       </div>
       <strong class="metric-val">{result.entriesProcessed}</strong>
     </div>
@@ -226,7 +234,7 @@
       <div class="metric-card card">
         <div class="metric-head">
           <Camera size={16} class="text-amber-400" />
-          <span class="text-secondary">Files Converted</span>
+          <span class="text-secondary">Files converted</span>
         </div>
         <strong class="metric-val">{result.filesConverted}</strong>
         {#if result.combinedCreated || result.reversedCreated}
@@ -239,7 +247,7 @@
       <div class="metric-card output-metric card">
         <div class="metric-head">
           <FolderOpen size={16} class="text-sky-400" />
-          <span class="text-secondary">{isRecapper ? 'Video File' : 'Output Folder'}</span>
+          <span class="text-secondary">{isRecapper ? 'Video file' : 'Output folder'}</span>
         </div>
         <strong class="metric-val path-val text-sky-400" title={outputPath}>{outputPath}</strong>
       </div>
@@ -248,7 +256,7 @@
 
   {#if result.errors.length}
     <details class="metric-card card">
-      <summary>Processing errors ({result.errors.length})</summary>
+      <summary class="studio-disclosure">Processing errors ({result.errors.length})</summary>
       <ul class="text-secondary">
         {#each result.errors as error}
           <li>{error}</li>
@@ -278,7 +286,12 @@
     border-color: rgb(245 158 11 / 32%);
   }
 
+  .log-path { overflow-wrap: anywhere; user-select: text; font-size: var(--type-support); }
   details ul {
+    max-height: min(32vh, 280px);
+    overflow: auto;
+    overscroll-behavior: contain;
+    user-select: text;
     margin: 8px 0 0;
     padding-left: 20px;
     overflow-wrap: anywhere;
@@ -313,7 +326,7 @@
 
 
   .subtitle {
-    font-size: 13.5px;
+    font-size: var(--type-control);
     line-height: 1.5;
   }
 
@@ -346,7 +359,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    font-size: 12px;
+    font-size: var(--type-support);
     font-weight: 500;
   }
 
@@ -356,12 +369,12 @@
   }
 
   .path-val {
-    font-size: 13px;
+    font-size: var(--type-control);
     overflow-wrap: anywhere;
   }
 
   .text-xs {
-    font-size: 11px;
+    font-size: var(--type-caption);
   }
 
   @media (max-width: 768px) {

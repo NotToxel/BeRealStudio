@@ -142,7 +142,7 @@
   }
 
   .file-name {
-    font-size: 12px;
+    font-size: var(--type-support);
     font-variant-numeric: tabular-nums;
     color: var(--text-muted);
     max-width: 100%;
@@ -159,7 +159,7 @@
   }
 
   .fraction {
-    font-size: 13px;
+    font-size: var(--type-control);
     color: var(--text-secondary);
     font-variant-numeric: tabular-nums;
   }
@@ -278,20 +278,20 @@
   }
 
   .step-num {
-    font-size: 9.5px;
+    font-size: var(--type-caption);
     font-weight: 700;
     color: var(--text-muted);
   }
 
   .stage-step-name {
-    font-size: 11.5px;
+    font-size: var(--type-support);
     font-weight: 600;
     color: var(--text-main);
     white-space: nowrap;
   }
 
   .stage-pct-label {
-    font-size: 11px;
+    font-size: var(--type-caption);
     font-weight: 600;
     color: var(--text-secondary);
   }

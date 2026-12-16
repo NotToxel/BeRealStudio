@@ -1,6 +1,7 @@
 <script lang="ts">
   import { dialogFocus } from "$lib/dialogFocus";
   import NavigationState from '$components/NavigationState.svelte';
+  import { prefersReducedMotion } from 'svelte/motion';
   import { fade, scale } from 'svelte/transition';
 
   export let open: boolean = false;
@@ -35,14 +36,14 @@
     aria-label={title || "Dialog"}
     aria-modal="true"
     tabindex="-1"
-    transition:fade={{ duration: 160 }}
+    transition:fade={{ duration: prefersReducedMotion.current ? 0 : 160 }}
     on:click={handleBackdropClick}
     on:keydown={(e) => e.key === 'Escape' && (open = false)}
   >
     <div
       class="modal-card"
       style="max-width: {maxWidth};"
-      transition:scale={{ duration: 200, start: 0.94 }}
+      transition:scale={{ duration: prefersReducedMotion.current ? 0 : 180, start: 0.975 }}
     >
       {#if title || showCloseButton}
         <div class="modal-header">
@@ -153,7 +154,7 @@
     display: flex;
     flex-direction: column;
     gap: 12px;
-    font-size: 13px;
+    font-size: var(--type-control);
     color: var(--text-secondary);
     line-height: 1.5;
   }

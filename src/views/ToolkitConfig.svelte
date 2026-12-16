@@ -316,7 +316,7 @@
       }
     }
 
-    // 6. Dual Videos (if videos in archive)
+    // 6. Dual videos (if videos in archive)
     let dualVideoBytes = 0;
     let dualVideoFiles = 0;
     if (videoMemories > 0) {
@@ -434,7 +434,7 @@
       if (path !== get(toolkitConfig).inputPath) return;
       sharedArchiveMetadata.set(null);
       activeError.set({
-        title: 'Archive Scan Failed',
+        title: 'Archive scan failed',
         message: 'Could not parse the provided BeReal data archive.',
         details: String(error),
       });
@@ -488,7 +488,7 @@
 
     if (missingInputPath || missingOutputPath) {
       activeError.set({
-        title: 'Missing Required Folder Paths',
+        title: 'Missing required folders',
         message:
           'Please specify both the BeReal GDPR source folder and the destination export directory before starting.',
       });
@@ -521,7 +521,7 @@
       }
     } catch (error) {
       activeError.set({
-        title: 'Could Not Check Destination',
+        title: 'Could not check destination',
         message: 'Check that the destination is available, then try again.',
         details: String(error),
       });
@@ -696,12 +696,12 @@
 
         <FilePicker
           id="toolkit-input-path"
-          label="BeReal Archive (ZIP File or Extracted Folder)"
+          label="BeReal archive (ZIP file or extracted folder)"
           placeholder="Select your BeReal GDPR .zip or unzipped folder..."
           isDirectory={false}
           allowBoth={true}
           fileExtensions={['zip']}
-          dialogTitle="Select BeReal Data Archive"
+          dialogTitle="Select BeReal data archive"
           required={true}
           isMissing={missingInputPath}
           bind:value={$toolkitConfig.inputPath}
@@ -709,10 +709,10 @@
 
         <FilePicker
           id="toolkit-output-path"
-          label="Output Destination Directory"
+          label="Output folder"
           placeholder="Select output folder for processed photos..."
           isDirectory={true}
-          dialogTitle="Select Output Directory"
+          dialogTitle="Select output folder"
           required={true}
           isMissing={missingOutputPath}
           bind:value={$toolkitConfig.outputPath}
@@ -728,7 +728,7 @@
               <div class="scan-profile-placeholder"><Skeleton width="128px" height="21px" /></div>
             </div>
             <div class="metadata-banner" aria-hidden="true">
-              {#each ['Total Memories', 'BTS Videos', 'Dual Videos', 'With GPS', 'With Captions'] as label}
+              {#each ['Total memories', 'BTS videos', 'Dual videos', 'With GPS', 'With captions'] as label}
                 <div class="meta-item">
                   <span class="meta-label">{label}</span>
                   <Skeleton width="38px" height="16px" />
@@ -748,10 +748,10 @@
                 <div class="badge-row">
                   <span class="status-pill status-pill-success">
                     <CheckCircle size={13} />
-                    <span>Valid BeReal Archive</span>
+                    <span>Valid BeReal archive</span>
                   </span>
                   <span class="type-pill">
-                    {$archiveMetadata.archiveType === 'Zip' ? 'ZIP Archive' : $archiveMetadata.archiveType === 'ImageFolder' ? 'Images Folder' : 'Extracted Folder'}
+                    {$archiveMetadata.archiveType === 'Zip' ? 'ZIP archive' : $archiveMetadata.archiveType === 'ImageFolder' ? 'Images folder' : 'Extracted folder'}
                   </span>
                 </div>
                 {#if $archiveMetadata.userName}
@@ -779,29 +779,29 @@
               </div>
 
               <div class="metadata-banner">
-                <!-- 1. Total Memories -->
+                <!-- 1. Total memories -->
                 <div class="meta-item">
                   <div class="meta-icon-label">
                     <Camera size={12} class="text-amber-400" />
-                    <span class="meta-label">Total Memories</span>
+                    <span class="meta-label">Total memories</span>
                   </div>
                   <strong class="text-amber-400 tabular-nums">{$archiveMetadata.validPostCount}</strong>
                 </div>
 
-                <!-- 2. BTS Videos -->
+                <!-- 2. BTS videos -->
                 <div class="meta-item">
                   <div class="meta-icon-label">
                     <Clapperboard size={12} class="text-sky-400" />
-                    <span class="meta-label">BTS Videos</span>
+                    <span class="meta-label">BTS videos</span>
                   </div>
                   <strong class="text-sky-400 tabular-nums">{$archiveMetadata.btsCount}</strong>
                 </div>
 
-                <!-- 3. Dual Videos -->
+                <!-- 3. Dual videos -->
                 <div class="meta-item">
                   <div class="meta-icon-label">
                     <Film size={12} class="text-indigo-400" />
-                    <span class="meta-label">Dual Videos</span>
+                    <span class="meta-label">Dual videos</span>
                   </div>
                   <strong class="text-indigo-400 tabular-nums">
                     {$archiveMetadata.primaryVideoCount + $archiveMetadata.secondaryVideoCount}
@@ -821,18 +821,18 @@
                 <div class="meta-item">
                   <div class="meta-icon-label">
                     <MessageSquare size={12} class="text-purple-400" />
-                    <span class="meta-label">With Captions</span>
+                    <span class="meta-label">With captions</span>
                   </div>
                   <strong class="text-purple-300 tabular-nums">{$archiveMetadata.withCaptionCount}</strong>
                 </div>
 
                 <!-- Span info full row -->
                 <div class="meta-span-row">
-                  <span class="meta-label">Date Span:</span>
+                  <span class="meta-label">Date range</span>
                   <span class="meta-span-val tabular-nums">
                     {formatDisplayDate($archiveMetadata.earliestDate)} &rarr; {formatDisplayDate($archiveMetadata.latestDate)}
                   </span>
-                  {#if $archiveMetadata.retakeStats}
+                  {#if $archiveMetadata.retakeStats && $archiveMetadata.retakeStats.max > 0}
                     <span class="meta-retake-pill">
                       Avg {$archiveMetadata.retakeStats.avg.toFixed(1)} retakes (max {$archiveMetadata.retakeStats.max})
                     </span>
@@ -906,10 +906,10 @@
                 <div class="badge-row">
                   <span class="status-pill status-pill-error">
                     <XCircle size={13} />
-                    <span>Invalid BeReal Export</span>
+                    <span>Invalid BeReal export</span>
                   </span>
                   <span class="type-pill">
-                    {$archiveMetadata.archiveType === 'Zip' ? 'ZIP Archive' : $archiveMetadata.archiveType === 'ImageFolder' ? 'Images Folder' : 'Extracted Folder'}
+                    {$archiveMetadata.archiveType === 'Zip' ? 'ZIP archive' : $archiveMetadata.archiveType === 'ImageFolder' ? 'Images folder' : 'Extracted folder'}
                   </span>
                 </div>
               </div>
@@ -930,7 +930,7 @@
                 <div class="gdpr-guide-tip">
                   <div class="gdpr-guide-head">
                     <HelpCircle size={15} class="text-sky-400 flex-shrink-0" />
-                    <strong>How to Download Your Authentic Archive from BeReal:</strong>
+                    <strong>How to download your archive from BeReal</strong>
                   </div>
                   <ol class="gdpr-step-list">
                     <li>
@@ -981,7 +981,7 @@
       <!-- 2. Date Range & Media Filtering -->
       {#if scanning || $archiveMetadata?.isValid}
         <div class="media-filter-row">
-          <span class="media-filter-label">Media Type:</span>
+          <span class="media-filter-label">Media type</span>
           <div class="media-filter-pills">
             {#if scanning || !$archiveMetadata}
               <Skeleton width="58px" height="24px" />
@@ -1004,7 +1004,7 @@
               on:click={() => ($toolkitConfig.mediaFilter = 'PhotosOnly')}
             >
               <Camera size={11} />
-              <span>Photos Only ({$archiveMetadata.primaryPhotoCount})</span>
+              <span>Photos only ({$archiveMetadata.primaryPhotoCount})</span>
             </button>
             {#if $archiveMetadata.primaryVideoCount > 0 || $archiveMetadata.secondaryVideoCount > 0}
               <button
@@ -1014,7 +1014,7 @@
                 on:click={() => ($toolkitConfig.mediaFilter = 'VideosOnly')}
               >
                 <Film size={11} />
-                <span>Videos Only ({$archiveMetadata.primaryVideoCount + $archiveMetadata.secondaryVideoCount})</span>
+                <span>Videos only ({$archiveMetadata.primaryVideoCount + $archiveMetadata.secondaryVideoCount})</span>
               </button>
             {/if}
             {/if}
@@ -1045,7 +1045,7 @@
 
         <div class="options-grid">
           <div class="field-group format-field-group">
-            <span class="label">Target Format</span>
+            <span class="label">Target format</span>
             <div class="custom-format-selector">
               <button
                 type="button"
@@ -1079,7 +1079,7 @@
 
           {#if $toolkitConfig.convertFormat === 'Jpeg'}
             <Stepper
-              label="JPEG Quality"
+              label="JPEG quality"
               bind:value={$toolkitConfig.quality}
               min={50}
               max={100}
@@ -1101,7 +1101,7 @@
           <div class="callout-left">
             <HardDrive size={13} class="text-amber-400 flex-shrink-0" />
             <div class="callout-text">
-              <span class="text-muted">Est. Size:</span>
+              <span class="text-muted">Estimated size</span>
               <strong class="tabular-nums text-amber-300">~{outputSizeEstimate.formattedAvgPerPhoto}</strong>
               <span class="text-muted">/ photo</span>
               <span class="callout-sep">•</span>
@@ -1118,7 +1118,7 @@
         <div class="divider"></div>
 
         <Toggle
-          label="Embed EXIF &amp; GPS Metadata"
+          label="Embed EXIF and GPS metadata"
           description="Restores original capture date, GPS tags, and camera metadata"
           tooltip="Embeds authentic ISO capture timestamps, geolocation coordinates, and IPTC tags into JPEG/WebP photos."
           icon={MapPin}
@@ -1127,7 +1127,7 @@
         />
 
         <Toggle
-          label="Capture Timezone Adjustment (DST-Aware)"
+          label="Adjust capture time zone for daylight saving"
           description="Localizes timestamps and filenames using photo GPS coordinates and Daylight Saving Time"
           tooltip="Determines the exact timezone (e.g. BST vs GMT, EDT vs EST) from the photo's GPS coordinates, ensuring your exported photos and filenames align seamlessly with other camera photos in Apple Photos, Google Photos, and Lightroom."
           icon={Clock}
@@ -1141,7 +1141,7 @@
               bind:value={$toolkitConfig.fallbackTimezone}
               timezones={commonTimezones}
               variant="card"
-              label="Fallback Capture Timezone (Missing GPS)"
+              label="Fallback time zone without GPS"
               description="Applied to memories lacking location coordinates to calculate authentic local capture time and Daylight Saving Time (e.g. BST vs GMT, EDT vs EST)."
             />
           </div>
@@ -1162,7 +1162,7 @@
         {#if $toolkitConfig.convertFormat !== 'Jpeg'}
           <p class="option-note">
             Apple Live Photos use a JPEG still paired with a video. Select <strong>JPEG</strong> under
-            <strong>Target Format</strong> to enable Apple Live Photos, then turn them on to enable .pvt packaging.
+            <strong>Target format</strong> to enable Apple Live Photos, then turn them on to enable .pvt packaging.
           </p>
         {/if}
 
@@ -1172,7 +1172,7 @@
           tooltip="Creates a JPEG and BTS MOV in live_photos/. For the tested Photos import path, also enable the .pvt package option. Requires JPEG output, a BTS clip, and FFmpeg."
           icon={Smartphone}
           disabled={$toolkitConfig.convertFormat !== 'Jpeg'}
-          disabledReason={$toolkitConfig.convertFormat !== 'Jpeg' ? 'Select JPEG under Target Format. The still image in each Live Photo is a JPEG.' : ''}
+          disabledReason={$toolkitConfig.convertFormat !== 'Jpeg' ? 'Select JPEG under Target format. The still image in each Live Photo is a JPEG.' : ''}
           bind:checked={$toolkitConfig.createLivePhotos}
           accentColor="rose"
         />
@@ -1184,7 +1184,7 @@
           disabled={$toolkitConfig.convertFormat !== 'Jpeg' || !$toolkitConfig.createLivePhotos}
           disabledReason={
             $toolkitConfig.convertFormat !== 'Jpeg'
-              ? 'Select JPEG under Target Format, then turn on Apple Live Photos to enable packaging.'
+              ? 'Select JPEG under Target format, then turn on Apple Live Photos to enable packaging.'
               : !$toolkitConfig.createLivePhotos
               ? 'Requires "Apple Live Photos" to be enabled above'
               : ''
@@ -1202,7 +1202,7 @@
         </div>
 
         <Toggle
-          label="Dual-Camera Compositing"
+          label="Dual-camera compositing"
           description="Merges primary and selfie cameras into unified memory photos"
           tooltip="Combines both camera views into single composite photos using Picture-in-Picture or Side-by-Side layout."
           icon={Layers}
@@ -1214,7 +1214,7 @@
         {#if isCompositing}
           <div class="sub-options-box">
             <div class="field-group">
-              <span class="label">Dual-Camera Combination Mode</span>
+              <span class="label">Camera layout</span>
               <div class="combine-mode-segmented">
                 <button
                   type="button"
@@ -1256,13 +1256,13 @@
 
             <div class="field-group">
               <div class="field-label-row">
-                <span class="label">Perspective Output</span>
+                <span class="label">Camera perspective</span>
                 <span class="badge badge-yellow text-xs tabular-nums">
                   {compositePerspective === 'reversed_only'
-                    ? 'Reversed Only'
+                    ? 'Reversed only'
                     : compositePerspective === 'both'
-                    ? 'Both Perspectives'
-                    : 'Standard Only'}
+                    ? 'Both perspectives'
+                    : 'Standard only'}
                 </span>
               </div>
 
@@ -1276,7 +1276,7 @@
                 >
                   <div class="persp-head">
                     <Camera size={14} class="text-sky-400" />
-                    <span class="persp-title">Standard Only</span>
+                    <span class="persp-title">Standard only</span>
                   </div>
                   <span class="persp-desc">Main canvas + selfie inset</span>
                 </button>
@@ -1290,7 +1290,7 @@
                 >
                   <div class="persp-head">
                     <Repeat size={14} class="text-purple-400" />
-                    <span class="persp-title">Reversed Only</span>
+                    <span class="persp-title">Reversed only</span>
                   </div>
                   <span class="persp-desc">Selfie canvas + main inset</span>
                 </button>
@@ -1304,7 +1304,7 @@
                 >
                   <div class="persp-head">
                     <Sparkles size={14} class="text-yellow-400" />
-                    <span class="persp-title">Both Angles</span>
+                    <span class="persp-title">Both perspectives</span>
                   </div>
                   <span class="persp-desc">Exports standard &amp; reversed</span>
                 </button>
@@ -1323,7 +1323,7 @@
             <div class="title-group">
               <span class="preview-dot"></span>
               <span class="title-sm font-semibold">
-                {isCompositing ? 'Compositing Preview' : 'Metadata Preview'}
+                {isCompositing ? 'Layout preview' : 'Metadata preview'}
               </span>
             </div>
             {#if isCompositing}
@@ -1343,7 +1343,7 @@
         </div>
 
         {#if isCompositing}
-          <!-- Preview View Mode Selector (Standard vs Reversed) when Both Angles enabled -->
+          <!-- Preview View Mode Selector (Standard vs Reversed) when Both perspectives enabled -->
           {#if compositePerspective === 'both'}
             <div class="preview-angle-tabs">
               <button
@@ -1361,7 +1361,7 @@
                 on:click={() => (previewTab = 'reversed')}
               >
                 <Repeat size={11} />
-                <span>Reversed Output</span>
+                <span>Reversed output</span>
               </button>
             </div>
           {:else if compositePerspective === 'reversed_only'}
@@ -1442,7 +1442,7 @@
                   <span>{outputSizeEstimate.resolutionText}</span>
                 </div>
               </div>
-              <span class="photo-card-label">Primary Photo (Main)</span>
+              <span class="photo-card-label">Primary photo (main)</span>
             </div>
 
             <div class="standalone-photo-card">
@@ -1458,14 +1458,14 @@
                   <span>{outputSizeEstimate.resolutionText}</span>
                 </div>
               </div>
-              <span class="photo-card-label">Secondary Photo (Selfie)</span>
+              <span class="photo-card-label">Secondary photo (selfie)</span>
             </div>
           </div>
         {/if}
 
         <!-- Live Output Footprint & Processing Size Panel -->
         <div class="output-size-panel">
-          <span class="size-hero-label">Estimated Output Size</span>
+          <span class="size-hero-label">Estimated output size</span>
           <div class="size-summary tabular-nums">
             <span class="size-hero-val">~{outputSizeEstimate.formattedTotal}</span>
             <span class="size-file-count">{outputSizeEstimate.totalFileCount.toLocaleString()} {outputSizeEstimate.totalFileCount === 1 ? 'file' : 'files'}</span>
@@ -1486,7 +1486,7 @@
               {#if outputSizeEstimate.breakdown.videosBytes > 0}
                 <div class="breakdown-chip tabular-nums text-xs">
                   <span class="b-dot dot-purple"></span>
-                  <span>Dual Videos: ~{outputSizeEstimate.breakdown.videosFormatted}</span>
+                  <span>Dual videos: ~{outputSizeEstimate.breakdown.videosFormatted}</span>
                 </div>
               {/if}
             </div>
@@ -1496,7 +1496,7 @@
         <!-- Structured Specifications & Active Options Box -->
         <div class="preview-info-box">
           <div class="info-row">
-            <span class="info-label">Target Folder:</span>
+            <span class="info-label">Target folder</span>
             <code class="info-path-val tabular-nums">
               {#if isCompositing}
                 {#if compositePerspective === 'reversed_only'}
@@ -1546,7 +1546,7 @@
             on:click={handleStartProcessing}
           >
             <Play size={16} fill="currentColor" />
-            <span>{checkingDestination ? "Checking destination…" : "Start Processing Archive"}</span>
+            <span>{checkingDestination ? "Checking destination…" : "Start processing archive"}</span>
           </button>
         </div>
       </div>
@@ -1557,7 +1557,7 @@
 <!-- Overwrite Confirmation Modal -->
 <Modal
   bind:open={showOverwriteModal}
-  title="Overwrite Existing Export?"
+  title="Overwrite existing export?"
   maxWidth="460px"
 >
   <div class="overwrite-modal-content">
@@ -1584,14 +1584,14 @@
       </button>
       <button type="button" class="btn btn-accent-yellow btn-sm" on:click={executeToolkitStart}>
         <Repeat size={14} />
-        <span>Overwrite Existing Files</span>
+        <span>Overwrite existing files</span>
       </button>
     </div>
   </svelte:fragment>
 </Modal>
 
 <style>
-  .option-note { color: var(--text-secondary); font-size: 12px; line-height: 1.6; margin: 10px 0; }
+  .option-note { color: var(--text-secondary); font-size: var(--type-support); line-height: 1.6; margin: 10px 0; }
   .config-view {
     --editor-accent: #b2d6ee;
     display: flex;
@@ -1624,7 +1624,7 @@
     background: #111116;
   }
 
-  .section-title-row h2 { font-size: clamp(18px, 1.65vw, 25px); }
+  .section-title-row h2 { font-size: var(--type-section); }
 
   .section-title-row {
     display: flex;
@@ -1648,7 +1648,7 @@
   }
 
   .field-group .label {
-    font-size: 13px;
+    font-size: var(--type-control);
     font-weight: 500;
   }
 
@@ -1682,7 +1682,7 @@
     cursor: pointer;
     transition: all var(--transition-fast);
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: var(--type-support);
     font-weight: 600;
   }
 
@@ -1699,11 +1699,11 @@
   }
 
   .pill-name {
-    font-size: 12px;
+    font-size: var(--type-support);
   }
 
   .pill-ext {
-    font-size: 10px;
+    font-size: var(--type-caption);
     font-variant-numeric: tabular-nums;
     color: var(--text-muted);
   }
@@ -1723,7 +1723,7 @@
     border-radius: var(--radius-md);
     padding: 8px 12px;
     margin-top: 10px;
-    font-size: 11.5px;
+    font-size: var(--type-support);
   }
 
   .callout-left {
@@ -1753,7 +1753,7 @@
     border-radius: var(--radius-sm);
     color: #94a3b8;
     flex-shrink: 0;
-    font-size: 10px;
+    font-size: var(--type-caption);
   }
 
   .metadata-banner {
@@ -1788,7 +1788,7 @@
   }
 
   .meta-label {
-    font-size: 10.5px;
+    font-size: var(--type-caption);
     color: var(--text-muted);
   }
 
@@ -1802,7 +1802,7 @@
     gap: 8px;
     padding-top: 6px;
     border-top: 1px solid rgba(255, 255, 255, 0.04);
-    font-size: 11.5px;
+    font-size: var(--type-support);
   }
 
   .meta-span-val {
@@ -1811,7 +1811,7 @@
   }
 
   .meta-retake-pill {
-    font-size: 10.5px;
+    font-size: var(--type-caption);
     color: #fb923c;
     background: rgba(251, 146, 60, 0.1);
     border: 1px solid rgba(251, 146, 60, 0.25);
@@ -1905,7 +1905,7 @@
     gap: 6px;
     padding: 3px 10px;
     border-radius: var(--radius-full);
-    font-size: 11.5px;
+    font-size: var(--type-support);
     font-weight: 600;
     letter-spacing: 0.01em;
   }
@@ -1923,7 +1923,7 @@
   }
 
   .type-pill {
-    font-size: 11px;
+    font-size: var(--type-caption);
     padding: 2px 8px;
     border-radius: var(--radius-full);
     background: #181820;
@@ -1935,7 +1935,7 @@
     display: inline-flex;
     align-items: center;
     gap: 7px;
-    font-size: 12.5px;
+    font-size: var(--type-control);
     background: #181820;
     padding: 3px 12px 3px 4px;
     border-radius: var(--radius-full);
@@ -1960,7 +1960,7 @@
     align-items: center;
     justify-content: center;
     color: #ffffff;
-    font-size: 10px;
+    font-size: var(--type-caption);
     font-weight: 700;
     line-height: 1;
     letter-spacing: -0.2px;
@@ -1992,7 +1992,7 @@
     flex: 1 1 240px;
     min-width: 0;
     color: var(--text-main);
-    font-size: 13px;
+    font-size: var(--type-control);
     font-weight: 600;
   }
 
@@ -2013,7 +2013,7 @@
 
   .missing-files-title {
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: var(--type-support);
     font-weight: 600;
   }
 
@@ -2029,7 +2029,7 @@
     align-items: baseline;
     gap: 4px 16px;
     padding: 8px 0;
-    font-size: 12px;
+    font-size: var(--type-support);
   }
 
   .missing-file-item + .missing-file-item {
@@ -2065,7 +2065,7 @@
     border-radius: var(--radius-sm);
     background: var(--bg-card-hover);
     text-transform: capitalize;
-    font-size: 11px;
+    font-size: var(--type-caption);
     font-weight: 600;
   }
 
@@ -2073,7 +2073,7 @@
     display: flex;
     flex-direction: column;
     gap: 10px;
-    font-size: 12.5px;
+    font-size: var(--type-control);
   }
 
   .error-lead {
@@ -2094,7 +2094,7 @@
     align-items: flex-start;
     gap: 8px;
     color: #fecaca;
-    font-size: 12px;
+    font-size: var(--type-support);
     line-height: 1.4;
   }
 
@@ -2106,7 +2106,7 @@
     border: 1px solid rgba(56, 189, 248, 0.22);
     padding: 12px 14px;
     border-radius: var(--radius-md);
-    font-size: 11.5px;
+    font-size: var(--type-support);
     color: var(--text-secondary);
     line-height: 1.4;
   }
@@ -2116,7 +2116,7 @@
     align-items: center;
     gap: 7px;
     color: #e0f2fe;
-    font-size: 12px;
+    font-size: var(--type-support);
   }
 
   .gdpr-step-list {
@@ -2145,7 +2145,7 @@
     background: rgba(56, 189, 248, 0.2);
     border: 1px solid rgba(56, 189, 248, 0.4);
     color: #38bdf8;
-    font-size: 10px;
+    font-size: var(--type-caption);
     font-weight: 700;
     flex-shrink: 0;
     margin-top: 1px;
@@ -2167,7 +2167,7 @@
     width: 100%;
     justify-content: center;
     padding: 10px 16px;
-    font-size: 13px;
+    font-size: var(--type-control);
     font-weight: 700;
   }
 
@@ -2276,13 +2276,13 @@
   }
 
   .persp-title {
-    font-size: 13px;
+    font-size: var(--type-control);
     font-weight: 600;
     color: var(--text-main);
   }
 
   .persp-desc {
-    font-size: 12px;
+    font-size: var(--type-support);
     color: var(--text-secondary);
     line-height: 1.4;
   }
@@ -2296,7 +2296,7 @@
     border: 1px solid rgba(255, 255, 255, 0.16);
     border-radius: var(--radius-sm);
     padding: 2.5px 8px;
-    font-size: 10px;
+    font-size: var(--type-caption);
     color: #e2e8f0;
     display: inline-flex;
     align-items: center;
@@ -2311,7 +2311,7 @@
     margin-left: auto;
     background: rgba(0, 0, 0, 0.65);
     padding: 2px 6px;
-    font-size: 9.5px;
+    font-size: var(--type-caption);
   }
 
   .spec-dot {
@@ -2409,7 +2409,7 @@
   }
 
   .mode-name {
-    font-size: 13px;
+    font-size: var(--type-control);
     font-weight: 600;
     color: var(--text-main);
   }
@@ -2419,7 +2419,7 @@
   }
 
   .mode-subtext {
-    font-size: 12px;
+    font-size: var(--type-support);
     color: var(--text-secondary);
     line-height: 1.4;
   }
@@ -2583,7 +2583,7 @@
     justify-content: center;
     gap: 5px;
     padding: 5px 8px;
-    font-size: 11px;
+    font-size: var(--type-caption);
     font-weight: 600;
     color: var(--text-muted);
     background: transparent;
@@ -2616,7 +2616,7 @@
     background: rgba(168, 85, 247, 0.1);
     border: 1px solid rgba(168, 85, 247, 0.25);
     border-radius: var(--radius-md);
-    font-size: 11px;
+    font-size: var(--type-caption);
     font-weight: 600;
     color: #d8b4fe;
   }
@@ -2642,11 +2642,11 @@
 
   .size-file-count {
     color: var(--text-secondary);
-    font-size: 11.5px;
+    font-size: var(--type-support);
   }
 
   .size-hero-label {
-    font-size: 10px;
+    font-size: var(--type-caption);
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.05em;
@@ -2675,7 +2675,7 @@
     align-items: center;
     gap: 5px;
     color: var(--text-secondary);
-    font-size: 10.5px;
+    font-size: var(--type-caption);
   }
 
   .b-dot {
@@ -2715,7 +2715,7 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    font-size: 11.5px;
+    font-size: var(--type-support);
   }
 
   .info-label {
@@ -2725,7 +2725,7 @@
 
   .info-path-val {
     font-family: var(--font-ui);
-    font-size: 11px;
+    font-size: var(--type-caption);
     color: #fbbf24;
     background: rgba(0, 0, 0, 0.35);
     padding: 2px 6px;
@@ -2747,7 +2747,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    font-size: 11.5px;
+    font-size: var(--type-support);
     color: var(--text-secondary);
   }
 
@@ -2793,7 +2793,7 @@
   }
 
   .photo-card-label {
-    font-size: 11px;
+    font-size: var(--type-caption);
     color: var(--text-secondary);
     font-weight: 500;
     text-align: center;
@@ -2847,7 +2847,7 @@
   }
 
   .media-filter-label {
-    font-size: 11.5px;
+    font-size: var(--type-support);
     font-weight: 600;
     color: var(--text-muted);
     text-transform: uppercase;
@@ -2873,7 +2873,7 @@
     background: #14141d;
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-full);
-    font-size: 11px;
+    font-size: var(--type-caption);
     font-weight: 500;
     color: var(--text-secondary);
     cursor: pointer;

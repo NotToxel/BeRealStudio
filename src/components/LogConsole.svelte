@@ -3,7 +3,7 @@
   import type { LogEvent } from '$lib/types';
 
   export let logs: LogEvent[] = [];
-  export let title: string = 'Activity Log';
+  export let title: string = 'Activity log';
   export let maxHeight: string = '240px';
 
   let logContainer: HTMLElement;
@@ -21,11 +21,17 @@
     }
   });
 
-  function copyLogs() {
+  let copyStatus = '';
+  async function copyLogs() {
     const text = logs
       .map((l) => `[${l.timestamp}] [${l.level}] ${l.message}`)
       .join('\n');
-    navigator.clipboard.writeText(text);
+    try {
+      await navigator.clipboard.writeText(text);
+      copyStatus = 'Copied';
+    } catch {
+      copyStatus = 'Copy failed. Select the log text to copy it manually.';
+    }
   }
 
   function formatTime(iso: string): string {
@@ -45,7 +51,7 @@
       <span class="title-sm">{title}</span>
       <span class="log-count">{logs.length} events</span>
     </div>
-    <button type="button" class="btn btn-ghost btn-sm" on:click={copyLogs} title="Copy logs to clipboard">
+    <button type="button" class="btn btn-ghost btn-sm" disabled={!logs.length} on:click={copyLogs} title="Copy logs to clipboard">
       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
         <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
         <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
@@ -54,6 +60,7 @@
     </button>
   </div>
 
+  {#if copyStatus}<span class="copy-status" role="status">{copyStatus}</span>{/if}
   <div
     class="log-viewer"
     style="max-height: {maxHeight};"
@@ -61,7 +68,7 @@
     on:scroll={handleScroll}
   >
     {#if logs.length === 0}
-      <div class="empty-state">Waiting for activity...</div>
+      <div class="empty-state">Waiting for activity…</div>
     {:else}
       {#each logs as log}
         <div class="log-line {log.level.toLowerCase()}">
@@ -108,16 +115,19 @@
   }
 
   .log-count {
-    font-size: 11px;
+    font-size: var(--type-caption);
     color: var(--text-muted);
     font-variant-numeric: tabular-nums;
   }
 
+  .copy-status { font-size: var(--type-support); color: var(--text-secondary); padding: 4px 16px; }
+  .log-line, .log-line span { user-select: text; }
   .log-viewer {
+    user-select: text;
     padding: 12px 16px;
     overflow: auto;
     font-variant-numeric: tabular-nums;
-    font-size: 12px;
+    font-size: var(--type-support);
     line-height: 1.6;
     display: flex;
     flex-direction: column;
@@ -140,12 +150,12 @@
 
   .time {
     color: var(--text-muted);
-    font-size: 11px;
+    font-size: var(--type-caption);
     flex-shrink: 0;
   }
 
   .level-tag {
-    font-size: 10.5px;
+    font-size: var(--type-caption);
     font-weight: 600;
     flex-shrink: 0;
   }

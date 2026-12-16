@@ -517,7 +517,7 @@
       }
     } catch (error) {
       activeError.set({
-        title: 'Could Not Check Destination',
+        title: 'Could not check destination',
         message: 'Check that the destination is available, then try again.',
         details: String(error),
       });
@@ -546,7 +546,7 @@
     // Create Active Job
     const job = createActiveJob({
       type: 'recapper',
-      title: 'Recap Video Generation',
+      title: 'Recap video Generation',
       inputPath: photos ? `${photos.length} selected photos` : config.inputFolder,
       outputPath: finalOutputPath,
       dateRange: jobDateRange,
@@ -593,7 +593,7 @@
         recapperResult.set(res);
         recordActivity({
           type: 'recapper',
-          title: 'Recap Video Generation',
+          title: 'Recap video Generation',
           outputPath: res.outputPath,
           inputPath: job.inputPath,
           durationSecs: res.durationSecs,
@@ -741,12 +741,12 @@
             <div class="suggestion-header">
               <div class="suggestion-left">
                 <Sparkles size={13} class="text-purple-400" />
-                <span class="suggestion-title">Photo Suite Output Detected</span>
+                <span class="suggestion-title">Processed photos found</span>
               </div>
               <span class="suggestion-path tabular-nums text-muted">{$toolkitConfig.outputPath}</span>
             </div>
             <div class="suggestion-actions">
-              <span class="suggestion-label">Quick Select Folder:</span>
+              <span class="suggestion-label">Choose a folder</span>
               <button
                 type="button"
                 class="quick-pill-btn"
@@ -792,10 +792,10 @@
         {#if !$recapPhotos.length}
         <FilePicker
           id="recapper-input-folder"
-          label="Input Images Folder"
+          label="Input images folder"
           placeholder="Select folder containing your processed BeReal photos..."
           isDirectory={true}
-          dialogTitle="Select Processed Images Folder"
+          dialogTitle="Select processed images folder"
           required={true}
           accentColor="purple"
           isMissing={missingInputFolder}
@@ -854,11 +854,11 @@
 
         <FilePicker
           id="recapper-music-path"
-          label="Soundtrack Audio File"
+          label="Soundtrack audio file"
           placeholder="Select audio track (MP3, WAV, M4A, AAC, FLAC, OGG)..."
           isDirectory={false}
           fileExtensions={['mp3', 'wav', 'm4a', 'aac', 'flac', 'ogg']}
-          dialogTitle="Select Soundtrack Audio"
+          dialogTitle="Select soundtrack audio"
           required={true}
           accentColor="purple"
           isMissing={missingMusicPath}
@@ -937,11 +937,11 @@
 
         <FilePicker
           id="recapper-output-path"
-          label="Output Video Destination (.mp4)"
+          label="Output video destination (.mp4)"
           placeholder="Choose destination path for the rendered MP4..."
           isDirectory={false}
           fileExtensions={['mp4']}
-          dialogTitle="Save Recap Video"
+          dialogTitle="Save recap video"
           required={true}
           accentColor="purple"
           isMissing={missingOutputPath}
@@ -975,7 +975,7 @@
 
         <div class="typography-grid">
           <div class="font-family-field">
-            <FontPicker label="Font Family" bind:selectedPath={$recapperConfig.fontPath} />
+            <FontPicker label="Font family" bind:selectedPath={$recapperConfig.fontPath} />
           </div>
 
           <FontSizePicker
@@ -1025,7 +1025,7 @@
         <!-- Date Overlay Section -->
         <div class="overlay-section">
           <Toggle
-            label="Display Date Stamp"
+            label="Display date stamp"
             description="Overlays formatted capture timestamp onto recap slides"
             tooltip="Renders the authentic post capture date with custom typography on each photo frame."
             icon={Calendar}
@@ -1039,7 +1039,7 @@
                 <div class="date-format-fields">
                   <!-- Format Presets -->
                   <div class="field-group">
-                    <span class="label">Date Format Presets</span>
+                    <span class="label">Date format presets</span>
                     <div class="presets-wrap">
                       {#each DATE_PRESETS as p}
                         <button
@@ -1058,7 +1058,7 @@
                   <!-- Token Inserters -->
                   <div class="field-group">
                     <div class="tokens-header">
-                      <span class="label">Insert Format Tokens (at cursor)</span>
+                      <span class="label">Insert format tokens at the cursor</span>
                       <button type="button" class="btn-token-reset" on:click={resetDateFormat}>
                         <RotateCcw size={11} /> Reset Pattern
                       </button>
@@ -1080,7 +1080,7 @@
                   </div>
 
                   <div class="field-group">
-                    <label for="date-fmt-input" class="label">Custom Pattern</label>
+                    <label for="date-fmt-input" class="label">Custom pattern</label>
                     <input
                       id="date-fmt-input"
                       class:custom-pattern-active={!DATE_PRESETS.some((preset) => preset.format === $recapperConfig.dateFormat)}
@@ -1098,9 +1098,9 @@
                   </div>
                 </div>
 
-                <!-- Visual Screen Position Selector -->
+                <!-- Visual Screen position Selector -->
                 <div class="field-group">
-                  <span class="label">Screen Position</span>
+                  <span class="label">Screen position</span>
                   <div class="pos-visual-grid">
                     {#each [
                       { id: 'BottomCenter', label: 'Bottom Center', desc: 'Default baseline' },
@@ -1136,7 +1136,7 @@
         <!-- Location Overlay Section -->
         <div class="overlay-section">
           <Toggle
-            label="Display Location"
+            label="Display location"
             description="Reverse geocodes GPS coordinates into readable city and country names"
             tooltip="Looks up location coordinates from photo EXIF tags and displays formatted location text."
             icon={MapPin}
@@ -1149,7 +1149,7 @@
               <div class="overlay-options-grid location-options-grid">
                 <!-- Visual Geocoding Engine Selector -->
                 <div class="field-group">
-                  <span class="label">Geocoding Service Engine</span>
+                  <span class="label">Geocoding service</span>
                   <div class="geo-service-grid">
                     <button
                       type="button"
@@ -1178,7 +1178,7 @@
                         <Database size={16} />
                       </div>
                       <div class="geo-btn-titles">
-                        <span class="geo-btn-title">Offline Reverse Database</span>
+                        <span class="geo-btn-title">Offline database</span>
                         <span class="geo-btn-sub">Finds the nearest known town or city locally</span>
                       </div>
                     </button>
@@ -1187,7 +1187,7 @@
 
                 <!-- Visual Stack Order Selector -->
                 <div class="field-group">
-                  <span class="label">Location Stack Order</span>
+                  <span class="label">Location order</span>
                   <div class="stack-order-grid">
                     <button
                       type="button"
@@ -1201,7 +1201,7 @@
                         <span class="stack-pill pill-loc">📍 London, United Kingdom</span>
                       </div>
                       <div class="stack-btn-titles">
-                        <span class="stack-btn-title">Below Date (Default)</span>
+                        <span class="stack-btn-title">Below date (default)</span>
                         <span class="stack-btn-sub">Date on top, location underneath</span>
                       </div>
                     </button>
@@ -1218,7 +1218,7 @@
                         <span class="stack-pill pill-date">25 August 2026</span>
                       </div>
                       <div class="stack-btn-titles">
-                        <span class="stack-btn-title">Above Date</span>
+                        <span class="stack-btn-title">Above date</span>
                         <span class="stack-btn-sub">Location on top, date underneath</span>
                       </div>
                     </button>
@@ -1233,7 +1233,7 @@
                     <div class="geo-download-head">
                       <div class="geo-download-title-row">
                         <Loader2 size={16} class="animate-spin text-amber-400" />
-                        <span class="font-bold text-white text-sm">Downloading Ultra Detailed Offline Dataset...</span>
+                        <span class="font-bold text-white text-sm">Downloading offline location data…</span>
                       </div>
                       <span class="badge badge-yellow tabular-nums text-xs">
                         {$downloadGeoDbProgress ? `${$downloadGeoDbProgress.percentage.toFixed(2)}%` : 'Connecting...'}
@@ -1269,7 +1269,7 @@
                       </div>
                       <div class="installed-titles">
                         <div class="installed-title-row">
-                          <span class="font-bold text-white text-sm">Ultra Detailed Offline Database Ready</span>
+                          <span class="font-bold text-white text-sm">Offline location data ready</span>
                           <span class="badge badge-success tabular-nums text-xs">200,000+ Towns &amp; Villages</span>
                         </div>
                         <span class="text-xs text-muted tabular-nums">
@@ -1295,7 +1295,7 @@
                       </div>
                       <div class="geo-prompt-titles">
                         <div class="geo-prompt-title-row">
-                          <span class="font-bold text-white text-sm">Offline Database Required</span>
+                          <span class="font-bold text-white text-sm">Offline location data required</span>
                           <span class="badge badge-yellow tabular-nums text-xs">~12.5 MB</span>
                         </div>
                         <p class="text-xs text-secondary">
@@ -1310,7 +1310,7 @@
                       on:click={handleDownloadGeoDb}
                     >
                       <Download size={14} />
-                      <span>Download Offline Database (~12.5 MB)</span>
+                      <span>Download offline database (~12.5 MB)</span>
                     </button>
                   </div>
                 {/if}
@@ -1367,7 +1367,7 @@
         <div class="pacing-controls">
           <div class="pacing-fields">
             <Stepper
-              label="Start Hold Padding"
+              label="Start hold duration"
               bind:value={$recapperConfig.startPadding}
               min={0}
               max={10}
@@ -1383,7 +1383,7 @@
             />
 
             <Stepper
-              label="End Hold Padding"
+              label="End hold duration"
               bind:value={$recapperConfig.endPadding}
               min={0}
               max={10}
@@ -1401,7 +1401,7 @@
 
           <div class="pacing-fields">
             <Stepper
-              label="Min Video Length"
+              label="Minimum video length"
               bind:value={$recapperConfig.minDurationSecs}
               min={0}
               max={maxMinimumVideoLength}
@@ -1417,7 +1417,7 @@
             />
 
             <Stepper
-              label="Max Video Length"
+              label="Maximum video length"
               bind:value={$recapperConfig.maxDurationSecs}
               min={0}
               max={600}
@@ -1460,7 +1460,7 @@
           <div>
             <div class="title-group">
               <span class="preview-dot"></span>
-              <span class="title-sm font-semibold">Live Preview</span>
+              <span class="title-sm font-semibold">Live preview</span>
             </div>
             <p class="bereal-preview-caption">{visiblePhotoPreview ? ($recapPhotos.length ? 'Sample from your selected photos' : 'First readable photo in the folder') : previewPending ? 'Loading preview…' : 'Caption and framing example'}{#if visiblePhotoPreview && $recapperConfig.locationEnabled} · Sample location{/if}</p>
           </div>
@@ -1514,7 +1514,7 @@
             on:click={handleStartRecapper}
           >
             <Play size={16} fill="currentColor" />
-            <span>{checkingDestination ? "Checking destination…" : "Generate Recap Video"}</span>
+            <span>{checkingDestination ? "Checking destination…" : "Generate recap video"}</span>
           </button>
         </div>
       </div>
@@ -1525,7 +1525,7 @@
 <!-- Overwrite Confirmation Modal -->
 <Modal
   bind:open={showOverwriteModal}
-  title="Overwrite Existing Video?"
+  title="Overwrite existing video?"
   maxWidth="460px"
 >
   <div class="overwrite-modal-content">
@@ -1552,7 +1552,7 @@
       </button>
       <button type="button" class="btn btn-accent-violet btn-sm" on:click={executeRecapperStart}>
         <RotateCcw size={14} />
-        <span>Overwrite Video</span>
+        <span>Overwrite video</span>
       </button>
     </div>
   </svelte:fragment>
@@ -1675,7 +1675,7 @@
     background: #111116;
   }
 
-  .section-title-row h2 { font-size: clamp(18px, 1.65vw, 25px); }
+  .section-title-row h2 { font-size: var(--type-section); }
 
   .memory-source {
     display: grid;
@@ -1932,7 +1932,7 @@
   }
 
   .field-group .label {
-    font-size: 13px;
+    font-size: var(--type-control);
     font-weight: 500;
   }
 
@@ -1966,7 +1966,7 @@
 
   .preset-pill {
     padding: 5px 10px;
-    font-size: 12px;
+    font-size: var(--type-support);
     font-weight: 500;
     color: var(--text-secondary);
     background: #15151b;
@@ -2000,7 +2000,7 @@
     gap: 4px;
     background: transparent;
     border: none;
-    font-size: 11.5px;
+    font-size: var(--type-support);
     color: var(--text-muted);
     cursor: pointer;
   }
@@ -2023,7 +2023,7 @@
     background: #15151c;
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-sm);
-    font-size: 11.5px;
+    font-size: var(--type-support);
     color: var(--text-secondary);
     cursor: pointer;
     transition: all var(--transition-fast);
@@ -2037,7 +2037,7 @@
 
   .token-code {
     font-variant-numeric: tabular-nums;
-    font-size: 10.5px;
+    font-size: var(--type-caption);
     background: #09090b;
     padding: 1px 4px;
     border-radius: 3px;
@@ -2048,7 +2048,7 @@
     display: flex;
     align-items: center;
     gap: 5px;
-    font-size: 11.5px;
+    font-size: var(--type-support);
     color: var(--text-muted);
     margin-top: 4px;
   }
@@ -2227,13 +2227,13 @@
   }
 
   .mode-name {
-    font-size: 12.5px;
+    font-size: var(--type-control);
     font-weight: 600;
     color: var(--text-main);
   }
 
   .mode-desc {
-    font-size: 11px;
+    font-size: var(--type-caption);
     line-height: 1.35;
     min-height: 28px;
   }
@@ -2271,7 +2271,7 @@
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-sm);
     color: var(--text-secondary);
-    font-size: 12.5px;
+    font-size: var(--type-control);
     font-weight: 600;
     cursor: pointer;
     transition: all var(--transition-fast);
@@ -2316,7 +2316,7 @@
     width: 100%;
     justify-content: center;
     padding: 10px 16px;
-    font-size: 13px;
+    font-size: var(--type-control);
     font-weight: 700;
   }
 
@@ -2387,7 +2387,7 @@
 
   .badge-primary {
     padding: 3px 8px;
-    font-size: 11px;
+    font-size: var(--type-caption);
     font-weight: 500;
     z-index: 2;
     transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
@@ -2411,7 +2411,7 @@
     top: 6px;
     left: 6px;
     padding: 2px 5px;
-    font-size: 9.5px;
+    font-size: var(--type-caption);
     font-weight: 700;
     z-index: 12;
   }
@@ -2521,14 +2521,14 @@
   }
 
   .pos-card-title {
-    font-size: 11.5px;
+    font-size: var(--type-support);
     font-weight: 600;
     color: var(--text-main);
     text-align: center;
   }
 
   .pos-card-desc {
-    font-size: 9.5px;
+    font-size: var(--type-caption);
     color: var(--text-muted);
   }
 
@@ -2602,13 +2602,13 @@
   }
 
   .geo-btn-title {
-    font-size: 13px;
+    font-size: var(--type-control);
     font-weight: 600;
     color: var(--text-main);
   }
 
   .geo-btn-sub {
-    font-size: 12px;
+    font-size: var(--type-support);
     line-height: 1.4;
     color: var(--text-secondary);
   }
@@ -2656,7 +2656,7 @@
   }
 
   .stack-pill {
-    font-size: 10.5px;
+    font-size: var(--type-caption);
     font-variant-numeric: tabular-nums;
     padding: 2px 6px;
     border-radius: 3px;
@@ -2684,13 +2684,13 @@
   }
 
   .stack-btn-title {
-    font-size: 13px;
+    font-size: var(--type-control);
     font-weight: 600;
     color: var(--text-main);
   }
 
   .stack-btn-sub {
-    font-size: 11px;
+    font-size: var(--type-caption);
     color: var(--text-muted);
   }
 
@@ -2721,13 +2721,13 @@
   }
 
   .suggestion-title {
-    font-size: 12px;
+    font-size: var(--type-support);
     font-weight: 600;
     color: #c084fc;
   }
 
   .suggestion-path {
-    font-size: 11px;
+    font-size: var(--type-caption);
     word-break: break-all;
     max-width: 100%;
   }
@@ -2740,7 +2740,7 @@
   }
 
   .suggestion-label {
-    font-size: 11px;
+    font-size: var(--type-caption);
     font-weight: 500;
     color: var(--text-secondary);
   }
@@ -2750,7 +2750,7 @@
     align-items: center;
     gap: 4px;
     padding: 3px 9px;
-    font-size: 11px;
+    font-size: var(--type-caption);
     font-variant-numeric: tabular-nums;
     font-weight: 600;
     background: #14141c;

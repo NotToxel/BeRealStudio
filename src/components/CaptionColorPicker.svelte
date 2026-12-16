@@ -307,7 +307,7 @@
     min-width: 0;
     width: 100%;
     padding-inline: 6px;
-    font-size: 12px;
+    font-size: var(--type-support);
     appearance: textfield;
   }
 

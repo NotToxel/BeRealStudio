@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { activeError } from '$lib/stores';
   import { DropdownMenu } from 'bits-ui';
   import Ellipsis from 'lucide-svelte/icons/ellipsis';
   import ExternalLink from 'lucide-svelte/icons/external-link';
@@ -52,7 +53,11 @@
     try {
       await action.run(action.path);
     } catch (error) {
-      alert(`Could not ${action.label.toLowerCase()}.\n${action.path}\n\n${error}`);
+      activeError.set({
+        title: 'Activity action failed',
+        message: `Could not ${action.label.toLowerCase()}.\n${action.path}`,
+        details: String(error),
+      });
     }
   }
 </script>

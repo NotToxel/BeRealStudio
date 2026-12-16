@@ -90,6 +90,11 @@
   --status-error: #f87171;
   --status-error-bg: rgba(248, 113, 113, 0.12);
 
+  --type-caption: 11px;
+  --type-support: 12px;
+  --type-control: 13px;
+  --type-section: clamp(18px, 1.65vw, 25px);
+  --type-page: clamp(30px, 4vw, 52px);
   --font-ui: 'font-inter', system-ui, sans-serif;
 
   --radius-sm: 6px;
@@ -376,7 +381,8 @@ input, select, textarea, pre, code {
   font-weight: 500;
   cursor: pointer;
   border: 1px solid transparent;
-  transition: all var(--transition-normal);
+  transition: background-color var(--transition-normal), color var(--transition-normal),
+    border-color var(--transition-normal), transform var(--transition-fast);
   white-space: nowrap;
 }
 
@@ -506,13 +512,13 @@ input, select, textarea, pre, code {
 
 .btn-md {
   padding: 9px 18px;
-  font-size: 13.5px;
+  font-size: var(--type-control);
   border-radius: var(--radius-md);
 }
 
 .btn-sm {
   padding: 5px 12px;
-  font-size: 12px;
+  font-size: var(--type-support);
   border-radius: var(--radius-sm);
 }
 
@@ -551,7 +557,7 @@ input, select, textarea, pre, code {
   gap: 4px;
   padding: 3px 9px;
   border-radius: var(--radius-full);
-  font-size: 11px;
+  font-size: var(--type-caption);
   font-weight: 600;
   background: var(--border-subtle);
   color: var(--text-secondary);
@@ -591,7 +597,7 @@ input, select, textarea, pre, code {
 .bereal-preview-caption {
   margin: 3px 0 0 16px;
   color: var(--text-secondary);
-  font-size: 11.5px;
+  font-size: var(--type-support);
 }
 
 .bereal-preview-frame {
@@ -626,4 +632,53 @@ input, select, textarea, pre, code {
   inset: calc(100% * 4 / 436) calc(100% * 4 / 328);
   border-radius: calc(100% * 29 / 320) / calc(100% * 29 / 428);
   background: var(--bereal-preview-inset-fill, linear-gradient(135deg, #312e81 0%, #1e1b4b 100%));
+}
+
+/* Native details keep keyboard behaviour while matching the other compact controls. */
+.studio-disclosure {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  font-size: var(--type-control);
+  font-weight: 600;
+  color: var(--text-secondary);
+  list-style: none;
+  cursor: pointer;
+}
+.studio-disclosure::-webkit-details-marker { display: none; }
+.studio-disclosure:hover { background: var(--bg-card-hover); color: var(--text-main); }
+.studio-disclosure::before {
+  content: '';
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+}
+details[open] > .studio-disclosure::before { transform: rotate(45deg); }
+
+/* Leave fixed overlays anchored to the viewport during page changes. */
+@keyframes studio-enter {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.main-content:not(.is-memories-view) > :not(.retained-view-stage, .modal-backdrop),
+.main-content > .retained-view-stage.is-active {
+  animation: studio-enter var(--transition-normal);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

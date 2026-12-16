@@ -1,3 +1,4 @@
+import { DEFAULT_IMAGE_QUALITY } from './exportDefaults';
 import { navigation } from './navigation';
 import { get, writable } from 'svelte/store';
 import type {
@@ -26,7 +27,7 @@ export const defaultToolkitConfig: ToolkitConfig = {
   dateRangeEnd: undefined,
   mediaFilter: 'All',
   convertFormat: 'Jpeg',
-  quality: 90,
+  quality: DEFAULT_IMAGE_QUALITY,
   createCombined: true,
   combineMode: 'PictureInPicture',
   createReversed: false,
