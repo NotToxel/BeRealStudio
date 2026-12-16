@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { explorerData, resetFilters, openFeedAt } from '$lib/memoriesStore';
+  import NavigationState from '$components/NavigationState.svelte';
+  import { getLocatedMemories } from '$lib/memoriesMap';
+  import { explorerData, explorerFilter, mapFocusMemory, activeExplorerView, resetFilters, openFeedAt } from '$lib/memoriesStore';
   import { libraryOwner, chooseOwner, profile, delay, stamp, type Reaction } from '$lib/morphe';
   import ActivityBreakdown from './ActivityBreakdown.svelte';
   import RotateCcw from 'lucide-svelte/icons/rotate-ccw';
@@ -11,6 +13,8 @@
   import Toggle from '$components/Toggle.svelte';
   import ChevronLeft from 'lucide-svelte/icons/chevron-left';
   import ChevronRight from 'lucide-svelte/icons/chevron-right';
+  import BrowserLink from '$components/BrowserLink.svelte';
+  import Loader from 'lucide-svelte/icons/loader-circle';
   import Refresh from 'lucide-svelte/icons/refresh-cw';
   import Download from 'lucide-svelte/icons/download';
   import Search from 'lucide-svelte/icons/search';
@@ -73,8 +77,7 @@
   const names = [...new Set(all.map((e) => e.user))].sort();
 
   let identityOpen = false,
-    identityQuery = '',
-    silentLimit = 18;
+    identityQuery = '';
   let unique = true;
   const matchesName = (n: string, q: string) =>
     [n, friendOf(n)?.name].join(' ').toLowerCase().includes(q.trim().replace(/^@/, '').toLowerCase());
@@ -118,24 +121,51 @@
     }
   }
   $: owner = me;
+  $: reactionsOnly = tab === 'Insights' && group === 'emoji';
   $: rows = all.filter(
     (r) =>
       (!$profile ? r.user !== owner || mine : r.user === $profile) &&
       (!from || r.event.postedAt.slice(0, 10) >= from) &&
       (!to || r.event.postedAt.slice(0, 10) <= to) &&
-      (tab !== 'Insights' || group !== 'emoji' || 'emoji' in r.event) &&
+      (!reactionsOnly || 'emoji' in r.event) &&
       (!kind || (kind === 'comments' ? 'text' in r.event : 'emoji' in r.event)) &&
       (!query ||
         matchesName(r.user, query) ||
         ('emoji' in r.event && r.event.emoji.includes(query)) ||
         ('text' in r.event && r.event.text.toLowerCase().includes(query.toLowerCase()))),
   );
-  $: groups = groupBy(rows, (r) => groupKey(r, group)).sort((a, b) =>
-    ['month', 'hour'].includes(group) ? a[0].localeCompare(b[0]) : b[1].length - a[1].length,
-  );
+  // Reuse the ranking while switching breakdowns. A new event selection invalidates it.
+  function breakdownFor(events: Interaction[]) {
+    let rankedPosts: [string, Interaction[]][] | undefined;
+    return (by: string) => {
+      if (by === 'post' && rankedPosts) return rankedPosts;
+      const result = groupBy(events, r => groupKey(r, by)).sort((a, b) =>
+        ['month', 'hour'].includes(by) ? a[0].localeCompare(b[0]) : b[1].length - a[1].length,
+      );
+      if (by === 'post') rankedPosts = result;
+      return result;
+    };
+  }
+  $: breakdown = breakdownFor(rows);
+  $: groups = breakdown(group);
   $: if (bucket && !groups.some(([key]) => key === bucket)) bucket = '';
   $: filtered = bucket ? rows.filter((e) => groupKey(e, group) === bucket) : rows;
   $: stats = summary(filtered);
+  $: matchingPosts = [...new Map(filtered.map(r => [r.memory.id, r.memory])).values()];
+  $: canMap = group === 'place' && bucket && bucket !== 'Unknown' && getLocatedMemories(matchingPosts).length > 0;
+  $: selectionLabel = [
+    !$profile && !mine && me && 'Incoming',
+    $profile && '@' + $profile, kind === 'comments' ? 'Comments' : kind ? 'RealMojis' : '',
+    query, (from || to) && (from || 'Start') + ' – ' + (to || 'Today'),
+    group === 'post' && bucket ? matchingPosts[0]?.dateFormatted : bucket || (reactionsOnly && !kind ? 'RealMojis' : '')
+  ].filter(Boolean).join(' · ') || (mine || !me ? 'All interactions' : 'Incoming interactions');
+
+  function browse(posts: typeof matchingPosts, label: string, view: 'grid' | 'map' = 'grid') {
+    resetFilters();
+    $explorerFilter.activity = { label, ids: posts.map(m => m.id) };
+    mapFocusMemory.set(null);
+    activeExplorerView.set(view);
+  }
   $: byUser = new Map(groupBy(filtered, r => r.user));
   $: people = roster.filter(user => (mine || user !== me) && (!(from || to) || byUser.has(user)))
     .map(user => {
@@ -164,6 +194,7 @@
   }
   $: friend = friendOf($profile);
   const published = publication(data.memories);
+  const responseBins = [['Under 5 min',0,5],['5–60 min',5,60],['1–24 hours',60,1440],['24 hours or more',1440,Infinity]] as const;
   $: firstResponses = groupBy(
     filtered.filter((r) => r.delay >= 0),
     (r) => r.memory.id,
@@ -171,6 +202,8 @@
   $: firstMedian = median(firstResponses);
   import { getSafeImageSrc } from '$lib/memoriesStore';
   import { safeInvoke as invokeHistory } from '$lib/tauri';
+  $: avatarJob = $avatarJobs[$profile];
+  $: checkingPhoto = avatarJob === 'Checking…';
   $: currentPhoto = $cache['@' + $profile];
   $: portraits = $profile && currentPhoto
     ? invokeHistory<{path:string;seen:number|null}[]>('profile_history', {username:$profile}).catch(() => [])
@@ -195,15 +228,25 @@
   }
 </script>
 
-<div class="people" id="people-scroll">
+<NavigationState name="people-tab" bind:value={tab} layer={false}/>
+<NavigationState name="people-breakdown" bind:value={group} layer={false}/>
+<NavigationState name="people-bucket" bind:value={bucket} layer={false}/>
+<NavigationState name="people-kind" bind:value={kind} layer={false}/>
+<NavigationState name="people-search" bind:value={query} layer={false} group="people-query"/>
+<NavigationState name="people-from" bind:value={from} layer={false}/>
+<NavigationState name="people-to" bind:value={to} layer={false}/>
+<NavigationState name="people-mine" bind:value={mine} layer={false}/>
+<div class="people" id="people-scroll" data-navigation-scroll="people">
   <div class="page">
     {#if $profile}
       <button class="back" on:click={() => profile.set('')}><ChevronLeft size={16} /> All people</button>
       <div class="person">
         <SocialAvatar user={$profile} size={92} own={$profile === me ? data.profilePictureDataUrl : undefined} />
         <div class="identity">
-          <h2>{friend?.name || '@' + $profile}</h2>
-          {#if friend?.name}<p class="handle">@{$profile}</p>{/if}
+          {#if friend?.name}<h2>{friend.name}</h2>{/if}
+          <svelte:element this={friend?.name ? 'p' : 'h2'} class:handle={friend?.name}>
+            <BrowserLink href={'https://bere.al/' + encodeURIComponent($profile)} label={'@' + $profile} />
+          </svelte:element>
           {#if friend?.since}<p>Friends since {format(friend.since)}</p>{/if}
         </div>
         {#if data.enhanced}<div class="avatarAction">
@@ -212,18 +255,29 @@
             disabled={$downloads.running}
             on:click={() => fetchAvatar($profile, accounts.get($profile))}
           >
-            {#if $cache['@' + $profile]}<Refresh size={14} />Refresh photo{:else}<Download size={14} />Download
-              photo{/if}
+            {#if checkingPhoto}
+              <Loader class="animate-spin" size={14} /> Checking profile…
+            {:else if avatarJob === 'no_photo'}
+              <Refresh size={14} /> Check again
+            {:else if currentPhoto}
+              <Refresh size={14} /> Refresh photo
+            {:else}
+              <Download size={14} /> Download photo
+            {/if}
           </button>
-          {#if $avatarJobs[$profile]}<small role="status"
-              >{labels[$avatarJobs[$profile]] || $avatarJobs[$profile]}</small
-            >{/if}
+          <small role="status">
+            {#if checkingPhoto}Looking for a public photo
+            {:else if avatarJob === 'no_photo'}{currentPhoto ? 'No public photo found. Saved photo kept.' : 'No public profile photo available.'}
+            {:else if avatarJob === 'No change'}Photo is up to date
+            {:else if avatarJob === 'Saved'}Photo saved
+            {:else if avatarJob}{labels[avatarJob] || avatarJob}{/if}
+          </small>
         </div>{/if}
       </div>
       {#await portraits then photos}
         {#if photos?.length}
           <details class="history">
-            <summary>Previous profile photos · {photos.length}</summary>
+            <summary class="studio-disclosure">Previous profile photos · {photos.length}</summary>
             <div>{#each photos as photo}
               <figure><SocialAvatar user={$profile} size={112} own={getSafeImageSrc(photo.path)}/>
                 <figcaption>{photo.seen ? new Date(photo.seen).toLocaleDateString() : 'Earlier photo'}</figcaption></figure>
@@ -345,8 +399,8 @@
           <article>
             <button class="reaction-preview" title={reaction.postedAt} on:click={() => inspect(memory, reaction)}>
               <SocialAvatar user={reaction.username} {reaction} size={94} />
-              {#if unique}
-                <strong>{count === 1 ? 'Used once' : count.toLocaleString() + ' uses'}</strong>
+              {#if unique && count > 1}
+                <strong>{count.toLocaleString() + ' uses'}</strong>
                 <small>Last used {format(Date.parse(reaction.postedAt))}</small>
               {:else}
                 <strong>{format(Date.parse(reaction.postedAt))}</strong>
@@ -382,8 +436,28 @@
       {/if}
       {#if tab === 'Insights'}
         <ActivityBreakdown bind:group bind:bucket {groups} />
+      {/if}
+      {#if matchingPosts.length}
+        <div class="browse">
+          <button class="btn btn-primary btn-sm" on:click={() => browse(matchingPosts, selectionLabel)}>
+            View {stats.posts.toLocaleString()} {stats.posts === 1 ? 'memory' : 'memories'} <ChevronRight size={15}/>
+          </button>
+          {#if canMap}
+            <button class="btn btn-secondary btn-sm" on:click={() => browse(matchingPosts, selectionLabel, 'map')}>View on map</button>
+          {/if}
+        </div>
+      {/if}
+      {#if tab === 'Insights'}
         <section class="coverage">
-          <h3>Response timing</h3>
+          <h3>Response timing <small>{firstResponses.length.toLocaleString()} {firstResponses.length === 1 ? 'memory' : 'memories'} by first response</small></h3>
+          {#if firstResponses.length}
+            <div class="timing">
+              {#each responseBins as [label,min,max]}
+                {@const n = firstResponses.filter(ms => ms >= min*60000 && ms < max*60000).length}
+                <div><span>{label}</span><b>{n.toLocaleString()}</b><div class="meter"><i style:width={100*n/firstResponses.length+'%'}></i></div></div>
+              {/each}
+            </div>
+          {/if}
           <dl class="facts">
             <div>
               <dt>First response</dt>
@@ -413,7 +487,9 @@
           {#if stats.excluded}<small
               >{stats.excluded.toLocaleString()} events before publication excluded from response times</small
             >{/if}
-          {#if !$profile}
+        </section>
+        {#if !$profile}
+        <section class="coverage">
             <h3>Library coverage <small>All dates</small></h3>
             <div class="coverageLine">
               <b>{covered.length ? ((100 * active.size) / covered.length).toFixed(1) : 0}%</b><span
@@ -422,33 +498,12 @@
                 ></span
               >
             </div>
-        {#if inactive.length}
-          <details class="silent">
-            <summary
-              ><ChevronRight size={17} />Without {mine || !me ? '' : 'incoming '}activity
-              <b>{inactive.length.toLocaleString()}</b></summary
-            >
-            <div class="quiet-grid">
-              {#each inactive.slice(0, silentLimit) as m}
-                <button
-                  on:click={() => {
-                    resetFilters();
-                    openFeedAt(m);
-                  }}
-                  ><span
-                    ><strong>{m.dateFormatted}</strong><small
-                      >{m.timeFormatted}{m.caption ? ' · ' + m.caption : ''}</small
-                    ></span
-                  ><ChevronRight size={15} /></button
-                >
-              {/each}
-            </div>
-            {#if inactive.length > silentLimit}<button
-                class="btn btn-secondary btn-sm"
-                on:click={() => (silentLimit += 18)}>Show more</button
-              >{/if}
-          </details>
-        {/if}
+            {#if inactive.length}
+              {@const label = mine || !me ? 'Without activity' : 'Without incoming activity'}
+              <button class="btn btn-secondary btn-sm" on:click={() => browse(inactive,label)}>
+                {label} · {inactive.length.toLocaleString()} <ChevronRight size={15}/>
+              </button>
+            {/if}
             <div class="meter"><i style:width={(100 * active.size) / Math.max(1, covered.length) + '%'}></i></div>
             <dl class="facts">
               <div>
@@ -464,11 +519,12 @@
                 <dd>{published.unknown.toLocaleString()}</dd>
               </div>
             </dl>
-          {/if}
-          <small>Filters use UTC. Activity times use each memory’s local time.</small>
         </section>
+        {/if}
+        <small>Filters use UTC. Activity times use each memory’s local time.</small>
       {/if}
       <h3>Activity <small>{filtered.length.toLocaleString()} interactions</small></h3>
+      <div class="events">
       {#each filtered.slice(0, limit) as row}
         <button class="event" on:click={() => open(row)}>
           <SocialAvatar user={row.user} reaction={'emoji' in row.event ? row.event : undefined} size={44} />
@@ -490,6 +546,7 @@
           <ChevronRight size={16} />
         </button>
       {:else}<p class="empty">No activity in this selection.</p>{/each}
+      </div>
       {#if filtered.length > limit}<button class="btn btn-secondary" on:click={() => (limit += 60)}
           >Show more</button
         >{/if}
@@ -519,7 +576,7 @@
   </div>
   {#if me}<button class="btn btn-secondary btn-sm" on:click={() => identify('')}>Clear my selection</button>{/if}
 </Modal>
-<Modal bind:open={datesOpen} title="Filter by interaction date" maxWidth="760px">
+<Modal bind:open={datesOpen} title="Filter by interaction date" maxWidth="1000px">
   {#if dateRows.length}
   <DateRangePicker activity
     title="Interactions by month · UTC"
@@ -529,7 +586,7 @@
     bind:startDate={from}
     bind:endDate={to}
   />
-  <p>{dateRows.filter(r => (!from || r.event.postedAt.slice(0,10) >= from) && (!to || r.event.postedAt.slice(0,10) <= to)).length.toLocaleString()} interactions in this range</p>
+  <p class="date-count">{dateRows.filter(r => (!from || r.event.postedAt.slice(0,10) >= from) && (!to || r.event.postedAt.slice(0,10) <= to)).length.toLocaleString()} interactions in this range</p>
   {:else}<p>No interactions recorded.</p>{/if}
   <svelte:fragment slot="footer">
     <button class="btn btn-secondary" on:click={() => (from = to = '')}>All dates</button><button
@@ -609,7 +666,14 @@
   .avatarAction {
     text-align: right;
   }
+  .avatarAction small { display: block; min-height: 1.5em; margin-top: 5px; color: var(--text-secondary); font-size: 13px; }
+  @media (prefers-reduced-motion: no-preference) {
+    .avatarAction :global(.animate-spin) { animation: checking 1s linear infinite; }
+  }
+  @keyframes checking { to { transform: rotate(360deg); } }
   .identity {
+    flex: 1;
+    min-width: min(180px, 100%);
     overflow-wrap: anywhere;
   }
   h2 {
@@ -764,6 +828,7 @@
   .stats {
     display: flex;
     gap: 18px 44px;
+    justify-content:space-between;
     flex-wrap: wrap;
     margin: 24px 0 30px;
   }
@@ -827,7 +892,7 @@
   .people dd,
   .people time,
   .coverageLine b {
-    font-family: font-outfit, var(--font-ui);
+    font-family: var(--font-ui);
   }
   .people h3 {
     font-size: 20px;
@@ -846,9 +911,7 @@
   }
   .identify,
   .identity-row,
-  .coverageLine,
-  .silent summary,
-  .quiet-grid button {
+  .coverageLine {
     display: flex;
     align-items: center;
     gap: 12px;
@@ -879,16 +942,14 @@
     font-size: 14px;
   }
   .identity-row:hover,
-  .identity-row[aria-pressed='true'],
-  .quiet-grid button:hover {
+  .identity-row[aria-pressed='true'] {
     background: #85cffd12;
   }
   em {
     font: 500 12px var(--font-ui);
     color: #9edcff;
   }
-  .identity-row em,
-  .silent b {
+  .identity-row em {
     margin-left: auto;
   }
   .coverage {
@@ -900,8 +961,7 @@
   .coverage h3 {
     margin: 20px 0 14px;
   }
-  .facts,
-  .quiet-grid {
+  .facts {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
     gap: 15px;
@@ -924,39 +984,12 @@
     background: #83d6f8;
     min-width: 0;
   }
-  .silent summary {
-    list-style:none; cursor:pointer; color:var(--text-secondary); font-size:13px;
-    padding:8px 0; margin-top:6px; width:fit-content;
-  }
-  .silent summary:hover { color:#a9e1ff; }
-  .silent[open] summary :global(svg) {
-    transform: rotate(90deg);
-  }
-  .silent b {
-    color: #8bdbff;
-  }
-  .silent[open] {
-    padding-bottom: 14px;
-  }
-  .quiet-grid {
-    gap: 6px;
-    margin-bottom: 14px;
-  }
-  .quiet-grid button {
-    padding: 12px;
-    border-radius: 8px;
-    background: #ffffff06;
-    text-align: left;
-    justify-content: space-between;
-    min-width: 0;
-  }
-  .quiet-grid span,
-  .quiet-grid small {
-    min-width: 0;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
+  .events { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,450px),1fr)); gap:6px 16px; margin-block:10px; }
+  .browse { display:flex; gap:10px; flex-wrap:wrap; margin:14px 0; }
+  .timing { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,175px),1fr)); gap:8px 20px; color:var(--text-secondary); font-size:13px; }
+  .timing b { float:right; color:var(--text-main); }
+  .coverageLine { flex-wrap:wrap; margin-bottom:12px; }
+  .date-count { margin-top:12px; color:var(--text-secondary); font:500 14px var(--font-ui); }
   .event time {
     text-align: right;
     font-size: 16px;

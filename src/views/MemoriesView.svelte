@@ -1,6 +1,6 @@
 <script lang="ts">
   import CircleCheck from "lucide-svelte/icons/circle-check";
-  import { experimentalMorpheImport, details,profile,interactions } from '$lib/morphe';
+  import { experimentalMorpheImport, details, profile } from '$lib/morphe';
   import { libraries, refreshLibraries, resolveLibrary, inspectLibrary, stage,report,finished } from '$lib/libraryManager';
   import {setting,downloads} from '$lib/morphe';
   import Modal from '$components/Modal.svelte';
@@ -10,7 +10,6 @@
   import People from '$components/memories/People.svelte';
   import SocialDetail from '$components/memories/SocialDetail.svelte';
   import Users from 'lucide-svelte/icons/users';
-  import Toggle from '$components/Toggle.svelte';
   import NavigationState from '$components/NavigationState.svelte';
   import { onMount } from 'svelte';
   import {
@@ -40,7 +39,7 @@
   import AlertTriangle from 'lucide-svelte/icons/triangle-alert';
   import RefreshCw from 'lucide-svelte/icons/refresh-cw';
   import Sparkles from 'lucide-svelte/icons/sparkles';
-  import Loader2 from 'lucide-svelte/icons/loader-circle';
+  import ViewLoading from '$components/ViewLoading.svelte';
   import ArrowRight from 'lucide-svelte/icons/arrow-right';
   import FileCode from 'lucide-svelte/icons/file-code';
   import ChevronDown from 'lucide-svelte/icons/chevron-down';
@@ -184,6 +183,27 @@
 
   $: if ($explorerData && $activeExplorerView === 'map') void loadMapView();
 
+  // Measure after Svelte updates the selected button. ResizeObserver also
+  // handles changes to the labels, window width and loaded fonts.
+  function trackSelection(nav: HTMLElement) {
+    function align() {
+      const selected = nav.querySelector<HTMLElement>('.segment-btn.active');
+      if (!selected || !selected.offsetWidth) return;
+      nav.style.setProperty('--pill-x', selected.offsetLeft + 'px');
+      nav.style.setProperty('--pill-width', selected.offsetWidth + 'px');
+      nav.style.setProperty('--pill-height', selected.offsetHeight + 'px');
+    }
+    const observer = new ResizeObserver(align);
+    observer.observe(nav);
+    const changes = new MutationObserver(align);
+    changes.observe(nav, { subtree: true, attributes: true, attributeFilter: ['class'], childList: true });
+    align();
+    return { destroy() { observer.disconnect(); changes.disconnect(); } };
+  }
+
+  let restoringArchive = !isDemoExplicitlyRequested() && !!$lastScannedArchivePath && !$explorerData;
+  $: opening = restoringArchive || $isLoadingMemories;
+
   onMount(() => {
     if (isDemoExplicitlyRequested()) {
       return;
@@ -195,7 +215,7 @@
       if ($lastScannedArchivePath && !$explorerData && !$isLoadingMemories) {
         await handleLoadArchive($lastScannedArchivePath, false);
       }else if($experimentalMorpheImport)await refreshLibraries().catch(e=>outputError=String(e));
-    })();
+    })().finally(() => { restoringArchive = false; });
     return ()=>{mounted=false};
   });
 
@@ -217,6 +237,24 @@
     } catch (error) {
       memoriesLoadError.set(String(error));
     }
+  }
+  function fitArchiveMenu(menu: HTMLElement) {
+    const anchor = menu.parentElement!;
+    const view = menu.closest('.memories-view-container')!;
+    function fit() {
+      const bottom = Math.min(window.innerHeight, view.getBoundingClientRect().bottom);
+      const space = bottom - anchor.getBoundingClientRect().bottom - 16;
+      menu.style.maxHeight = Math.max(0, Math.min(680, space)) + 'px';
+    }
+    const observer = new ResizeObserver(fit);
+    observer.observe(view);
+    observer.observe(anchor);
+    window.addEventListener('resize', fit);
+    fit();
+    return { destroy() {
+      observer.disconnect();
+      window.removeEventListener('resize', fit);
+    }};
   }
 </script>
 
@@ -280,18 +318,18 @@
     </div>
   {/if}
   <!-- Sticky Top Header & Filter Controls (Remains visible and accessible on scroll) -->
-  <div class="memories-sticky-header">
+  <div class="memories-sticky-header" class:opening>
     {#if $explorerData}
     <div class="view-header-bar">
       <div class="header-left">
         <h1>Memories Explorer</h1>
 
         <!-- Segmented View Tabs -->
-        <nav class="segmented-view-picker" aria-label="Memories views">
+        <nav class="segmented-view-picker" aria-label="Memories views" use:trackSelection>
           <button
             type="button"
             class="segment-btn"
-            class:active={$activeExplorerView === 'grid'}
+            class:active={$activeExplorerView === 'grid'} aria-pressed={$activeExplorerView === 'grid'}
             on:click={() => activeExplorerView.set('grid')}
           >
             <Images size={14} />
@@ -301,7 +339,7 @@
           <button
             type="button"
             class="segment-btn"
-            class:active={$activeExplorerView === 'calendar'}
+            class:active={$activeExplorerView === 'calendar'} aria-pressed={$activeExplorerView === 'calendar'}
             on:click={() => activeExplorerView.set('calendar')}
           >
             <Calendar size={14} />
@@ -310,24 +348,19 @@
           <button
             type="button"
             class="segment-btn"
-            class:active={$activeExplorerView === 'map'}
+            class:active={$activeExplorerView === 'map'} aria-pressed={$activeExplorerView === 'map'}
             on:click={showMap}
           >
             <Map size={14} />
             <span>Map</span>
           </button>
           {#if hasPeople}
-            <button type="button" class="segment-btn" class:active={$activeExplorerView==='people'} on:click={()=>{profile.set('');activeExplorerView.set('people')}}><Users size={14}/> People</button>
+            <button type="button" class="segment-btn" class:active={$activeExplorerView==='people'} aria-pressed={$activeExplorerView==='people'} on:click={()=>{profile.set('');activeExplorerView.set('people')}}><Users size={14}/> People</button>
           {/if}
         </nav>
       </div>
 
       <div class="header-right">
-        {#if $explorerData.enhanced && $experimentalMorpheImport && $activeExplorerView !== 'people'}
-          <div class="interaction-switch">
-            <Toggle label="Interactions" bind:checked={$interactions} accentColor="cyan" />
-          </div>
-        {/if}
         {#if $explorerData && !$isLoadingMemories && $activeExplorerView === 'calendar'}
           <button
             type="button"
@@ -368,7 +401,7 @@
                 aria-label="Close archive menu"
               ></button>
 
-              <div class="archive-dropdown-menu">
+              <div class="archive-dropdown-menu" use:fitArchiveMenu>
                 <div class="archive-dropdown-header">
                   <span class="dropdown-label">{$explorerData.memories.length.toLocaleString()} memories</span>
                   {#if library?.original}
@@ -401,7 +434,7 @@
                 >
                   <FileCode size={14} class="text-amber-400" />
                   <div class="item-text">
-                    <span class="item-title">Open BeReal ZIP Archive…</span>
+                    <span class="item-title">Open BeReal ZIP archive…</span>
                     <span class="item-sub">Pick a new .zip export file</span>
                   </div>
                 </button>
@@ -428,7 +461,7 @@
                 >
                   <RefreshCw size={14} class="text-emerald-400" />
                   <div class="item-text">
-                    <span class="item-title">Reload Current Archive</span>
+                    <span class="item-title">Reload current archive</span>
                     <span class="item-sub">Reopen the saved index and photos</span>
                   </div>
                 </button>
@@ -442,7 +475,7 @@
                 >
                   <X size={14} class="text-rose-400" />
                   <div class="item-text">
-                    <span class="item-title">Close Archive</span>
+                    <span class="item-title">Close archive</span>
                     <span class="item-sub">Return to archive connection view</span>
                   </div>
                 </button>
@@ -469,19 +502,9 @@
       <button type="button" class="btn btn-secondary btn-sm" on:click={() => memoriesLoadError.set(null)}>Dismiss</button>
     </div>
   {/if}
-  {#if $isLoadingMemories}
-    <div class="loading-state-card card">
-      <div class="loading-content-box">
-        <div class="loading-spinner-row" role="status">
-          <Loader2 size={32} class="animate-spin text-sky-400" />
-          <div class="loading-text-group">
-            <h3 class="loading-title">Opening your Memories</h3>
-            <p class="loading-subtitle">Reading and indexing the archive. Large archives can take longer.</p>
-          </div>
-        </div>
-        <button type="button" class="btn btn-secondary btn-sm" on:click={leaveMemoriesLoad}>Leave import</button>
-      </div>
-    </div>
+  {#if opening}
+    <ViewLoading name="Memories" detail="Reading photos and indexing your archive."
+      leave={$isLoadingMemories ? leaveMemoriesLoad : undefined} />
   {:else if !$explorerData}
     <div class="connect-archive-card card">
       <div class="connect-head">
@@ -497,7 +520,7 @@
       </div>
 
       {#if $memoriesLoadError}
-        <div class="error-banner">
+        <div class="error-banner" role="alert">
           <AlertTriangle size={16} class="text-rose-400" />
           <span>{$memoriesLoadError}</span>
         </div>
@@ -506,7 +529,7 @@
       <div class="source-actions">
         <button class="btn btn-accent-sky" on:click={handlePickNewZip}><FileCode size={17}/>Open ZIP</button>
         <button class="btn btn-secondary" on:click={handlePickNewFolder}><FolderOpen size={17}/>Open folder</button>
-        <button class="btn btn-secondary btn-sm" on:click={() => loadDemoExplorer()}><Sparkles size={13}/>Try Demo Archive</button>
+        <button class="btn btn-secondary btn-sm" on:click={() => loadDemoExplorer()}><Sparkles size={13}/>Try demo archive</button>
       </div>
       {#if $memoriesLoadError && selectedPathInput}
         <button class="btn btn-secondary" on:click={() => handleLoadArchive(selectedPathInput)}>Retry import</button>
@@ -556,16 +579,16 @@
 
 <style>
   .source-library{padding:8px;display:grid;gap:5px;font:13px var(--font-ui);min-width:0}
-  .library-title{display:flex;gap:10px;align-items:center;font:600 19px font-outfit;padding:5px}
+  .library-title{display:flex;gap:10px;align-items:center;font:600 19px var(--font-ui);padding:5px}
   .library-title small,.source-open small{color:#a6b4c8;font:12px var(--font-ui)}
   .source-row,.source-open,.remove-copy footer{display:flex;align-items:center;gap:10px}
   .source-row{padding:9px;border-radius:10px;min-width:0}
   .source-open{flex:1;min-width:0;text-align:left;color:#ecf3ff}
   .source-open span{min-width:0;flex:1}
   .source-open b,.source-open small{display:block;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;line-height:1.6}
-  .source-open .source-path{font-size:11px;direction:rtl;text-align:left}
+  .source-open .source-path{font-size: var(--type-caption);direction:rtl;text-align:left}
   .source-row.current,.source-row:hover{background:#86caff12}
-  .opened,.source-open :global(svg){color:#8ad7ff;font-size:11px}
+  .opened,.source-open :global(svg){color:#8ad7ff;font-size: var(--type-caption)}
   .remove-source{padding:8px;color:#b4bac4;border-radius:7px}
   .remove-source:hover{color:#ffa6a6;background:#ff666619}
   .find-source{background:#090b10;color:white;padding:9px 12px;border-radius:9px;border:1px solid #ffffff24}
@@ -579,7 +602,7 @@
     height: 100%;
     width: 100%;
     overflow: hidden;
-    animation: viewFade 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+
   }
 
   .explorer-content-layout {
@@ -614,18 +637,11 @@
     display: flex;
   }
 
-  @keyframes viewFade {
-    from {
-      opacity: 0;
-      transform: translateY(6px);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0);
-    }
+  .explorer-view-stage.is-active, .connect-archive-card {
+    animation: studio-enter var(--transition-normal);
   }
 
-  .memories-sticky-header:empty { display: none; }
+  .memories-sticky-header.opening, .memories-sticky-header:empty { display: none; }
   .memories-sticky-header {
     position: sticky;
     top: -18px;
@@ -655,6 +671,8 @@
 
   /* Segmented Pill Tabs (Memories | Calendar) */
   .segmented-view-picker {
+    position: relative;
+    isolation: isolate;
     display: inline-flex;
     align-items: center;
     background: #101016;
@@ -662,6 +680,21 @@
     border-radius: var(--radius-full);
     padding: 3px;
     gap: 2px;
+  }
+
+  .segmented-view-picker::before {
+    content: '';
+    transform: translateX(var(--pill-x, 0px));
+    width: var(--pill-width, 0px);
+    height: var(--pill-height, 0px);
+    position: absolute;
+    left: 0;
+    z-index: -1;
+    background: white;
+    border-radius: inherit;
+    pointer-events: none;
+    box-shadow: 0 2px 8px #0006;
+    transition: transform var(--transition-normal), width var(--transition-normal);
   }
 
   .segment-btn {
@@ -672,11 +705,11 @@
     background: transparent;
     border: none;
     border-radius: var(--radius-full);
-    font-size: 12.5px;
+    font-size: var(--type-control);
     font-weight: 600;
     color: var(--text-secondary);
     cursor: pointer;
-    transition: all var(--transition-fast);
+    transition: color var(--transition-fast);
   }
 
   .segment-btn:hover {
@@ -684,10 +717,7 @@
   }
 
   .segment-btn.active {
-    background: #ffffff;
-    color: #000000;
-    font-weight: 700;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+    color: #000;
   }
 
   .header-right {
@@ -706,7 +736,6 @@
 
   .header-right > .btn, .archive-info-badge { min-height: 34px; white-space: nowrap; }
   .archive-info-badge.is-active { border-color: var(--border-focus); }
-  .interaction-switch { min-width: 142px; margin-right: 8px; }
   .archive-dropdown-menu > :global(*) { flex-shrink: 0; }
   :global(.chevron-icon) {
     color: var(--text-muted);
@@ -728,7 +757,11 @@
     position: absolute;
     top: calc(100% + 8px);
     right: 0;
-    max-height: min(680px,70vh); overflow-y:auto; width: min(435px, calc(100vw - 2 * var(--workspace-gutter)));
+    max-height: min(680px, 65vh);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+    width: min(435px, calc(100vw - 2 * var(--workspace-gutter)));
     background: #121218;
     border: 1px solid var(--border-medium);
     border-radius: var(--radius-md);
@@ -744,7 +777,6 @@
   @media (max-width: 1120px) {
     .view-header-bar { gap: 8px; }
     .header-right { flex: 1 1 auto; }
-    .interaction-switch { margin-right: auto; }
   }
 
   @media (max-width: 760px) {
@@ -813,12 +845,12 @@
   }
 
   .merge-counts { display:grid; grid-template-columns:repeat(3,1fr); margin:8px 0 4px; background:var(--bg-card); border:1px solid var(--border-medium); border-radius:var(--radius-md); }
-  .merge-counts span { padding:8px 2px; text-align:center; font-size:11px; color:var(--text-secondary); }
+  .merge-counts span { padding:8px 2px; text-align:center; font-size: var(--type-caption); color:var(--text-secondary); }
   .merge-counts b { display:block; font-size:16px; color:var(--text-main); font-variant-numeric:tabular-nums; }
   .dropdown-path b { color:var(--status-info); margin-right:4px; }
-  .archive-dropdown-header small { font-size:12px; line-height:1.5; color:var(--text-secondary); }
+  .archive-dropdown-header small { font-size: var(--type-support); line-height:1.5; color:var(--text-secondary); }
   .dropdown-path {
-    font-size: 11.5px;
+    font-size: var(--type-support);
     font-variant-numeric: tabular-nums;
     color: var(--text-secondary);
     overflow-wrap: anywhere;
@@ -857,13 +889,13 @@
   }
 
   .item-title {
-    font-size: 12.5px;
+    font-size: var(--type-control);
     font-weight: 600;
     color: #ffffff;
   }
 
   .item-sub {
-    font-size: 11px;
+    font-size: var(--type-caption);
     color: var(--text-muted);
   }
 
@@ -915,17 +947,17 @@
     border-radius: var(--radius-lg);
   }
 
-  .target { overflow-wrap:anywhere; font-size:12px }
+  .target { overflow-wrap:anywhere; font-size: var(--type-support) }
   .removed {
     display:flex; align-items:center; gap:12px; padding:12px 16px; border-radius:var(--radius-md);
-    color:#8ce2bc; background:#143329; border:1px solid #8ce2bc40; font-size:13px;
+    color:#8ce2bc; background:#143329; border:1px solid #8ce2bc40; font-size: var(--type-control);
   }
   .removed div { min-width:0; flex:1; overflow-wrap:anywhere; }
-  .removed span { display:block; color:#bbd6cb; margin-top:3px; font-size:12px; }
+  .removed span { display:block; color:#bbd6cb; margin-top:3px; font-size: var(--type-support); }
   .connect-text h2 { font-size:clamp(24px, 3vw, 36px); line-height:1.2 }
   .recent-list .source-row { padding:16px; background:#ffffff05; border:1px solid #ffffff0c }
   .recent-list .source-open b { font-size:16px }
-  .recent-list .source-open small { font-size:13px }
+  .recent-list .source-open small { font-size: var(--type-control) }
   .connect-head {
     display: flex;
     align-items: center;
@@ -959,7 +991,7 @@
     border: 1px solid rgba(244, 63, 94, 0.3);
     border-radius: var(--radius-md);
     color: #fda4af;
-    font-size: 12px;
+    font-size: var(--type-support);
   }
 
   .source-actions { display: flex; gap: 10px; flex-wrap: wrap; }
@@ -967,52 +999,5 @@
   .recent-list:empty { display: none; }
   .dropdown-label { display: block; padding: 10px 10px 4px; }
   .archive-dropdown-item { overflow-wrap: anywhere; flex-shrink: 0; }
-  .archive-dropdown-menu { max-height: 65vh; overflow-y: auto; }
-
-  .loading-state-card {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 80px 20px;
-    background: #111116;
-    border: 1px solid var(--border-medium);
-    border-radius: var(--radius-lg);
-  }
-
-  .loading-content-box {
-    display: flex;
-    flex-direction: column;
-    gap: 18px;
-    width: 100%;
-    max-width: 520px;
-  }
-
-  .loading-spinner-row {
-    display: flex;
-    align-items: center;
-    gap: 16px;
-  }
-
-  .loading-text-group {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    flex: 1;
-  }
-
-  .loading-title {
-    font-size: 16px;
-    font-weight: 700;
-    color: #ffffff;
-    margin: 0;
-  }
-
-  .loading-subtitle {
-    font-size: 12.5px;
-    color: var(--text-secondary);
-    margin: 0;
-  }
-
-
 
 </style>

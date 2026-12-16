@@ -105,7 +105,7 @@ try {
   console.log('PASS nested export, batch export, and native orientation dialog');
 
   await clickText('.segment-btn', 'Map');
-  await page.waitForSelector('.maplibregl-canvas'); await pause();
+  await page.waitForSelector('.panel-tabs button', { visible: true });
   await clickText('.panel-tabs button', 'Places');
   assert(await page.$eval('.panel-tabs button.active', element => element.textContent === 'Places'));
   await back(); assert(await page.$eval('.panel-tabs button.active', element => element.textContent === 'In this area'));
@@ -123,6 +123,10 @@ try {
   console.log('PASS map panels and settings');
 
   await navigate('Recap');
+  // Settle the scroll before opening the menu so history captures the visible trigger.
+  await page.waitForSelector('.custom-font-trigger');
+  await page.$eval('.custom-font-trigger', element => element.scrollIntoView({block: 'center'}));
+  await pause();
   await page.click('.custom-font-trigger'); await pause();
   assert(await exists('.custom-font-menu'));
   await back(); assert(!await exists('.custom-font-menu'));

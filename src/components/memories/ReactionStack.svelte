@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { details, interactions } from '$lib/morphe';
+  import { memoryHeaderSettings } from '$lib/memoriesStore';
+  import { details } from '$lib/morphe';
   import type { ExplorerMemory } from '$lib/types';
   import SocialAvatar from './SocialAvatar.svelte';
   export let memory: ExplorerMemory;
@@ -7,7 +8,7 @@
   $: s = memory.social;
 </script>
 
-{#if s && $interactions}
+{#if s && $memoryHeaderSettings.showInteractions}
   <div class="stack" class:compact>
     {#if s.realmojis.length}
       <button

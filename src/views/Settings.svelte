@@ -1,4 +1,6 @@
 <script lang="ts">
+  import BrowserLink from '$components/BrowserLink.svelte';
+  import MessageSquare from 'lucide-svelte/icons/message-square';
   import { listenWithDeadline } from "$lib/jobCancellation";
   import { onMount } from 'svelte';
   import { readTextFile, writeTextFile } from '@tauri-apps/plugin-fs';
@@ -444,192 +446,185 @@
           <Eye size={18} class="text-sky-400" />
           <h2 class="title-sm">Memories</h2>
         </div>
-        <span class="badge badge-sky tabular-nums text-xs">Feed View</span>
       </div>
 
       <p class="text-secondary text-desc">
-        Customize how location and time information are formatted directly above photos in the Memories viewer, matching authentic BeReal design.
+        Choose what appears above photos and on memory cards.
       </p>
 
       <div class="settings-grid-2col">
-        <!-- Location Display Toggle & Rich Format Selector -->
+        <!-- Show location Toggle & Rich Format Selector -->
         <div class="setting-item-box">
           <Toggle
-            label="Location Display"
-            description="Show reverse-geocoded location directly above photos in the feed"
+            label="Show location"
+            description="Choose how to display place names."
             icon={MapPin}
             accentColor="emerald"
             bind:checked={$memoryHeaderSettings.showLocation}
           />
 
-          {#if $memoryHeaderSettings.showLocation}
-            <div class="format-choice-list">
-              <label class="format-choice-card" class:selected={$memoryHeaderSettings.locationFormat === 'city_country'}>
-                <input type="radio" name="locFormat" value="city_country" bind:group={$memoryHeaderSettings.locationFormat} />
-                <div class="choice-text">
-                  <span class="choice-title">City, Country</span>
-                  <span class="choice-sample">London, England</span>
-                </div>
-              </label>
+          <div class="format-choice-list" inert={!$memoryHeaderSettings.showLocation}>
+            <label class="format-choice-card" class:selected={$memoryHeaderSettings.locationFormat === 'city_country'}>
+              <input type="radio" name="locFormat" value="city_country" bind:group={$memoryHeaderSettings.locationFormat} />
+              <div class="choice-text">
+                <span class="choice-title">City, country</span>
+                <span class="choice-sample">London, England</span>
+              </div>
+            </label>
 
-              <label class="format-choice-card" class:selected={$memoryHeaderSettings.locationFormat === 'suburb_city_country'}>
-                <input type="radio" name="locFormat" value="suburb_city_country" bind:group={$memoryHeaderSettings.locationFormat} />
-                <div class="choice-text">
-                  <span class="choice-title">Area, City, Country</span>
-                  <span class="choice-sample">Soho, London, England</span>
-                </div>
-              </label>
+            <label class="format-choice-card" class:selected={$memoryHeaderSettings.locationFormat === 'suburb_city_country'}>
+              <input type="radio" name="locFormat" value="suburb_city_country" bind:group={$memoryHeaderSettings.locationFormat} />
+              <div class="choice-text">
+                <span class="choice-title">Area, city, country</span>
+                <span class="choice-sample">Soho, London, England</span>
+              </div>
+            </label>
 
-              <label class="format-choice-card" class:selected={$memoryHeaderSettings.locationFormat === 'suburb_city'}>
-                <input type="radio" name="locFormat" value="suburb_city" bind:group={$memoryHeaderSettings.locationFormat} />
-                <div class="choice-text">
-                  <span class="choice-title">Area, City</span>
-                  <span class="choice-sample">Soho, London</span>
-                </div>
-              </label>
+            <label class="format-choice-card" class:selected={$memoryHeaderSettings.locationFormat === 'suburb_city'}>
+              <input type="radio" name="locFormat" value="suburb_city" bind:group={$memoryHeaderSettings.locationFormat} />
+              <div class="choice-text">
+                <span class="choice-title">Area, city</span>
+                <span class="choice-sample">Soho, London</span>
+              </div>
+            </label>
 
-              <label class="format-choice-card" class:selected={$memoryHeaderSettings.locationFormat === 'city_only'}>
-                <input type="radio" name="locFormat" value="city_only" bind:group={$memoryHeaderSettings.locationFormat} />
-                <div class="choice-text">
-                  <span class="choice-title">City Only</span>
-                  <span class="choice-sample">London</span>
-                </div>
-              </label>
+            <label class="format-choice-card" class:selected={$memoryHeaderSettings.locationFormat === 'city_only'}>
+              <input type="radio" name="locFormat" value="city_only" bind:group={$memoryHeaderSettings.locationFormat} />
+              <div class="choice-text">
+                <span class="choice-title">City only</span>
+                <span class="choice-sample">London</span>
+              </div>
+            </label>
 
-              <label class="format-choice-card" class:selected={$memoryHeaderSettings.locationFormat === 'custom'}>
-                <input type="radio" name="locFormat" value="custom" bind:group={$memoryHeaderSettings.locationFormat} />
-                <div class="choice-text">
-                  <span class="choice-title">Custom Location Text</span>
-                  <span class="choice-sample">Display custom text everywhere</span>
-                </div>
-              </label>
+            <label class="format-choice-card" class:selected={$memoryHeaderSettings.locationFormat === 'custom'}>
+              <input type="radio" name="locFormat" value="custom" bind:group={$memoryHeaderSettings.locationFormat} />
+              <div class="choice-text">
+                <span class="choice-title">Custom location text</span>
+                <span class="choice-sample">Display custom text everywhere</span>
+              </div>
+            </label>
 
-              {#if $memoryHeaderSettings.locationFormat === 'custom'}
-                <div class="custom-header-input-wrap">
-                  <input
-                    type="text"
-                    class="input custom-text-field"
-                    placeholder="e.g. {'{suburb}'}, {'{city}'} or {'{city}'}, {'{country}'}"
-                    bind:value={$memoryHeaderSettings.customLocationText}
-                  />
-                  <div class="placeholder-chips-row">
-                    <span class="placeholder-label">Insert:</span>
-                    <button type="button" class="placeholder-chip" on:click={() => ($memoryHeaderSettings.customLocationText = ($memoryHeaderSettings.customLocationText || '') + '{suburb}')}>{'{suburb}'}</button>
-                    <button type="button" class="placeholder-chip" on:click={() => ($memoryHeaderSettings.customLocationText = ($memoryHeaderSettings.customLocationText || '') + '{city}')}>{'{city}'}</button>
-                    <button type="button" class="placeholder-chip" on:click={() => ($memoryHeaderSettings.customLocationText = ($memoryHeaderSettings.customLocationText || '') + '{country}')}>{'{country}'}</button>
-                    <button type="button" class="placeholder-chip" on:click={() => ($memoryHeaderSettings.customLocationText = ($memoryHeaderSettings.customLocationText || '') + '{location}')}>{'{location}'}</button>
-                    <button type="button" class="placeholder-chip" on:click={() => ($memoryHeaderSettings.customLocationText = ($memoryHeaderSettings.customLocationText || '') + '{lat}')}>{'{lat}'}</button>
-                    <button type="button" class="placeholder-chip" on:click={() => ($memoryHeaderSettings.customLocationText = ($memoryHeaderSettings.customLocationText || '') + '{lng}')}>{'{lng}'}</button>
-                  </div>
+            {#if $memoryHeaderSettings.locationFormat === 'custom'}
+              <div class="custom-header-input-wrap">
+                <input
+                  type="text"
+                  class="input custom-text-field"
+                  aria-label="Custom location text"
+                  placeholder="e.g. {'{suburb}'}, {'{city}'} or {'{city}'}, {'{country}'}"
+                  bind:value={$memoryHeaderSettings.customLocationText}
+                />
+                <div class="placeholder-chips-row">
+                  <span class="placeholder-label">Insert:</span>
+                  <button type="button" class="placeholder-chip" on:click={() => ($memoryHeaderSettings.customLocationText = ($memoryHeaderSettings.customLocationText || '') + '{suburb}')}>{'{suburb}'}</button>
+                  <button type="button" class="placeholder-chip" on:click={() => ($memoryHeaderSettings.customLocationText = ($memoryHeaderSettings.customLocationText || '') + '{city}')}>{'{city}'}</button>
+                  <button type="button" class="placeholder-chip" on:click={() => ($memoryHeaderSettings.customLocationText = ($memoryHeaderSettings.customLocationText || '') + '{country}')}>{'{country}'}</button>
+                  <button type="button" class="placeholder-chip" on:click={() => ($memoryHeaderSettings.customLocationText = ($memoryHeaderSettings.customLocationText || '') + '{location}')}>{'{location}'}</button>
+                  <button type="button" class="placeholder-chip" on:click={() => ($memoryHeaderSettings.customLocationText = ($memoryHeaderSettings.customLocationText || '') + '{lat}')}>{'{lat}'}</button>
+                  <button type="button" class="placeholder-chip" on:click={() => ($memoryHeaderSettings.customLocationText = ($memoryHeaderSettings.customLocationText || '') + '{lng}')}>{'{lng}'}</button>
                 </div>
-              {/if}
-            </div>
-          {/if}
+              </div>
+            {/if}
+          </div>
         </div>
 
         <!-- Time & Late Tag Toggle & Rich Format Selector -->
         <div class="setting-item-box">
           <Toggle
-            label="Time / Date Subtitle"
-            description="Show timestamp, progressive date, or late duration next to location"
+            label="Show date and time"
+            description="Choose a format for the subtitle."
             icon={Clock}
             accentColor="yellow"
             bind:checked={$memoryHeaderSettings.showTimeTag}
           />
 
-          {#if $memoryHeaderSettings.showTimeTag}
-            <div class="format-choice-list">
-              <label class="format-choice-card" class:selected={$memoryHeaderSettings.timeTagFormat === 'late_duration'}>
-                <input type="radio" name="timeFormat" value="late_duration" bind:group={$memoryHeaderSettings.timeTagFormat} />
-                <div class="choice-text">
-                  <span class="choice-title">Smart Progressive (Recommended)</span>
-                  <span class="choice-sample">26 Aug • 14:20 (or full date for past years)</span>
-                </div>
-              </label>
+          <div class="format-choice-list" inert={!$memoryHeaderSettings.showTimeTag}>
+            <label class="format-choice-card" class:selected={$memoryHeaderSettings.timeTagFormat === 'late_duration'}>
+              <input type="radio" name="timeFormat" value="late_duration" bind:group={$memoryHeaderSettings.timeTagFormat} />
+              <div class="choice-text">
+                <span class="choice-title">Automatic (recommended)</span>
+                <span class="choice-sample">26 Aug • 14:20 (or full date for past years)</span>
+              </div>
+            </label>
 
-              <label class="format-choice-card" class:selected={$memoryHeaderSettings.timeTagFormat === 'datetime'}>
-                <input type="radio" name="timeFormat" value="datetime" bind:group={$memoryHeaderSettings.timeTagFormat} />
-                <div class="choice-text">
-                  <span class="choice-title">Date &amp; Time</span>
-                  <span class="choice-sample">26 Aug • 14:20</span>
-                </div>
-              </label>
+            <label class="format-choice-card" class:selected={$memoryHeaderSettings.timeTagFormat === 'datetime'}>
+              <input type="radio" name="timeFormat" value="datetime" bind:group={$memoryHeaderSettings.timeTagFormat} />
+              <div class="choice-text">
+                <span class="choice-title">Date and time</span>
+                <span class="choice-sample">26 Aug • 14:20</span>
+              </div>
+            </label>
 
-              <label class="format-choice-card" class:selected={$memoryHeaderSettings.timeTagFormat === 'date_only'}>
-                <input type="radio" name="timeFormat" value="date_only" bind:group={$memoryHeaderSettings.timeTagFormat} />
-                <div class="choice-text">
-                  <span class="choice-title">Date Only</span>
-                  <span class="choice-sample">26 Aug (or 26 Aug 2024)</span>
-                </div>
-              </label>
+            <label class="format-choice-card" class:selected={$memoryHeaderSettings.timeTagFormat === 'date_only'}>
+              <input type="radio" name="timeFormat" value="date_only" bind:group={$memoryHeaderSettings.timeTagFormat} />
+              <div class="choice-text">
+                <span class="choice-title">Date only</span>
+                <span class="choice-sample">26 Aug (or 26 Aug 2024)</span>
+              </div>
+            </label>
 
-              <label class="format-choice-card" class:selected={$memoryHeaderSettings.timeTagFormat === 'time_only'}>
-                <input type="radio" name="timeFormat" value="time_only" bind:group={$memoryHeaderSettings.timeTagFormat} />
-                <div class="choice-text">
-                  <span class="choice-title">Time Only</span>
-                  <span class="choice-sample">14:20</span>
-                </div>
-              </label>
+            <label class="format-choice-card" class:selected={$memoryHeaderSettings.timeTagFormat === 'time_only'}>
+              <input type="radio" name="timeFormat" value="time_only" bind:group={$memoryHeaderSettings.timeTagFormat} />
+              <div class="choice-text">
+                <span class="choice-title">Time only</span>
+                <span class="choice-sample">14:20</span>
+              </div>
+            </label>
 
-              <label class="format-choice-card" class:selected={$memoryHeaderSettings.timeTagFormat === 'custom'}>
-                <input type="radio" name="timeFormat" value="custom" bind:group={$memoryHeaderSettings.timeTagFormat} />
-                <div class="choice-text">
-                  <span class="choice-title">Custom Subtitle Text</span>
-                  <span class="choice-sample">Use placeholders like {'{late}'} • {'{date}'}</span>
-                </div>
-              </label>
+            <label class="format-choice-card" class:selected={$memoryHeaderSettings.timeTagFormat === 'custom'}>
+              <input type="radio" name="timeFormat" value="custom" bind:group={$memoryHeaderSettings.timeTagFormat} />
+              <div class="choice-text">
+                <span class="choice-title">Custom subtitle text</span>
+                <span class="choice-sample">Use placeholders like {'{late}'} • {'{date}'}</span>
+              </div>
+            </label>
 
-              {#if $memoryHeaderSettings.timeTagFormat === 'custom'}
-                <div class="custom-header-input-wrap">
-                  <input
-                    type="text"
-                    class="input custom-text-field"
-                    placeholder="e.g. {'{late}'} • {'{date}'} or {'{time}'} • {'{date}'}"
-                    bind:value={$memoryHeaderSettings.customTimeTagText}
-                  />
-                  <div class="placeholder-chips-row">
-                    <span class="placeholder-label">Insert:</span>
-                    <button type="button" class="placeholder-chip" on:click={() => ($memoryHeaderSettings.customTimeTagText = ($memoryHeaderSettings.customTimeTagText || '') + '{date}')}>{'{date}'}</button>
-                    <button type="button" class="placeholder-chip" on:click={() => ($memoryHeaderSettings.customTimeTagText = ($memoryHeaderSettings.customTimeTagText || '') + '{time}')}>{'{time}'}</button>
-                    <button type="button" class="placeholder-chip" on:click={() => ($memoryHeaderSettings.customTimeTagText = ($memoryHeaderSettings.customTimeTagText || '') + '{late}')}>{'{late}'}</button>
-                    <button type="button" class="placeholder-chip" on:click={() => ($memoryHeaderSettings.customTimeTagText = ($memoryHeaderSettings.customTimeTagText || '') + '{late_exact}')}>{'{late_exact}'}</button>
-                    <button type="button" class="placeholder-chip" on:click={() => ($memoryHeaderSettings.customTimeTagText = ($memoryHeaderSettings.customTimeTagText || '') + '{full_date}')}>{'{full_date}'}</button>
-                    <button type="button" class="placeholder-chip" on:click={() => ($memoryHeaderSettings.customTimeTagText = ($memoryHeaderSettings.customTimeTagText || '') + '{year}')}>{'{year}'}</button>
-                  </div>
+            {#if $memoryHeaderSettings.timeTagFormat === 'custom'}
+              <div class="custom-header-input-wrap">
+                <input
+                  type="text"
+                  class="input custom-text-field"
+                  aria-label="Custom subtitle text"
+                  placeholder="e.g. {'{late}'} • {'{date}'} or {'{time}'} • {'{date}'}"
+                  bind:value={$memoryHeaderSettings.customTimeTagText}
+                />
+                <div class="placeholder-chips-row">
+                  <span class="placeholder-label">Insert:</span>
+                  <button type="button" class="placeholder-chip" on:click={() => ($memoryHeaderSettings.customTimeTagText = ($memoryHeaderSettings.customTimeTagText || '') + '{date}')}>{'{date}'}</button>
+                  <button type="button" class="placeholder-chip" on:click={() => ($memoryHeaderSettings.customTimeTagText = ($memoryHeaderSettings.customTimeTagText || '') + '{time}')}>{'{time}'}</button>
+                  <button type="button" class="placeholder-chip" on:click={() => ($memoryHeaderSettings.customTimeTagText = ($memoryHeaderSettings.customTimeTagText || '') + '{late}')}>{'{late}'}</button>
+                  <button type="button" class="placeholder-chip" on:click={() => ($memoryHeaderSettings.customTimeTagText = ($memoryHeaderSettings.customTimeTagText || '') + '{late_exact}')}>{'{late_exact}'}</button>
+                  <button type="button" class="placeholder-chip" on:click={() => ($memoryHeaderSettings.customTimeTagText = ($memoryHeaderSettings.customTimeTagText || '') + '{full_date}')}>{'{full_date}'}</button>
+                  <button type="button" class="placeholder-chip" on:click={() => ($memoryHeaderSettings.customTimeTagText = ($memoryHeaderSettings.customTimeTagText || '') + '{year}')}>{'{year}'}</button>
                 </div>
-              {/if}
-            </div>
-          {/if}
+              </div>
+            {/if}
+          </div>
         </div>
       </div>
 
-      <!-- Additional Late Tag & Pill Visibility Toggles -->
-      <div class="setting-item-box" style="margin-top: 16px;">
-        <h3 class="title-xs" style="margin-bottom: 10px; color: var(--text-main); font-weight: 600;">Late Submission Indicators</h3>
-        <div style="display: flex; flex-direction: column; gap: 10px;">
-          <Toggle
-            label="Append Late Duration in Post Header"
-            description="Display how late you were next to the timestamp (e.g. • 45m late) matching standard theme text"
-            icon={Clock}
-            accentColor="yellow"
-            bind:checked={$memoryHeaderSettings.showLateAddition}
-          />
-          <Toggle
-            label="Show Late Pills on Memories Grid"
-            description="Display the late duration badge on memory thumbnail cards in the grid view"
-            icon={Images}
-            accentColor="yellow"
-            bind:checked={$memoryHeaderSettings.showLatePillsInGrid}
-          />
-          <Toggle
-            label="Show Late Pills in Calendar View"
-            description="Display the late submission pill directly inside calendar day cells"
-            icon={Calendar}
-            accentColor="yellow"
-            bind:checked={$memoryHeaderSettings.showLatePillsInCalendar}
-          />
+      <section class="memory-indicators" aria-labelledby="memory-details-title">
+        <h3 class="title-sm" id="memory-details-title">Memory details</h3>
+        <div class="settings-grid-2col">
+          <div class="setting-item-box indicator-group">
+            <h4>Activity and retakes</h4>
+            <Toggle label="Interactions" description="Reactions and comments on memory cards"
+              icon={MessageSquare} accentColor="cyan" bind:checked={$memoryHeaderSettings.showInteractions} />
+            <Toggle label="Retakes in memory details" description="Show the count when a photo was retaken"
+              icon={RotateCcw} accentColor="cyan" bind:checked={$memoryHeaderSettings.showRetakesInDetails} />
+            <Toggle label="Retakes in the calendar" description="Day cards and previews"
+              icon={Calendar} accentColor="cyan" bind:checked={$memoryHeaderSettings.showRetakesInCalendar} />
+          </div>
+          <div class="setting-item-box indicator-group">
+            <h4>Late posts</h4>
+            <Toggle label="Late time in the header" description="Next to the capture time"
+              icon={Clock} accentColor="yellow" bind:checked={$memoryHeaderSettings.showLateAddition} />
+            <Toggle label="Late badges in the grid" description="On individual memory cards"
+              icon={Images} accentColor="yellow" bind:checked={$memoryHeaderSettings.showLatePillsInGrid} />
+            <Toggle label="Late badges in the calendar" description="On each day’s cover photo"
+              icon={Calendar} accentColor="yellow" bind:checked={$memoryHeaderSettings.showLatePillsInCalendar} />
+          </div>
         </div>
-      </div>
+      </section>
 
       <!-- Live Header Preview -->
       <div class="header-live-preview-box">
@@ -697,14 +692,14 @@
         <!-- Column 1: Autoplay Sound Mode -->
         <div class="setting-item-box">
           <Toggle
-            label="Autoplay on Hover"
+            label="Autoplay on hover"
             description="Play video previews when you hover over a memory tile"
             accentColor="cyan"
             bind:checked={$globalAudioSettings.autoplayOnHover}
           />
 
           <Toggle
-            label="Mute Video Autoplay"
+            label="Mute autoplay"
             description="Start BeReal videos and behind-the-scenes clips muted"
             icon={VolumeIcon}
             accentColor="cyan"
@@ -721,7 +716,7 @@
                 on:change={() => ($globalAudioSettings.defaultMuted = true)}
               />
               <div class="choice-text">
-                <span class="choice-title">Start Muted (Recommended)</span>
+                <span class="choice-title">Start muted (recommended)</span>
                 <span class="choice-sample">Use the playback controls to unmute</span>
               </div>
             </label>
@@ -735,7 +730,7 @@
                 on:change={() => ($globalAudioSettings.defaultMuted = false)}
               />
               <div class="choice-text">
-                <span class="choice-title">Start with Sound</span>
+                <span class="choice-title">Start with sound</span>
                 <span class="choice-sample">Play audio at the default volume</span>
               </div>
             </label>
@@ -746,7 +741,7 @@
         <div class="setting-item-box volume-fader-box">
           <div class="volume-card-header">
             <div class="volume-title-group">
-              <span class="volume-title">Master Playback Volume</span>
+              <span class="volume-title">Master playback volume</span>
               <span class="volume-subtitle">Adjust output gain for all video files &amp; BTS audio</span>
             </div>
             <span class="volume-level-badge tabular-nums">
@@ -777,7 +772,7 @@
                 on:click={() => ($globalAudioSettings.volume = 1.0)}
               >
                 <span>100%</span>
-                <span class="level-desc">Max Volume</span>
+                <span class="level-desc">Maximum volume</span>
               </button>
 
               <button
@@ -840,7 +835,7 @@
             title="Copy full hardware, encoder, and dependency info to clipboard"
           >
             <Copy size={13} />
-            <span>Copy Diagnostics</span>
+            <span>Copy diagnostics</span>
           </button>
           <button
             type="button"
@@ -849,7 +844,7 @@
             title="Clear cached thumbnails & geocoded index"
           >
             <Trash2 size={13} />
-            <span>Clear Cache</span>
+            <span>Clear cache</span>
           </button>
         </div>
       </div>
@@ -867,13 +862,13 @@
 
         <div class="dep-info">
           <div class="dep-name">
-            <strong>FFmpeg Video Engine</strong>
+            <strong>FFmpeg video engine</strong>
             {#if $ffmpegInfo.checking && !$ffmpegInfo.checked}
               <span class="badge badge-info">Detecting...</span>
             {:else if $ffmpegInfo.path}
               <span class="badge badge-success">Detected</span>
             {:else}
-              <span class="badge badge-warning">Not Detected on PATH</span>
+              <span class="badge badge-warning">Not found on PATH</span>
             {/if}
           </div>
           <p class="dep-path text-secondary">
@@ -899,13 +894,13 @@
 
         <div class="dep-info">
           <div class="dep-name">
-            <strong>ExifTool Metadata Sidecar</strong>
+            <strong>ExifTool metadata sidecar</strong>
             {#if checkingExiftool}
               <span class="badge badge-info">Detecting...</span>
             {:else if $exiftoolStore.path}
               <span class="badge badge-success">Detected</span>
             {:else}
-              <span class="badge badge-warning">Fallback to Native Rust EXIF</span>
+              <span class="badge badge-warning">Using built-in EXIF support</span>
             {/if}
           </div>
           <p class="dep-path text-secondary">
@@ -932,11 +927,11 @@
 
         <div class="dep-info">
           <div class="dep-name">
-            <strong>Hardware Acceleration &amp; Parallelism</strong>
+            <strong>Hardware acceleration and parallelism</strong>
             {#if !$hwInfoStore}
               <span class="badge badge-info">Detecting...</span>
             {:else if $hwInfoStore.isGpuAccelerated}
-              <span class="badge badge-success">GPU Accelerated</span>
+              <span class="badge badge-success">GPU accelerated</span>
             {:else}
               <span class="badge badge-info">Multi-Core CPU ({$hwInfoStore.cpuCores} Threads)</span>
             {/if}
@@ -978,9 +973,9 @@
 
             <div class="geodb-setting-info">
               <div class="geodb-setting-title-row">
-                <span class="font-bold text-white text-sm">Ultra Detailed Database (GeoNames)</span>
+                <span class="font-bold text-white text-sm">Detailed location data (GeoNames)</span>
                 {#if $offlineGeoDbStatus?.isInstalled}
-                  <span class="badge badge-success tabular-nums text-xs">Installed &amp; Active</span>
+                  <span class="badge badge-success tabular-nums text-xs">Installed and active</span>
                 {:else}
                   <span class="badge badge-yellow tabular-nums text-xs">~12.5 MB</span>
                 {/if}
@@ -1038,7 +1033,7 @@
           <div class="geo-download-head">
             <div class="geo-download-title-row">
               <Loader2 size={16} class="animate-spin text-amber-400" />
-              <span class="font-bold text-white text-sm">Downloading Ultra Detailed Geocoding Dataset...</span>
+              <span class="font-bold text-white text-sm">Downloading location data…</span>
             </div>
             <span class="badge badge-yellow tabular-nums text-xs">
               {$downloadGeoDbProgress ? `${$downloadGeoDbProgress.percentage.toFixed(2)}%` : 'Streaming...'}
@@ -1061,7 +1056,7 @@
         <TimezonePicker
           bind:value={$toolkitConfig.fallbackTimezone}
           {timezones}
-          label="Default Capture Timezone (Missing GPS)"
+          label="Default time zone without GPS"
           description="Accurately attributes local capture time & Daylight Saving Time (e.g. BST vs GMT, EDT vs EST) for memories without embedded GPS metadata."
           variant="card"
         />
@@ -1097,10 +1092,20 @@
 
     <div class="card section-card" hidden={activeSection !== 'experimental'}>
       <h2 class="title-sm">Experimental features</h2>
-      <p class="text-secondary text-sm">These features are in development and may change.</p>
-      <Toggle label="Morphe backup support" badge="Experimental" checked={$experimentalMorpheImport} disabled={savingExperimental}
-        onChange={changeExperimental} description="Open an unofficial backup or add JSON sidecars to an existing archive in Memories. Images of other people require a separate download." />
-      <p class="text-secondary text-sm">Turning this off keeps the local index and downloaded images. Your original files stay in place.</p>
+      <p class="text-secondary text-sm">Experimental imports may miss posts or details when the backup format changes. Keep a copy of your original files.</p>
+      <Toggle label="Morphe backup support" checked={$experimentalMorpheImport} disabled={savingExperimental}
+        onChange={changeExperimental} description="Open a Morphe backup in Memories or add comments and RealMojis to an existing BeReal archive. Profile and reaction photos download separately." />
+      <section class="setting-item-box backup-guide">
+        <h3 class="title-sm">Create a Morphe backup</h3>
+        <p>Creating a backup requires Android. You can use an Android phone or an Android emulator on your computer.</p>
+        <ol>
+          <li>Download <BrowserLink label="Morphe Manager" href="https://github.com/MorpheApp/morphe-manager/releases" /> and the <BrowserLink label="HX Reborn patches" href="https://github.com/hxreborn/morphe-patches/releases" />. In Morphe Manager, apply the patches to BeReal and install the patched app.</li>
+          <li>Open the patched BeReal app and go to <strong>Settings → HX Reborn patches → Backup</strong>. Select <strong>Backup Memories</strong> and wait for it to finish.</li>
+          <li>Copy all JSON files and photos from <strong>Downloads/BeReal</strong> and <strong>Pictures/BeReal</strong> into one folder on your computer. Keep the original file names.</li>
+          <li>Enable Morphe backup support above. In <strong>Memories</strong>, open the folder or choose <strong>Link Morphe metadata</strong> from an existing archive.</li>
+        </ol>
+      </section>
+      <p class="text-secondary text-sm">Turning support off leaves the local index and downloaded images on this device. Removing them keeps your original files intact.</p>
       {#if removing}
         <p>Remove all experimental indexes and downloaded images from this device?</p>
         <button class="btn btn-secondary" on:click={()=>removing=false}>Cancel</button>
@@ -1148,7 +1153,7 @@
         <div class="settings-grid-2col">
           <div class="setting-item-box">
             <Toggle
-              label="Memory Timing &amp; Metadata Inspector"
+              label="Memory timing and metadata inspector"
               description="Display interactive badges on memory cards with live BeReal moment alerts, timing offsets, and JSON inspector tooltips"
               icon={Bug}
               accentColor="cyan"
@@ -1207,7 +1212,7 @@
   }
 
   .view-header h1 {
-    font-size: clamp(32px, 4vw, 56px);
+    font-size: var(--type-page);
     line-height: 1;
     letter-spacing: -0.04em;
   }
@@ -1246,7 +1251,7 @@
   .settings-nav button:hover { background: var(--bg-card-hover); }
   .settings-nav button[aria-pressed="true"] { background: #f4e762; color: #211f10; }
   .section-card[hidden] { display: none; }
-  .section-card h2 { font-size: clamp(20px, 2vw, 27px); }
+  .section-card h2 { font-size: var(--type-section); }
 
   @media (max-width: 920px) {
     .settings-workspace { grid-template-columns: minmax(0, 1fr); }
@@ -1261,7 +1266,7 @@
   }
 
   .subtitle {
-    font-size: 13.5px;
+    font-size: var(--type-control);
   }
 
   .status-banner {
@@ -1270,7 +1275,7 @@
     gap: 8px;
     padding: 10px 14px;
     border-radius: var(--radius-md);
-    font-size: 12.5px;
+    font-size: var(--type-control);
     font-weight: 500;
   }
 
@@ -1358,17 +1363,17 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    font-size: 13px;
+    font-size: var(--type-control);
   }
 
   .dep-path {
-    font-size: 12px;
+    font-size: var(--type-support);
     font-variant-numeric: tabular-nums;
     word-break: break-all;
   }
 
   .text-desc {
-    font-size: 13px;
+    font-size: var(--type-control);
     line-height: 1.5;
   }
 
@@ -1506,11 +1511,27 @@
     padding: 14px;
   }
 
+  .memory-indicators { margin-top: 16px; }
+  .memory-indicators h3 { margin-bottom: 12px; }
+  .indicator-group h4 { font-size: 14px; font-weight: 650; }
+  .indicator-group :global(.toggle-container) { border-top: 1px solid var(--border-subtle); padding-top: 12px; }
+  .backup-guide { color: var(--text-secondary); font-size: 14px; line-height: 1.6; }
+  .backup-guide h3, .backup-guide strong { color: var(--text-main); }
+  .backup-guide ol { display: grid; gap: 10px; margin: 0; padding-left: 22px; list-style: decimal; }
+  .backup-guide li { padding-left: 6px; }
+  .backup-guide li::marker { color: var(--accent-yellow); font-weight: 650; }
+
   .format-choice-list {
     display: flex;
     flex-direction: column;
     gap: 6px;
     margin-top: 4px;
+  }
+
+  .format-choice-list[inert] { opacity: 0.48; }
+  .format-choice-card:focus-within {
+    outline: 2px solid var(--accent-yellow);
+    outline-offset: 2px;
   }
 
   .format-choice-card {
@@ -1523,7 +1544,7 @@
     border: 1.5px solid var(--border-subtle);
     border-radius: var(--radius-sm);
     cursor: pointer;
-    transition: all 0.15s ease;
+    transition: background-color var(--transition-fast), border-color var(--transition-fast);
   }
 
   .format-choice-card input {
@@ -1548,13 +1569,13 @@
   }
 
   .choice-title {
-    font-size: 12px;
+    font-size: var(--type-support);
     font-weight: 700;
     color: #ffffff;
   }
 
   .choice-sample {
-    font-size: 11px;
+    font-size: var(--type-caption);
     color: var(--text-secondary);
     font-variant-numeric: tabular-nums;
   }
@@ -1567,7 +1588,7 @@
   .custom-text-field {
     width: 100%;
     padding: 6px 10px;
-    font-size: 12px;
+    font-size: var(--type-support);
     background: #14141d;
     border: 1px solid rgba(56, 189, 248, 0.4);
     border-radius: var(--radius-sm);
@@ -1589,7 +1610,7 @@
   }
 
   .placeholder-label {
-    font-size: 10.5px;
+    font-size: var(--type-caption);
     font-weight: 600;
     color: var(--text-muted);
   }
@@ -1600,7 +1621,7 @@
     border: 1px solid rgba(56, 189, 248, 0.25);
     border-radius: 4px;
     font-variant-numeric: tabular-nums;
-    font-size: 10.5px;
+    font-size: var(--type-caption);
     color: #38bdf8;
     cursor: pointer;
     transition: all var(--transition-fast);
@@ -1670,7 +1691,7 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    font-size: 12.5px;
+    font-size: var(--type-control);
     color: #a1a1aa;
     font-weight: 500;
   }
@@ -1715,18 +1736,18 @@
   }
 
   .volume-title {
-    font-size: 13.5px;
+    font-size: var(--type-control);
     font-weight: 700;
     color: #ffffff;
   }
 
   .volume-subtitle {
-    font-size: 11.5px;
+    font-size: var(--type-support);
     color: var(--text-secondary);
   }
 
   .volume-level-badge {
-    font-size: 13px;
+    font-size: var(--type-control);
     font-weight: 800;
     color: #38bdf8;
     background: rgba(56, 189, 248, 0.12);
@@ -1815,7 +1836,7 @@
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-sm);
     color: var(--text-secondary);
-    font-size: 11.5px;
+    font-size: var(--type-support);
     font-weight: 600;
     cursor: pointer;
     transition: all var(--transition-fast);
@@ -1835,7 +1856,7 @@
   }
 
   .fader-level-btn .level-desc {
-    font-size: 10.5px;
+    font-size: var(--type-caption);
     font-weight: 400;
     color: var(--text-muted);
   }

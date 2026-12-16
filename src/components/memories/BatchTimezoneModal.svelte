@@ -66,7 +66,7 @@
           <Globe size={18} class="text-amber-400" />
         </div>
         <div class="header-titles">
-          <h2 class="modal-title">Set Capture Timezone</h2>
+          <h2 class="modal-title">Set capture time zone</h2>
           <p class="modal-subtitle">
             {count} selected {count === 1 ? 'photo needs' : 'photos need'} a fallback time zone.
             {#if gpsCount > 0}

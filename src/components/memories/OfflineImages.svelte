@@ -200,7 +200,7 @@
       {#if d.limited || d.retries}<p>{d.limited} rate limit responses · {d.retries} automatic retries</p>{/if}
       {#if d.failures.length}
         <details bind:open={reviewing}>
-          <summary>Review {d.failures.length} unavailable or failed images</summary>
+          <summary class="studio-disclosure">Review {d.failures.length} unavailable or failed images</summary>
           <div class="issues">
             {#each d.failures as f}
               <div>

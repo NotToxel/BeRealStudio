@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { DEFAULT_IMAGE_QUALITY } from '$lib/exportDefaults';
   import { viewerLayout } from '$lib/viewerLayout';
   import { getSystemTimezone } from '$lib/timezones';
   import NavigationState from '$components/NavigationState.svelte';
@@ -180,7 +181,7 @@
         outputPath: savePath,
         exportType,
         format: 'Jpeg',
-        quality: 95,
+        quality: DEFAULT_IMAGE_QUALITY,
         embedExif: true,
         takenAt: memory.takenAt,
         fallbackTimezone: memory.timezoneOverride,
@@ -313,23 +314,23 @@
           {#if memory.secondaryPath}
             <button type="button" class="menu-item" on:click={() => handleExport('combined_sidebyside')}>
               <SlidersHorizontal size={14} />
-              <span>Save Side-by-Side</span>
+              <span>Save side by side</span>
             </button>
             <button type="button" class="menu-item" on:click={() => handleExport('primary_only')}>
               <Camera size={14} />
-              <span>Save Main Camera</span>
+              <span>Save main camera</span>
             </button>
 
             <button type="button" class="menu-item" on:click={() => handleExport('secondary_only')}>
               <User size={14} />
-              <span>Save Selfie Camera</span>
+              <span>Save selfie camera</span>
             </button>
           {/if}
 
           {#if memory.btsPath}
             <button type="button" class="menu-item" on:click={() => handleExport('bts_only')}>
               <Film size={14} />
-              <span>Save BTS Video (.mp4)</span>
+              <span>Save BTS video (.mp4)</span>
             </button>
             <button type="button" class="menu-item" on:click={() => handleExport('motion_photo')}>
               <Sparkles size={14} />
@@ -533,13 +534,13 @@
     padding: 6px;
     outline: none;
   }
-  .capture { padding: 5px 8px; font-size: 12px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+  .capture { padding: 5px 8px; font-size: var(--type-support); color: var(--text-secondary); font-variant-numeric: tabular-nums; }
   .capture div { display: flex; align-items: center; justify-content: space-between; gap: 8px; line-height: 1.65; }
   .capture strong { font-size: 14px; margin-bottom: 2px; }
   .capture strong, .capture time { color: var(--text-main); font-weight: 600; }
-  .capture .zone { font-size: 11px; color: var(--text-muted); overflow-wrap: anywhere; }
+  .capture .zone { font-size: var(--type-caption); color: var(--text-muted); overflow-wrap: anywhere; }
   .zone span:last-child { white-space: nowrap; }
-  .state { color: var(--status-success); font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: var(--radius-full); background: color-mix(in srgb, currentColor 11%, transparent); }
+  .state { color: var(--status-success); font-size: var(--type-caption); font-weight: 600; padding: 1px 7px; border-radius: var(--radius-full); background: color-mix(in srgb, currentColor 11%, transparent); }
   .late { color: var(--status-warning); }
   .extra { color: var(--status-info); }
   .menu-divider { border-top: 1px solid var(--border-subtle); margin: 4px; }
@@ -560,7 +561,7 @@
     gap: 6px;
     align-items: center;
     padding: 4px 6px;
-    font-size: 11px;
+    font-size: var(--type-caption);
     font-weight: 600;
     color: var(--text-secondary);
   }
@@ -569,7 +570,7 @@
     align-items: center;
     gap: 9px;
     padding: 6px 8px;
-    font-size: 12px;
+    font-size: var(--type-support);
     font-weight: 500;
     min-height: 30px;
     border-radius: var(--radius-sm);
@@ -595,7 +596,7 @@
     gap: 4px;
     padding: 4px 2px;
     min-height: 27px;
-    font-size: 11px;
+    font-size: var(--type-caption);
     background: var(--bg-card-hover);
     border: 1px solid var(--border-medium);
   }
@@ -630,13 +631,13 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    font-size: 11.5px;
+    font-size: var(--type-support);
     font-weight: 700;
     color: #34d399;
   }
 
   .toast-preview-snippet {
-    font-size: 10.5px;
+    font-size: var(--type-caption);
     font-variant-numeric: tabular-nums;
     color: #cbd5e1;
     background: rgba(0, 0, 0, 0.45);

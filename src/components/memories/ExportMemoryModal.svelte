@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { DEFAULT_IMAGE_QUALITY } from '$lib/exportDefaults';
   import {
     exportModalState,
     closeExportModal,
@@ -58,9 +59,11 @@
   let selectedFormat: 'Jpeg' | 'Png' | 'WebP' = 'Jpeg';
   let selectedCorner: PipCorner = 'top-left';
   let frameOverride: PhotoEdits['frame'] | null = null;
+  import ChevronDown from 'lucide-svelte/icons/chevron-down';
+  let rotationOpen = false;
   let primaryRotationOffset = 0;
   let secondaryRotationOffset = 0;
-  let imageQuality: number = 95;
+  let imageQuality: number = DEFAULT_IMAGE_QUALITY;
   let embedExif = true;
   let embedGps = true;
   let fallbackTimezone = getSystemTimezone();
@@ -104,6 +107,7 @@
     exportSuccess = false;
     isExporting = false;
     frameOverride = null;
+    rotationOpen = false;
     primaryRotationOffset = 0;
     secondaryRotationOffset = 0;
     fallbackTimezone = getSystemTimezone();
@@ -127,7 +131,7 @@
     } else {
       selectedType = $photoExportPreferences.exportType || 'combined_pip';
       selectedFormat = $photoExportPreferences.format || 'Jpeg';
-      imageQuality = $photoExportPreferences.quality || 95;
+      imageQuality = $photoExportPreferences.quality || DEFAULT_IMAGE_QUALITY;
       embedExif = $photoExportPreferences.embedExif ?? true;
       embedGps = $photoExportPreferences.embedGps ?? true;
       makeDefault = $photoExportPreferences.isDefaultSet ?? false;
@@ -279,7 +283,7 @@
             <Download size={18} class="text-sky-400" />
           </div>
           <div>
-            <h3 class="modal-title">Export BeReal Memory</h3>
+            <h3 class="modal-title">Export BeReal memory</h3>
             <p class="modal-subtitle">{memory.dateFormatted} • {memory.timeFormatted}</p>
           </div>
         </div>
@@ -385,7 +389,7 @@
             </div>
           </label>
 
-          <!-- Option: BTS Micro-Video (if available) -->
+          <!-- Option: BTS clip (if available) -->
           {#if memory.btsPath}
             <label
               class="format-option-card"
@@ -401,7 +405,7 @@
                 <Film size={18} />
               </div>
               <div class="option-text">
-                <span class="option-name">BTS Micro-Video</span>
+                <span class="option-name">BTS clip</span>
                 <span class="option-desc">Behind-the-scenes clip (.mp4)</span>
               </div>
             </label>
@@ -493,15 +497,22 @@
               {#if memory.secondaryPath}
                 <button type="button" on:click={swapExportCameras} aria-pressed={exportSwapped} disabled={isExporting}><ArrowLeftRight size={14} /> Swap cameras</button>
               {/if}
-              {#if selectedType === 'primary_only' || selectedType === 'secondary_only'}
-                <button type="button" on:click={() => rotateExportCamera(selectedType === 'secondary_only' ? 'secondary' : 'primary')} disabled={isExporting}><RotateCw size={14} /> Rotate photo</button>
-              {:else}
-                <button type="button" on:click={() => rotateExportCamera('primary')} disabled={isExporting}><RotateCw size={14} /> Rotate main</button>
-                {#if exportSecondaryPath}
-                  <button type="button" on:click={() => rotateExportCamera('secondary')} disabled={isExporting}><RotateCw size={14} /> {selectedType === 'combined_pip' ? 'Rotate inset' : 'Rotate second'}</button>
-                {/if}
-              {/if}
+              <button type="button" aria-expanded={rotationOpen} disabled={isExporting} on:click={() => rotationOpen = !rotationOpen}>
+                <RotateCw size={14} /> Rotation <ChevronDown size={14} />
+              </button>
             </div>
+            {#if rotationOpen}
+              <div class="export-preview-actions rotation-options" role="group" aria-label="Rotate clockwise by 90 degrees">
+                {#if selectedType === 'primary_only' || selectedType === 'secondary_only'}
+                  <button type="button" on:click={() => rotateExportCamera(selectedType === 'secondary_only' ? 'secondary' : 'primary')} disabled={isExporting}><RotateCw size={14} /> Rotate photo</button>
+                {:else}
+                  <button type="button" on:click={() => rotateExportCamera('primary')} disabled={isExporting}><RotateCw size={14} /> Rotate main</button>
+                  {#if exportSecondaryPath}
+                    <button type="button" on:click={() => rotateExportCamera('secondary')} disabled={isExporting}><RotateCw size={14} /> {selectedType === 'combined_pip' ? 'Rotate inset' : 'Rotate second'}</button>
+                  {/if}
+                {/if}
+              </div>
+            {/if}
             <div class="export-frame-picker" role="group" aria-label="Export frame"><span>Frame</span>{#each ['auto', 'portrait', 'landscape'] as frame}<button type="button" class:chosen={effectivePhotoEdits.frame === frame} on:click={() => frameOverride = frame as PhotoEdits['frame']}>{frame === 'auto' ? 'Auto' : frame === 'portrait' ? 'Portrait' : 'Landscape'}</button>{/each}</div>
             <div class="export-preview-actions" role="group" aria-label="Photo layout">
               <button type="button" on:click={() => openOrientationEditor(memory)} disabled={isExporting}><SlidersHorizontal size={14} /> Adjust orientation &amp; layout</button>
@@ -582,7 +593,7 @@
                     <span class="corner-arrow">↗</span>
                     <span class="corner-name">Top-Right</span>
                   </div>
-                  <span class="corner-subtext">Upper Opposite</span>
+                  <span class="corner-subtext">Upper opposite</span>
                 </button>
 
                 <button
@@ -596,7 +607,7 @@
                     <span class="corner-arrow">↙</span>
                     <span class="corner-name">Bottom-Left</span>
                   </div>
-                  <span class="corner-subtext">Lower Inset</span>
+                  <span class="corner-subtext">Lower inset</span>
                 </button>
 
                 <button
@@ -610,7 +621,7 @@
                     <span class="corner-arrow">↘</span>
                     <span class="corner-name">Bottom-Right</span>
                   </div>
-                  <span class="corner-subtext">Lower Opposite</span>
+                  <span class="corner-subtext">Lower opposite</span>
                 </button>
               </div>
             </div>
@@ -622,7 +633,7 @@
           <div class="format-quality-section">
             <div class="section-label-row">
               <span class="section-label">VIDEO OUTPUT FORMAT</span>
-              <span class="format-req-badge">H.264 Video • AAC Audio</span>
+              <span class="format-req-badge">H.264 video • AAC audio</span>
             </div>
 
             <div class="video-format-banner">
@@ -630,7 +641,7 @@
                 <Film size={16} class="text-sky-400" />
               </div>
               <div class="video-format-info">
-                <span class="video-format-title">MP4 Video Format</span>
+                <span class="video-format-title">MP4 video format</span>
                 <span class="video-format-desc">Native high-definition video with original audio synchronization</span>
               </div>
             </div>
@@ -640,7 +651,7 @@
             <div class="section-label-row">
               <span class="section-label">OUTPUT FORMAT &amp; QUALITY</span>
               {#if selectedType === 'motion_photo' || selectedType === 'apple_live_photo' || selectedType === 'apple_live_photo_pvt'}
-                <span class="format-req-badge">JPEG Required for Live Media</span>
+                <span class="format-req-badge">JPEG required for live media</span>
               {/if}
             </div>
 
@@ -717,8 +728,8 @@
 <style>
   .orientation-export-preview { max-width: 330px; margin: 20px auto; text-align: center; }
   .export-preview-frame { aspect-ratio: 1; }
-  .orientation-export-note { color: var(--text-secondary); font-size: 11px; line-height: 1.6; margin-top: 8px; }
-  .export-frame-picker { display: flex; flex-wrap: wrap; gap: 4px; justify-content: center; align-items: center; margin-top: 12px; font-size: 11px; color: var(--text-secondary); }
+  .orientation-export-note { color: var(--text-secondary); font-size: var(--type-caption); line-height: 1.6; margin-top: 8px; }
+  .export-frame-picker { display: flex; flex-wrap: wrap; gap: 4px; justify-content: center; align-items: center; margin-top: 12px; font-size: var(--type-caption); color: var(--text-secondary); }
   .export-frame-picker button { padding: 5px 8px; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); color: var(--text-secondary); cursor: pointer; }
   .export-frame-picker button.chosen { color: var(--text-main); border-color: var(--border-focus); background: var(--bg-card-hover); }
   .photo-corners .mini-canvas-card { display: none; }
@@ -733,9 +744,12 @@
     border-radius: var(--radius-sm);
     color: var(--text-primary);
     background: var(--bg-card);
-    font-size: 11px;
+    font-size: var(--type-caption);
     cursor: pointer;
   }
+  .rotation-options { padding: 10px; background: var(--bg-card-hover); border-radius: 10px; }
+  .export-preview-actions button[aria-expanded='true'] :global(svg:last-child) { transform: rotate(180deg); }
+  .export-preview-actions button[aria-expanded='true'],
   .export-preview-actions button:hover,
   .export-preview-actions button[aria-pressed='true'] { border-color: var(--border-focus); background: var(--bg-card-hover); }
   .export-preview-actions button:disabled { opacity: .55; cursor: default; }
@@ -813,7 +827,7 @@
   }
 
   .modal-subtitle {
-    font-size: 11.5px;
+    font-size: var(--type-support);
     color: var(--text-secondary);
   }
 
@@ -860,7 +874,7 @@
   }
 
   .format-req-badge {
-    font-size: 9.5px;
+    font-size: var(--type-caption);
     font-weight: 700;
     padding: 2px 7px;
     border-radius: var(--radius-full);
@@ -930,7 +944,7 @@
   }
 
   .option-name {
-    font-size: 12px;
+    font-size: var(--type-support);
     font-weight: 700;
     color: #ffffff;
     white-space: nowrap;
@@ -939,7 +953,7 @@
   }
 
   .option-desc {
-    font-size: 10.5px;
+    font-size: var(--type-caption);
     color: var(--text-muted);
     line-height: 1.3;
     white-space: normal;
@@ -981,13 +995,13 @@
   }
 
   .video-format-title {
-    font-size: 12px;
+    font-size: var(--type-support);
     font-weight: 700;
     color: #ffffff;
   }
 
   .video-format-desc {
-    font-size: 10.5px;
+    font-size: var(--type-caption);
     color: var(--text-secondary);
   }
 
@@ -1062,7 +1076,7 @@
   }
 
   .quadrant-hint {
-    font-size: 11px;
+    font-size: var(--type-caption);
     color: rgba(255, 255, 255, 0.4);
     transition: all 0.15s ease;
   }
@@ -1130,13 +1144,13 @@
   }
 
   .corner-arrow {
-    font-size: 13px;
+    font-size: var(--type-control);
     font-weight: 700;
     color: #38bdf8;
   }
 
   .corner-name {
-    font-size: 12px;
+    font-size: var(--type-support);
     font-weight: 600;
   }
 
@@ -1163,7 +1177,7 @@
 
   .apple-import-help {
     margin-top: -6px;
-    font-size: 11px;
+    font-size: var(--type-caption);
     line-height: 1.5;
     color: var(--text-secondary);
   }
@@ -1206,7 +1220,7 @@
     border-radius: 8px;
     background: rgba(244, 63, 94, 0.12);
     color: #fecdd3;
-    font-size: 12px;
+    font-size: var(--type-support);
     line-height: 1.5;
     overflow-wrap: anywhere;
   }
@@ -1217,7 +1231,7 @@
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-full);
     color: var(--text-secondary);
-    font-size: 12.5px;
+    font-size: var(--type-control);
     font-weight: 600;
     cursor: pointer;
     transition: all 0.15s ease;
@@ -1237,7 +1251,7 @@
     border: none;
     border-radius: var(--radius-full);
     color: #09090b;
-    font-size: 12.5px;
+    font-size: var(--type-control);
     font-weight: 700;
     cursor: pointer;
     transition: all 0.2s ease;

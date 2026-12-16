@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { DEFAULT_IMAGE_QUALITY } from '$lib/exportDefaults';
   import { exportMedia } from '$lib/downloadMemory';
   import { onDestroy } from 'svelte';
   import { openOrientationEditor } from "$lib/photoEdits";
@@ -132,7 +133,7 @@
         outputPath: savePath,
         exportType,
         format: 'Jpeg',
-        quality: 92,
+        quality: DEFAULT_IMAGE_QUALITY,
         embedExif: true,
         takenAt: post.takenAt,
         fallbackTimezone: post.timezoneOverride,
@@ -207,10 +208,10 @@
     <button type="button" class="menu-item" on:click={handleToggleSelection}>
       {#if isSelected}
         <SquareCheck size={13} class="menu-item-icon text-amber-400" />
-        <span>Deselect Photo</span>
+        <span>Deselect photo</span>
       {:else}
         <Square size={13} class="menu-item-icon text-muted" />
-        <span>Select Photo</span>
+        <span>Select photo</span>
       {/if}
     </button>
 
@@ -219,15 +220,15 @@
       <div class="menu-section-label">BATCH SELECTION ({$selectedCount})</div>
       <button type="button" class="menu-item" on:click={handleOpenBatchExport}>
         <Download size={13} class="menu-item-icon text-amber-400" />
-        <span>Export Selection ({$selectedCount})...</span>
+        <span>Export selection ({$selectedCount})…</span>
       </button>
       <button type="button" class="menu-item" on:click={handleOpenBatchTimezone}>
         <Globe size={13} class="menu-item-icon text-sky-400" />
-        <span>Set Timezone ({$selectedCount})...</span>
+        <span>Set time zone ({$selectedCount})…</span>
       </button>
       <button type="button" class="menu-item" on:click={handleClearSelection}>
         <X size={13} class="menu-item-icon text-rose-400" />
-        <span>Clear Selection</span>
+        <span>Clear selection</span>
       </button>
     {/if}
 
@@ -236,19 +237,19 @@
     <!-- Quick View -->
     <button type="button" class="menu-item" on:click={handleOpenFeed}>
       <Eye size={13} class="menu-item-icon text-sky-400" />
-      <span>View in Feed</span>
+      <span>View in feed</span>
     </button>
 
     <!-- Reveal in File Explorer -->
     <button type="button" class="menu-item" on:click={handleOpenExplorer}>
       <FolderOpen size={13} class="menu-item-icon text-amber-400" />
-      <span>Reveal in Explorer</span>
+      <span>Show in folder</span>
     </button>
 
     <!-- Custom Export Dialog -->
     <button type="button" class="menu-item" on:click={handleOpenExportDialog}>
       <SlidersHorizontal size={13} class="menu-item-icon text-sky-400" />
-      <span>Export Options...</span>
+      <span>Export options…</span>
     </button>
 
     <div class="menu-divider"></div>
@@ -263,7 +264,7 @@
       on:click={() => handleExport('combined_pip')}
     >
       <Layers size={13} class="menu-item-icon text-yellow-400" />
-      <span>Save Picture-in-Picture</span>
+      <span>Save picture in picture</span>
     </button>
 
     <button
@@ -273,7 +274,7 @@
       on:click={() => handleExport('combined_sidebyside')}
     >
       <Download size={13} class="menu-item-icon text-emerald-400" />
-      <span>Save Side-by-Side</span>
+      <span>Save side by side</span>
     </button>
 
     <button
@@ -283,7 +284,7 @@
       on:click={() => handleExport('primary_only')}
     >
       <Camera size={13} class="menu-item-icon text-sky-400" />
-      <span>Save Main Camera Only</span>
+      <span>Save main camera only</span>
     </button>
 
     {#if memory.secondaryPath}
@@ -294,7 +295,7 @@
         on:click={() => handleExport('secondary_only')}
       >
         <User size={13} class="menu-item-icon text-violet-400" />
-        <span>Save Selfie Camera Only</span>
+        <span>Save selfie camera only</span>
       </button>
     {/if}
 
@@ -306,7 +307,7 @@
         on:click={() => handleExport('bts_only')}
       >
         <Film size={13} class="menu-item-icon text-amber-400" />
-        <span>Save BTS Video (.mp4)</span>
+        <span>Save BTS video (.mp4)</span>
       </button>
 
       <button
@@ -351,7 +352,7 @@
         on:click={() => handleCopy(memory?.social?.music?.trim() || '', 'song')}
       >
         <Copy size={13} class="menu-item-icon" />
-        <span>Copy Song</span>
+        <span>Copy song</span>
       </button>
     {/if}
 
@@ -362,7 +363,7 @@
         on:click={() => handleCopy(memory?.caption || '', 'caption')}
       >
         <Copy size={13} class="menu-item-icon" />
-        <span>Copy Caption</span>
+        <span>Copy caption</span>
       </button>
     {/if}
 
@@ -372,7 +373,7 @@
       on:click={() => handleCopy(`${memory?.dateFormatted} ${memory?.timeFormatted}`, 'date & time')}
     >
       <Copy size={13} class="menu-item-icon" />
-      <span>Copy Date &amp; Time</span>
+      <span>Copy date and time</span>
     </button>
 
     {#if memory.location}
@@ -382,7 +383,7 @@
         on:click={() => handleCopy(`${memory?.location?.latitude}, ${memory?.location?.longitude}`, 'GPS coordinates')}
       >
         <Copy size={13} class="menu-item-icon" />
-        <span>Copy GPS Coordinates</span>
+        <span>Copy GPS coordinates</span>
       </button>
     {/if}
   </div>
@@ -428,7 +429,7 @@
     border-radius: var(--radius-md);
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
     color: #f1f5f9;
-    font-size: 13px;
+    font-size: var(--type-control);
   }
 
   .copy-toast-title {
@@ -491,19 +492,19 @@
     align-items: center;
     justify-content: space-between;
     padding: 6px 8px 4px 8px;
-    font-size: 11px;
+    font-size: var(--type-caption);
     font-weight: 700;
     color: #ffffff;
   }
 
   .menu-header-time {
     color: var(--text-muted);
-    font-size: 10.5px;
+    font-size: var(--type-caption);
     font-weight: 600;
   }
 
   .menu-section-label {
-    font-size: 9.5px;
+    font-size: var(--type-caption);
     font-weight: 800;
     color: var(--text-muted);
     letter-spacing: 0.08em;
@@ -526,7 +527,7 @@
     border: none;
     border-radius: var(--radius-sm);
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: var(--type-support);
     font-weight: 500;
     text-align: left;
     cursor: pointer;

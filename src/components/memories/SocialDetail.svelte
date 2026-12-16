@@ -4,7 +4,8 @@
   import ActivityIcon from './ActivityIcon.svelte';
   import MemoryMapThumbnail from './MemoryMapThumbnail.svelte';
   import { audienceLabel } from '$lib/morphe';
-  import { filteredMemories } from '$lib/memoriesStore';
+  import { filteredMemories, memoryHeaderSettings } from '$lib/memoriesStore';
+  import RotateCcw from 'lucide-svelte/icons/rotate-ccw';
   import MapPin from 'lucide-svelte/icons/map-pin';
   import Loader from 'lucide-svelte/icons/loader-circle';
   import Check from 'lucide-svelte/icons/check';
@@ -164,6 +165,12 @@
       if (previous?.isConnected) previous.focus({ preventScroll: true });
     };
   });
+  function openMap(target: ExplorerMemory) {
+    // Closing details clears the memory prop, so retain the displayed gallery item.
+    details.set(null);
+    closeFeed();
+    showMemoryOnMap(target);
+  }
   function person(name: string) {
     profile.set(name);
     activeExplorerView.set('people');
@@ -348,11 +355,16 @@
             <span title={label} aria-label={label} role="img"><ActivityIcon {label}/></span>
           {/each}
         </div>
-        {#if memory.location}
-          <button class="place" title="Show on map" on:click={() => { details.set(null); closeFeed(); showMemoryOnMap(memory); }}>
-            <MapPin size={14}/>{memory.locationName || [memory.city,memory.country].filter(Boolean).join(', ') || 'Show on map'}
-          </button>
-        {:else if memory.locationName}<p>{memory.locationName}</p>{/if}
+        <div class="metadata">
+          {#if memory.location}
+            <button class="place" title="Show on map" on:click={() => openMap(memory)}>
+              <MapPin size={14}/>{memory.locationName || [memory.city,memory.country].filter(Boolean).join(', ') || 'Show on map'}
+            </button>
+          {:else if memory.locationName}<span>{memory.locationName}</span>{/if}
+          {#if $memoryHeaderSettings.showRetakesInDetails && (memory.retakeCounter ?? 0) > 0}
+            <span class="retakes"><RotateCcw size={14}/> {memory.retakeCounter} {memory.retakeCounter === 1 ? 'retake' : 'retakes'}</span>
+          {/if}
+        </div>
         {#if s.music}<p>♫ {s.music}</p>{/if}
         <div class="times">
           <div title={stamp(s.takenAt, memory)}>
@@ -383,7 +395,7 @@
         {/if}{#if comments.length}<h3 bind:this={thread}>Comments <small>{comments.length}</small></h3>
           {#each comments as c}
             <div class="comment">
-              <button on:click={() => person(c.username)}
+              <button aria-label={'View @' + c.username} on:click={() => person(c.username)}
                 ><SocialAvatar
                   user={c.username}
                   own={c.username === ($explorerData?.userName || $libraryOwner)
@@ -391,15 +403,13 @@
                     : undefined}
                 /></button
               >
-              <div>
-                <button on:click={() => person(c.username)}
-                  ><strong>{c.username}</strong>{c.username === ($explorerData?.userName || $libraryOwner)
-                    ? ' · You'
-                    : ''}</button
-                >
-                <p title={delay(Date.parse(c.postedAt) - Date.parse(s.postedAt)) + ' · ' + c.postedAt}>
-                  <b>{postedTime(c.postedAt)}</b> · {localDay(c.postedAt)}
-                </p>
+              <div class="comment-body">
+                <div class="byline">
+                  <button on:click={() => person(c.username)}><strong>{c.username}</strong></button>
+                  <time datetime={c.postedAt} title={delay(Date.parse(c.postedAt) - Date.parse(s.postedAt)) + ' · ' + c.postedAt}>
+                    {localDay(c.postedAt)}, {postedTime(c.postedAt)}
+                  </time>
+                </div>
                 <div class="text">{c.text}</div>
               </div>
             </div>
@@ -463,7 +473,7 @@
   h3,
   .reactor,
   time {
-    font-family: font-outfit, var(--font-ui);
+    font-family: var(--font-ui);
   }
   h3,
   header strong {
@@ -513,8 +523,7 @@
   .mode[aria-checked='true'] i:before {
     transform: translateX(12px);
   }
-  .hidden-time b,
-  .comment b {
+  .hidden-time b {
     color: #f2f4fa;
     font-variant-numeric: tabular-nums;
   }
@@ -574,7 +583,7 @@
     gap: 6px;
   }
   h2 {
-    font: 650 25px/1.2 font-outfit, var(--font-ui);
+    font: 650 25px/1.2 var(--font-ui);
     overflow-wrap: anywhere;
   }
   .mode {
@@ -613,9 +622,12 @@
     font-weight: 520;
     color: var(--text-secondary);
   }
-  .comment p {
-    font-size: 12px;
-  }
+  .comment-body { min-width:0; overflow-wrap:anywhere }
+  .byline { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 6px; margin-bottom:4px }
+  .byline button { min-width:0; white-space:normal; text-align:left }
+  .byline button:hover { text-decoration:underline }
+  .byline time { font:400 12px var(--font-ui); color:var(--text-secondary); font-variant-numeric:tabular-nums }
+  .byline time::before { content:'· '; }
   section {
     width: min(100%, 55vh);
     margin-inline: auto;
@@ -718,8 +730,15 @@
     }
   }
   .caption, .place, .save-reaction { display:flex; align-items:center; gap:8px }
-  .caption span, .place { color:#adc1d3; flex:none }
-  .place { margin-top:6px; font-size:13px }
+  .caption { align-items:flex-start; padding-inline-end:6px }
+  .caption h2 { min-width:0; flex:1 }
+  .caption span { display:inline-flex; align-items:center; height:30px; flex:none }
+  .caption span, .place { color:#adc1d3 }
+  .metadata { display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:13px; color:var(--text-secondary) }
+  .metadata:not(:empty) { margin-top:8px }
+  .place, .retakes { display:flex; align-items:center; gap:6px; background:var(--bg-input); border-radius:20px; padding:6px 10px; font-size:13px }
+  .place { min-width:0; max-width:100%; text-align:left; overflow-wrap:anywhere; white-space:normal }
+  .place :global(svg) { flex:none }
   .place:hover { text-decoration:underline }
   aside { container-type:inline-size }
   aside .rail { gap: 2cqw }

@@ -298,7 +298,21 @@ try {
     assert(await page.$eval('.search-input', el => document.activeElement === el && getComputedStyle(el).outlineStyle === 'none'));
     await page.click('.visual-toggle');
     await page.waitForSelector('#photo-content-search', {hidden:true});
+    await page.waitForSelector('.stack button');
+    await page.evaluate(async () => {
+      const { memoryHeaderSettings } = await import('/src/lib/memoriesStore.ts');
+      memoryHeaderSettings.update(settings => ({ ...settings, showInteractions: false }));
+    });
+    await page.waitForSelector('.stack button', { hidden: true });
+    await page.evaluate(async () => {
+      const { memoryHeaderSettings } = await import('/src/lib/memoriesStore.ts');
+      memoryHeaderSettings.update(settings => ({ ...settings, showInteractions: true }));
+    });
+    await page.waitForSelector('.stack button');
+    const gridTop = () => page.$eval('.memories-scroll-viewport', el => el.getBoundingClientRect().top);
+    const beforeFilters = await gridTop();
     await page.click('.advanced-toggle');
+    assert.equal(await gridTop(), beforeFilters, 'Advanced filters must not move the grid');
     const chooseGroup = async (label) =>
       page.evaluate((name) => {
         const group = [...document.querySelectorAll('.custom-select-group')].find(
@@ -338,7 +352,7 @@ try {
     await page.click('.custom-popover-menu .popover-item:has(.popover-item-title)');
     assert.equal(await page.$eval('.count-bold',e=>Number(e.textContent)),980);
     await page.click('[aria-label="Clear Country filter"]');
-    await chooseGroup('Area / Suburb');
+    await chooseGroup('Area or suburb');
     assert.deepEqual(await labels(), ['Area 2','Area 11']);
     await page.click(frequency);
     assert.deepEqual(await labels(), ['Area 11','Area 2']);
@@ -366,6 +380,7 @@ try {
     await page.evaluate(()=>window.restoreFixture());
     page.setDefaultTimeout(60000);
     const cityBox = () => page.$eval('.place-date-row .custom-select-group:nth-child(2)', el => [el.getBoundingClientRect().left,el.offsetWidth]);
+    await page.click('.advanced-toggle');
     const initialCity = await cityBox();
     await chooseGroup('Month');
     await page.evaluate(() => [...document.querySelectorAll('.custom-popover-menu button')].find(b=>b.textContent.includes('Dec 2023')).click());
@@ -392,6 +407,7 @@ try {
     await page.click('dialog [aria-label="Close"]');
     await page.click('[aria-label="Close feed"]');
     await page.waitForSelector('.feed-modal-backdrop',{hidden:true});
+    await page.click('.advanced-toggle');
     await page.click('[aria-label="Clear Month filter"]');
     for (const width of [1024, 1920]) {
       await page.setViewport({ width, height: 900 });
@@ -590,11 +606,11 @@ try {
     await snap('profile');
     await page.click('.people .avatarAction button');
     await page.waitForSelector('.person .avatarAction small');
-    await page.waitForFunction(() => document.querySelector('.avatarAction')?.innerText.includes('Saved'));
+    await page.waitForFunction(() => document.querySelector('.avatarAction')?.innerText.includes('Photo saved'));
     await page.waitForFunction(() => document.querySelector('.person .portrait img')?.naturalWidth === 1);
     await page.waitForSelector('.people .history');
     await page.click('.people .avatarAction button');
-    await page.waitForFunction(() => document.querySelector('.avatarAction')?.innerText.includes('No change'));
+    await page.waitForFunction(() => document.querySelector('.avatarAction')?.innerText.includes('Photo is up to date'));
     assert.match(await page.$eval('.dock', e => e.innerText), /No change/);
     await page.click('.dock .summary');
     await page.click('[aria-label="Offline images"] footer button:first-child');
@@ -748,8 +764,9 @@ try {
     for (const mode of ['first','last']) {
       await page.click('.modes button:'+mode+'-child');
       await page.waitForFunction(()=>document.querySelectorAll('.bars button').length===48);
-      assert(await page.$eval('.bars', e=>e.scrollWidth>e.clientWidth));
-      await page.$eval('.bars', e=>e.scrollLeft=e.scrollWidth);
+      assert(await page.$eval('.bars', e=>e.classList.contains('horizontal')
+        ? e.scrollHeight>e.clientHeight : e.scrollWidth>e.clientWidth));
+      await page.$eval('.bars', e=>e.scrollTo(e.scrollWidth,e.scrollHeight));
       await page.click('.bars button:last-child');
       await page.waitForSelector('.selection');
       await page.click('.selection');

@@ -362,7 +362,7 @@ export interface ExplorerMemory {
   lateDuration?: string;
   lateExact?: string;
   lateInSeconds?: number;
-  retakeCounter: number;
+  retakeCounter: number | null;
   caption?: string;
   location?: {
     latitude: number;
@@ -456,8 +456,11 @@ export interface ExportSinglePostOptions {
 export type TriFilter = 'all' | 'include' | 'exclude';
 
 export interface ExplorerFilterState {
+  activity?: { label: string; ids: string[] };
   searchQuery: string;
   selectedYear: number | number[] | 'all';
+  selectedHour: number | number[] | 'all';
+  selectedWeekday: number | number[] | 'all';
   selectedMonth: string | string[] | 'all'; // "YYYY-MM" or "all"
   selectedCountry: string | string[] | 'all';
   selectedCity: string | string[] | 'all';
@@ -533,5 +536,8 @@ export interface MemoryHeaderSettings {
   showLateAddition: boolean;
   showLatePillsInGrid: boolean;
   showLatePillsInCalendar: boolean;
+  showInteractions: boolean;
+  showRetakesInDetails: boolean;
+  showRetakesInCalendar: boolean;
 }
 

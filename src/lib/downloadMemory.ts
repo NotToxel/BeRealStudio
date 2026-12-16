@@ -1,3 +1,4 @@
+import { DEFAULT_IMAGE_QUALITY } from './exportDefaults';
 import { get } from 'svelte/store';
 import { save } from '@tauri-apps/plugin-dialog';
 import { exportSingleMemory } from './tauri';
@@ -76,7 +77,7 @@ export async function handleQuickDownload(mem: ExplorerMemory, layout: Layout = 
       outputPath: savePath,
       exportType: prefs.exportType,
       format: isVideo ? 'Jpeg' : (prefs as any).format || 'Jpeg',
-      quality: isVideo ? 95 : (prefs as any).quality || 95,
+      quality: ('quality' in prefs && prefs.quality) || DEFAULT_IMAGE_QUALITY,
       embedExif: isVideo ? true : ((prefs as any).embedExif ?? true),
       takenAt: mem.takenAt,
       fallbackTimezone: mem.timezoneOverride,

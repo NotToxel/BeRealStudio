@@ -20,30 +20,52 @@
   const weekdays = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
   const hours = Array.from({length:24}, (_,i) => String(i).padStart(2,'0') + ':00');
   let horizontal = true;
+  let postLimit = 12;
+  $: selectedIndex = group === 'post' && bucket ? groups.findIndex(([key]) => key === bucket) : -1;
+  $: postGroups = group === 'post' ? groups.slice(0, Math.max(postLimit, selectedIndex+1)) : groups;
+  // A missing month is a zero, not a break in the date axis.
+  function monthlySeries(items: typeof stats) {
+    if (!items.length) return [];
+    const cursor = new Date(items[0].key + '-01T00:00:00Z');
+    const end = new Date(items[items.length-1].key + '-01T00:00:00Z');
+    const lookup = new Map(items.map(item => [item.key, item]));
+    const months = [];
+    while (cursor <= end) {
+      const key = cursor.toISOString().slice(0,7);
+      months.push({ key, count:lookup.get(key)?.count ?? 0 });
+      cursor.setUTCMonth(cursor.getUTCMonth()+1);
+    }
+    return months;
+  }
   let zoom = 100;
   let rail: HTMLDivElement;
-  $: stats = groups.map(([key,items]) => {
+  $: stats = postGroups.map(([key,items]) => {
     const posts = new Set(items.map(r => r.memory.id)).size;
     const reactions = items.filter(r => 'emoji' in r.event).length;
     const memory = items[0].memory;
     const label = group === 'post' ? memory.dateFormatted + ' · ' + memory.timeFormatted : key;
     return { key, label, count:items.length, posts, reactions, comments:items.length-reactions, memory };
   });
+  $: months = group === 'month' ? monthlySeries(stats) : [];
   $: byKey = new Map(stats.map(item => [item.key, item]));
   $: total = stats.reduce((n,item) => n + item.count,0);
   $: max = Math.max(1,...stats.map(item => item.count));
-  $: songs = stats.filter(item => item.key !== 'No music').sort((a,b) => b.posts-a.posts || b.count-a.count);
+  $: songs = group !== 'music' ? [] : stats.filter(item => item.key !== 'No music').sort((a,b) => b.posts-a.posts || b.count-a.count);
   $: tracks = songs.reduce((n,item) => n + item.posts,0);
   $: selected = byKey.get(bucket);
+
   const count = (n:number, unit:string) => n.toLocaleString() + ' ' + (n === 1 ? unit : unit === 'memory' ? 'memories' : unit+'s');
   function choose(key:string) {
     bucket = bucket === key ? '' : key;
   }
   async function resize(value:number) {
-    const ratio = (rail.scrollLeft + rail.clientWidth / 2) / rail.scrollWidth;
+    const ratio = horizontal
+      ? (rail.scrollTop + rail.clientHeight / 2) / rail.scrollHeight
+      : (rail.scrollLeft + rail.clientWidth / 2) / rail.scrollWidth;
     zoom = value;
     await tick();
-    rail.scrollLeft = ratio * rail.scrollWidth - rail.clientWidth / 2;
+    if (horizontal) rail.scrollTop = ratio * rail.scrollHeight - rail.clientHeight / 2;
+    else rail.scrollLeft = ratio * rail.scrollWidth - rail.clientWidth / 2;
   }
   function wheel(event:WheelEvent) {
     const row = event.currentTarget as HTMLElement;
@@ -59,17 +81,20 @@
   <div class="sections">
     {#each sections as [key,label]}
       <button aria-pressed={group === key} on:click={() => {
-        if (group !== key) { group=key; bucket=''; horizontal=true; zoom=100; }
+        if (group !== key) { postLimit=12; group=key; bucket=''; horizontal=true; zoom=100; }
       }}>{label}</button>
     {/each}
   </div>
+  {#if total && ['weekday','place','music'].includes(group)}
+    <div class="legend"><span>RealMojis</span><span>Comments</span></div>
+  {/if}
   {#if !total}
     <p>No {group === 'emoji' ? 'RealMojis' : 'interactions'} match these filters.</p>
   {:else if group === 'month'}
     <div class="toolbar">
       <div class="modes">
         <button aria-pressed={horizontal} on:click={() => { horizontal=true; rail.scrollLeft=0; }}>Bars</button>
-        <button aria-pressed={!horizontal} on:click={() => { horizontal=false; rail.scrollLeft=0; }}>Columns</button>
+        <button aria-pressed={!horizontal} on:click={() => { horizontal=false; rail.scrollTop=0; }}>Columns</button>
       </div>
       <div class="zoom">
         <button aria-label="Zoom out" disabled={zoom<=75} on:click={() => resize(zoom-25)}><Minus size={15}/></button>
@@ -78,12 +103,12 @@
       </div>
     </div>
     <div class="bars" class:horizontal bind:this={rail} on:wheel|nonpassive={wheel}
-      style:--bar={zoom*4+'px'} style:--column={zoom*.88+'px'} style:--rows={Math.min(6,stats.length)}>
-      {#each stats as item}
-        <button title={item.label+' · '+count(item.count,'interaction')} aria-pressed={bucket===item.key} on:click={() => choose(item.key)}>
+      style:--column={zoom*.78+'px'} style:--height={zoom*.36+'px'}>
+      {#each months as item}
+        <button disabled={!item.count} title={item.key+' · '+count(item.count,'interaction')} aria-pressed={bucket===item.key} on:click={() => choose(item.key)}>
           <strong>{item.count.toLocaleString()}</strong>
           <i style:--rate={item.count/max}></i>
-          <span>{item.label}</span>
+          <span>{item.key}</span>
         </button>
       {/each}
     </div>
@@ -114,7 +139,7 @@
     <div class="strip" on:wheel|nonpassive={wheel}>
       {#each stats as item}
         <article>
-          <button class="open-memory" on:click={() => details.set({memory:item.memory, tab:'details', galleryIds:stats.map(post => post.key)})}
+          <button class="open-memory" on:click={() => details.set({memory:item.memory, tab:'details', galleryIds:groups.map(([key]) => key)})}
             title={item.memory.caption || item.label}>
             <span class="photo"><MemoryMapThumbnail memory={item.memory}/></span>
             <strong>{count(item.count,'interaction')}</strong>
@@ -124,6 +149,9 @@
           <button class="filter-post" aria-pressed={bucket===item.key} on:click={() => choose(item.key)}>Filter activity</button>
         </article>
       {/each}
+      {#if postGroups.length < groups.length}
+        <button class="more" on:click={() => postLimit=postGroups.length+12}>Show more</button>
+      {/if}
     </div>
   {:else if group === 'music' || group === 'place'}
     {#if group === 'music'}
@@ -135,7 +163,9 @@
       {#each group === 'music' ? songs : stats as item, n}
         <button aria-pressed={bucket===item.key} on:click={() => choose(item.key)}>
           {#if group === 'music'}<Music size={17}/>{:else}<b>{n+1}</b>{/if}
-          <strong>{item.label}</strong><small>{count(item.posts,'memory')}</small><span>{count(item.count,'interaction')}</span>
+          <strong>{item.label}</strong>
+          <span class="stack"><i style:width={100*item.reactions/max+'%'}></i><i style:width={100*item.comments/max+'%'}></i></span>
+          <small>{count(item.posts,'memory')}</small><span>{count(item.count,'interaction')}</span>
         </button>
       {/each}
     </div>
@@ -174,7 +204,7 @@
 
 <style>
   .breakdown { color:var(--text-main); min-width:0; font:500 13px var(--font-ui); }
-  h3 { font:650 20px font-outfit,var(--font-ui); margin-bottom:14px; }
+  h3 { font:650 20px var(--font-ui); margin-bottom:14px; }
   button { color:var(--text-secondary); background:var(--bg-card); font:inherit; cursor:pointer; border-radius:var(--radius-md); border:1px solid var(--border-subtle); padding:9px 12px; }
   button:disabled { opacity:.55; cursor:default; }
   button:hover:not(:disabled),button[aria-pressed=true], .selection { color:#b7e6ff; border-color:#81c9f675; background:#7dd3fc18; }
@@ -189,29 +219,39 @@
   p { margin:12px 0; }
   .selection,.no-music { margin-top:12px; max-width:100%; overflow-wrap:anywhere; }
   .bars,.strip,.ranking { overflow:auto; scrollbar-color:#80afd0 var(--bg-input); overscroll-behavior-x:contain; padding:3px 2px 10px; }
-  .bars,.strip { display:flex; gap:8px; }
-  .bars button { display:flex; flex:1 0 var(--column); padding:10px 3px; min-width:0; flex-direction:column; justify-content:flex-end; align-items:center; gap:8px; font-size:12px; }
-  .bars:not(.horizontal) { min-height:210px; }
-  .bars i { width:52%; height:calc(145px * var(--rate)); min-height:3px; background:#82d1fc; border-radius:4px; }
-  .horizontal { display:grid; grid-template-rows:repeat(var(--rows),auto); grid-auto-flow:column; grid-auto-columns:minmax(min(100%,var(--bar)),1fr); }
-  .horizontal button { display:grid; grid-template-columns:68px 1fr 52px; grid-template-areas:'label bar count'; padding:9px; }
+  .strip { display:flex; gap:8px; }
+  .strip .more { align-self:center; flex:none; }
+  .bars { display:flex; background:var(--bg-input); border-radius:var(--radius-md); padding:10px; }
+  .bars button { display:flex; flex:1 0 var(--column); padding:6px 0; min-width:0; flex-direction:column; justify-content:flex-end; align-items:center; gap:8px; font-size:12px; border:none; border-radius:0; background:transparent; }
+  .bars:not(.horizontal) { min-height:224px; }
+  .bars i { width:calc(100% - 2px); height:calc(145px * var(--rate)); background:#82d1fc; border-radius:3px 3px 0 0; }
+  .bars button:enabled i { min-height:3px; }
+  .horizontal { display:grid; max-height:330px; grid-auto-rows:var(--height); }
+  .horizontal button { display:grid; grid-template-columns:68px 1fr 52px; grid-template-areas:'label bar count'; padding:1px 6px; }
   .horizontal span { grid-area:label; }
   .horizontal strong { grid-area:count; text-align:right; }
-  .horizontal i { grid-area:bar; width:calc(100% * var(--rate)); min-width:3px; height:11px; }
+  .horizontal i { grid-area:bar; width:calc(100% * var(--rate)); height:86%; border-radius:0 3px 3px 0; }
+  .horizontal button:enabled i { min-width:3px; }
   .bars button[aria-pressed=true] i { background:#ffe28d; }
+  .ranking .stack { width:30%; }
   .calendar,.cards { display:grid; gap:8px; grid-template-columns:repeat(12,minmax(0,1fr)); }
   .calendar button,.cards button,.strip button { display:grid; gap:7px; justify-items:start; text-align:left; min-width:0; overflow-wrap:anywhere; }
   .calendar button { background:rgb(89 184 245 / var(--intensity)); padding:10px 7px; font-size:12px; }
   .calendar button[aria-pressed=true] { border-color:#91ddff; }
   .week { grid-template-columns:repeat(7,minmax(0,1fr)); }
+  .legend { display:flex; gap:16px; font-size:12px; }
+  .legend span::before { content:''; display:inline-block; width:9px; height:9px; background:#95d9ff; margin-right:5px; border-radius:3px; }
+  .legend span+span::before { background:#cbb9ff; }
   .stack { display:flex; height:6px; width:100%; background:#ffffff14; border-radius:6px; overflow:hidden; }
   .stack i { background:#95d9ff; }
   .stack i+i { background:#cbb9ff; }
   .cards { grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr)); }
-  .cards button { padding:16px; }
+  .cards button { padding:16px; grid-template-columns:1fr auto; align-items:center; }
+  .cards small,.cards .stack { grid-column:1/-1; }
   strong { color:var(--text-main); }
   .cards strong,.calendar strong { font-size:18px; }
-  .emoji { grid-template-columns:repeat(auto-fill,minmax(135px,1fr)); }
+  .emoji { grid-template-columns:repeat(auto-fit,minmax(135px,1fr)); }
+  .emoji button { grid-template-columns:auto 1fr; }
   .emoji span { font-size:28px; }
   .strip article { flex:0 0 172px; min-width:0; display:flex; flex-direction:column; gap:4px; }
   .strip .open-memory { flex:1; align-content:start; padding:9px; grid-template-columns:minmax(0,1fr); }

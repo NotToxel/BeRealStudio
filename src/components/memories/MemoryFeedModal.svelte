@@ -1,7 +1,8 @@
 <script lang="ts">
   import { createViewerLayout } from '$lib/viewerLayout';
   import { tick, onDestroy } from 'svelte';
-  import { fade, scale } from 'svelte/transition';
+  import { fade } from 'svelte/transition';
+  import { prefersReducedMotion } from 'svelte/motion';
   import { cubicOut } from 'svelte/easing';
   import type { ExplorerMemory } from '$lib/types';
   import {
@@ -22,7 +23,7 @@
     showMemoryOnMap,
   } from '$lib/memoriesStore';
   import { handleQuickDownload } from '$lib/downloadMemory';
-  import { details, interactions, libraryOwner, profile } from '$lib/morphe';
+  import { details, libraryOwner, profile } from '$lib/morphe';
   import MusicLine from './MusicLine.svelte';
   import ReactionStack from './ReactionStack.svelte';
   import DualCameraFrame from './DualCameraFrame.svelte';
@@ -38,8 +39,10 @@
   const gap = 18;
   let measured = new Map<string, number>();
   let feedWidth = 0;
-  $: { feedWidth; $interactions; $activeFeedMemory; measured = new Map(); }
-  $: offsets = cardOffsets($filteredMemories, measured, $interactions);
+  $: showInteractions = $memoryHeaderSettings.showInteractions;
+  // Keep measurements when stepping between cards in the same feed.
+  $: { feedWidth; showInteractions; $filteredMemories; measured = new Map(); }
+  $: offsets = cardOffsets($filteredMemories, measured, showInteractions);
   function cardOffsets(items: ExplorerMemory[], heights: Map<string, number>, show: boolean) {
     const positions = [0];
     for (const item of items) {
@@ -51,8 +54,8 @@
   }
   function measure(node: HTMLElement, id: string) {
     const observer = new ResizeObserver(() => {
-      if (node.offsetHeight && measured.get(id) !== node.offsetHeight)
-        measured = measured.set(id, node.offsetHeight);
+      const height = node.offsetHeight;
+      if (height && measured.get(id) !== height) measured = measured.set(id, height);
     });
     observer.observe(node);
     return { destroy: () => observer.disconnect() };
@@ -63,7 +66,6 @@
 
   let scrollContainer: HTMLElement | null = null;
   let activeIndex = 0;
-  let scrollTop = 0;
   let lastJumpedId: string | null = null;
   let isJumping = false;
 
@@ -96,7 +98,6 @@
     const vh = scrollContainer.clientHeight || 750;
     const targetScroll = center(targetIdx, vh);
     scrollContainer.scrollTop = targetScroll;
-    scrollTop = targetScroll;
 
     // Ensure DOM is fully mounted, then compute exact pixel-perfect vertical centering
     await tick();
@@ -109,7 +110,6 @@
         const currentCardTopRelativeToContainer = cardRect.top - containerRect.top + scrollContainer.scrollTop;
         const perfectCenterScroll = Math.max(0, currentCardTopRelativeToContainer - (containerRect.height - cardRect.height) / 2);
         scrollContainer.scrollTop = perfectCenterScroll;
-        scrollTop = perfectCenterScroll;
       }
     }
 
@@ -121,9 +121,8 @@
   function handleScroll(e: Event) {
     const el = e.currentTarget as HTMLElement;
     if (!el) return;
-    scrollTop = el.scrollTop;
     if (!isJumping) {
-      const middle = scrollTop + el.clientHeight / 2;
+      const middle = el.scrollTop + el.clientHeight / 2;
       let newIdx = 0, hi = offsets.length - 2;
       while (newIdx < hi) {
         const mid = (newIdx + hi) >> 1;
@@ -149,13 +148,13 @@
         const cardRect = cardEl.getBoundingClientRect();
         const currentCardTopRelativeToContainer = cardRect.top - containerRect.top + scrollContainer.scrollTop;
         const perfectCenterScroll = Math.max(0, currentCardTopRelativeToContainer - (containerRect.height - cardRect.height) / 2);
-        scrollContainer.scrollTo({ top: perfectCenterScroll, behavior: 'smooth' });
+        scrollContainer.scrollTo({ top: perfectCenterScroll, behavior: prefersReducedMotion.current ? 'instant' : 'smooth' });
         return;
       }
     }
     const vh = scrollContainer.clientHeight || 750;
     const targetScroll = center(idx, vh);
-    scrollContainer.scrollTo({ top: targetScroll, behavior: 'smooth' });
+    scrollContainer.scrollTo({ top: targetScroll, behavior: prefersReducedMotion.current ? 'instant' : 'smooth' });
   }
 
   function handleKeydown(e: KeyboardEvent) {
@@ -187,6 +186,23 @@
     perspective.set(undefined);
   }
 
+  // Move toward the selected photo without scaling the virtual feed's measured heights.
+  function revealFeed(_node: HTMLElement) {
+    if (prefersReducedMotion.current) return { duration: 0 };
+    const id = CSS.escape($activeFeedMemory?.id ?? '');
+    const source = document.querySelector(
+      '.explorer-view-stage.is-active .day-preview-image[data-feed-source="' + id + '"]'
+    ) ?? document.querySelector('.explorer-view-stage.is-active [data-feed-source="' + id + '"]');
+    const rect = source?.getBoundingClientRect();
+    const x = rect ? (rect.left + rect.width / 2 - innerWidth / 2) * 0.12 : 0;
+    const y = rect ? (rect.top + rect.height / 2 - innerHeight / 2) * 0.12 : 12;
+    return {
+      duration: 220,
+      easing: cubicOut,
+      css: (_t: number, u: number) => 'transform: translate(' + x * u + 'px,' + y * u + 'px)',
+    };
+  }
+
   function handleShowOnMap(memory: ExplorerMemory) {
     handleClose();
     showMemoryOnMap(memory);
@@ -201,7 +217,7 @@
 {#if $activeFeedMemory && currentMemory}
   <div
     class="feed-modal-backdrop"
-    transition:fade={{ duration: 240, easing: cubicOut }}
+    transition:fade={{ duration: prefersReducedMotion.current ? 0 : 160, easing: cubicOut }}
     role="dialog"
     aria-modal="true"
     tabindex="-1"
@@ -210,8 +226,7 @@
   >
     <div
       class="feed-modal-shell"
-      in:scale={{ start: 0.88, duration: 280, opacity: 0, easing: cubicOut }}
-      out:scale={{ start: 0.94, duration: 200, opacity: 0, easing: cubicOut }}
+      transition:revealFeed
       role="document"
     >
       <!-- Sticky Top Header -->
@@ -364,7 +379,7 @@
                 />
                 {#if memory.social}<ReactionStack {memory}/>{/if}
               </div>
-              {#if memory.social?.comments.length && $interactions}
+              {#if memory.social?.comments.length && $memoryHeaderSettings.showInteractions}
                 <div class="thread">
                   <button class="thread-link" on:click={() => details.set({memory, tab: 'comments'})}>
                     <MessageSquare size={16} fill="currentColor" aria-hidden="true" />
@@ -403,7 +418,7 @@
                     </div>
                     {#if memory.rawJson}
                       <div class="debug-raw-json-wrap">
-                        <span class="raw-json-heading">Raw Archive JSON:</span>
+                        <span class="raw-json-heading">Raw archive JSON</span>
                         <pre class="raw-json-pre"><code>{(() => { try { return JSON.stringify(JSON.parse(memory.rawJson), null, 2); } catch { return memory.rawJson; } })()}</code></pre>
                       </div>
                     {/if}
@@ -514,19 +529,6 @@
     width: 100%;
     max-width: 480px;
     box-sizing: border-box;
-    animation: feedCardReveal 0.32s cubic-bezier(0.16, 1, 0.3, 1) backwards;
-    will-change: transform, opacity;
-  }
-
-  @keyframes feedCardReveal {
-    0% {
-      opacity: 0.35;
-      transform: scale(0.96) translateY(8px);
-    }
-    100% {
-      opacity: 1;
-      transform: scale(1) translateY(0);
-    }
   }
 
   .feed-card-divider {
@@ -791,7 +793,7 @@
     grid-template-columns: 1fr 1fr;
     gap: 4px 12px;
     font-variant-numeric: tabular-nums;
-    font-size: 10.5px;
+    font-size: var(--type-caption);
   }
 
   .debug-fields-grid .full-w {
@@ -815,7 +817,7 @@
   }
 
   .raw-json-heading {
-    font-size: 10px;
+    font-size: var(--type-caption);
     font-weight: 700;
     text-transform: uppercase;
     color: var(--text-muted);
@@ -829,7 +831,7 @@
     max-height: 180px;
     overflow-y: auto;
     font-variant-numeric: tabular-nums;
-    font-size: 10px;
+    font-size: var(--type-caption);
     color: #cbd5e1;
     white-space: pre-wrap;
     word-break: break-all;

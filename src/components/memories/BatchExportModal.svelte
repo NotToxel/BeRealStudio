@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { DEFAULT_IMAGE_QUALITY } from '$lib/exportDefaults';
   import { dialogFocus } from "$lib/dialogFocus";
   import { withDeadline } from "$lib/jobCancellation";
   import {
@@ -59,7 +60,7 @@
   let exportTypes: Composition[] = [$selectedMemories.some(memory => memory.secondaryPath) ? 'combined_pip' : 'primary_only'];
   let pipCorner: PipCorner = 'top-left';
   let format: 'Jpeg' | 'WebP' | 'Png' = 'Jpeg';
-  let quality = 95;
+  let quality = DEFAULT_IMAGE_QUALITY;
   let embedExif = true;
   let embedGps = true;
   let fallbackTimezone = getSystemTimezone();
@@ -255,7 +256,7 @@
           {/if}
         </div>
         <div class="header-titles">
-          <h2 class="modal-title">Export Selected Memories</h2>
+          <h2 class="modal-title">Export selected memories</h2>
           <p class="modal-subtitle">
             Exporting {count} selected {count === 1 ? 'BeReal memory' : 'BeReal memories'}
           </p>
@@ -281,7 +282,7 @@
 
           {#if exportResult.errors.length}
             <details>
-              <summary>View export errors</summary>
+              <summary class="studio-disclosure">View export errors</summary>
               <ul>{#each exportResult.errors as error}<li>{error}</li>{/each}</ul>
             </details>
           {/if}
@@ -289,13 +290,13 @@
             {#if exportResult.successCount > 0 && exportingMode === 'folder' && outputFolder}
               <button type="button" class="btn-create-recap" on:click={handleCreateRecapFromExport}>
                 <Sparkles size={14} class="text-amber-300" />
-                <span>Create Recap Video</span>
+                <span>Create recap video</span>
               </button>
             {/if}
             {#if exportResult.successCount > 0}
             <button type="button" class="btn-open-folder" on:click={handleOpenOutput}>
               <Folder size={14} />
-              <span>Reveal in File Manager</span>
+              <span>Show in folder</span>
             </button>
             {/if}
             <button type="button" class="btn-done" on:click={onClose}>
@@ -328,7 +329,7 @@
           {#if needsCorner}
             <div class="config-section">
               <div class="section-label-row">
-                <span class="section-label">Secondary View Placement</span>
+                <span class="section-label">Secondary view placement</span>
                 <span class="section-badge">{cornerLabels[pipCorner]}</span>
               </div>
               <div class="corner-pills-row" role="group" aria-label="Secondary view placement">
@@ -362,7 +363,7 @@
           {/if}
 
           <div class="config-section">
-            <span class="section-label">Export Destination Format</span>
+            <span class="section-label">Export destination</span>
             <div class="target-mode-tabs">
               <button
                 type="button"
@@ -371,7 +372,7 @@
                 on:click={() => (outputMode = 'folder')}
               >
                 <Folder size={14} />
-                <span>Export to Folder</span>
+                <span>Export to folder</span>
               </button>
               <button
                 type="button"
@@ -388,7 +389,7 @@
           <!-- Destination Picker -->
           <div class="config-section">
             <span class="section-label">
-              {outputMode === 'zip' ? 'Save ZIP Archive To' : 'Output Folder'}
+              {outputMode === 'zip' ? 'Save ZIP archive to' : 'Output folder'}
             </span>
             <div class="path-picker-row">
               <input
@@ -446,12 +447,12 @@
 {/if}
 
 <style>
-  .export-help { margin: 0; color: var(--text-secondary); font-size: 12px; }
+  .export-help { margin: 0; color: var(--text-secondary); font-size: var(--type-support); }
   .type-btn:disabled { opacity: .5; cursor: default; }
   .type-name { display: flex; align-items: center; gap: 6px; }
   .type-name :global(svg) { flex: none; color: var(--status-info); }
 
-  .saved-orientation-note { color: var(--text-secondary); font-size: 12px; line-height: 1.6; margin-bottom: 20px; }
+  .saved-orientation-note { color: var(--text-secondary); font-size: var(--type-support); line-height: 1.6; margin-bottom: 20px; }
   .modal-backdrop {
     position: fixed;
     inset: 0;
@@ -512,7 +513,7 @@
   }
 
   .modal-subtitle {
-    font-size: 12px;
+    font-size: var(--type-support);
     color: var(--text-secondary);
     margin: 2px 0 0 0;
   }
@@ -549,7 +550,7 @@
   }
 
   .section-label {
-    font-size: 11.5px;
+    font-size: var(--type-support);
     font-weight: 600;
     color: var(--text-secondary);
     text-transform: uppercase;
@@ -572,7 +573,7 @@
     border: 1px solid var(--border-subtle);
     border-radius: 8px;
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: var(--type-support);
     font-weight: 600;
     cursor: pointer;
     transition: all 0.15s ease;
@@ -602,7 +603,7 @@
     border: 1px solid var(--border-medium);
     border-radius: 8px;
     color: #ffffff;
-    font-size: 11.5px;
+    font-size: var(--type-support);
     outline: none;
   }
 
@@ -612,7 +613,7 @@
     border: 1px solid var(--border-medium);
     border-radius: 8px;
     color: #ffffff;
-    font-size: 12px;
+    font-size: var(--type-support);
     font-weight: 600;
     cursor: pointer;
     transition: background 0.15s ease;
@@ -651,7 +652,7 @@
   }
 
   .type-name {
-    font-size: 12px;
+    font-size: var(--type-support);
     font-weight: 600;
     color: #ffffff;
   }
@@ -661,7 +662,7 @@
   }
 
   .type-desc {
-    font-size: 10.5px;
+    font-size: var(--type-caption);
     color: var(--text-muted);
     margin-top: 2px;
   }
@@ -673,7 +674,7 @@
   }
 
   .section-badge {
-    font-size: 11px;
+    font-size: var(--type-caption);
     font-weight: 600;
     color: #38bdf8;
     background: rgba(56, 189, 248, 0.12);
@@ -697,7 +698,7 @@
     border: 1px solid var(--border-subtle);
     border-radius: 8px;
     color: var(--text-secondary);
-    font-size: 11.5px;
+    font-size: var(--type-support);
     font-weight: 600;
     cursor: pointer;
     transition: all 0.15s ease;
@@ -715,7 +716,7 @@
   }
 
   .corner-arrow {
-    font-size: 12px;
+    font-size: var(--type-support);
     font-weight: 700;
   }
 
@@ -725,7 +726,7 @@
     background: rgba(244, 63, 94, 0.15);
     border: 1px solid rgba(244, 63, 94, 0.4);
     color: #fda4af;
-    font-size: 12px;
+    font-size: var(--type-support);
   }
 
   .modal-footer {
@@ -744,7 +745,7 @@
     background: transparent;
     border: 1px solid var(--border-subtle);
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: var(--type-support);
     font-weight: 600;
     cursor: pointer;
     transition: all 0.15s ease;
@@ -764,7 +765,7 @@
     background: #ffe600;
     border: none;
     color: #000000;
-    font-size: 12px;
+    font-size: var(--type-support);
     font-weight: 700;
     cursor: pointer;
     transition: transform 0.15s ease, box-shadow 0.15s ease;
@@ -808,7 +809,7 @@
   }
 
   .complete-stats {
-    font-size: 13px;
+    font-size: var(--type-control);
     color: var(--text-secondary);
     margin: 4px 0 16px 0;
   }
@@ -828,7 +829,7 @@
     border: 1px solid rgba(245, 158, 11, 0.4);
     border-radius: 8px;
     color: #fde68a;
-    font-size: 12px;
+    font-size: var(--type-support);
     font-weight: 600;
     cursor: pointer;
     transition: all 0.15s ease;
@@ -850,7 +851,7 @@
     border: 1px solid var(--border-medium);
     border-radius: 8px;
     color: #ffffff;
-    font-size: 12px;
+    font-size: var(--type-support);
     font-weight: 600;
     cursor: pointer;
   }
@@ -861,7 +862,7 @@
     border: none;
     border-radius: 8px;
     color: #000000;
-    font-size: 12px;
+    font-size: var(--type-support);
     font-weight: 700;
     cursor: pointer;
   }

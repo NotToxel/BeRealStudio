@@ -42,7 +42,7 @@
           <strong>{$report.newPosts} added · {$report.changed} updated · {$report.removed} removed</strong>
           <p>Net change · {($report.reactionsDelta ?? 0) > 0 ? '+' : ''}{$report.reactionsDelta} RealMojis · {($report.commentsDelta ?? 0) > 0 ? '+' : ''}{$report.commentsDelta} comments</p>
           {#if $report.changes?.length}
-            <details><summary>Review affected posts</summary>
+            <details><summary class="studio-disclosure">Review affected posts</summary>
               {#each $report.changes as [date, change]}<p>{new Date(date).toLocaleString()} · {change}</p>{/each}
             </details>
           {:else}<p>Source, profile or media information changed.</p>{/if}
@@ -60,7 +60,7 @@
             and refresh to restore missing files.
           </p>{/if}
         {#if $report.issues.length}<details>
-            <summary>{$report.issues.length} skipped files</summary>{#each $report.issues as issue}<p>
+            <summary class="studio-disclosure">{$report.issues.length} skipped files</summary>{#each $report.issues as issue}<p>
                 {issue}
               </p>{/each}
           </details>{/if}
@@ -88,7 +88,7 @@
     overflow-wrap: anywhere;
   }
   h2 {
-    font: 600 22px font-outfit;
+    font: 600 22px var(--font-ui);
     color: #fafbff;
   }
   p,

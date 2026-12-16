@@ -1,5 +1,25 @@
 import type { ExplorerData, ExplorerMemory } from './types';
 
+export const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+// Only explicit tokens constrain time. A caption like "Friday night" stays searchable.
+export function parseCaptureTime(text: string) {
+  let weekday: number | undefined;
+  let hour: number | undefined;
+  const phrase = text.trim().toLowerCase()
+    .replace(/(?:^|\s)weekday:([a-z]+)(?=\s|$)/, (token, name: string) => {
+      const index = weekdays.findIndex(day => day.toLowerCase() === name || day.slice(0, 3).toLowerCase() === name);
+      if (index < 0) return token;
+      weekday = index;
+      return '';
+    })
+    .replace(/(?:^|\s)hour:([01]?\d|2[0-3])(?::00)?(?=\s|$)/, (_, value) => {
+      hour = Number(value);
+      return '';
+    }).trim();
+  return { phrase, weekday, hour };
+}
+
 const monthNames = 'january february march april may june july august september october november december'.split(' ');
 const seasons: Record<string, number[]> = { spring: [3, 4, 5], summer: [6, 7, 8], autumn: [9, 10, 11], fall: [9, 10, 11], winter: [12, 1, 2] };
 

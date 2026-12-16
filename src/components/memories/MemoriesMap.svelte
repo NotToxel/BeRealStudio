@@ -81,8 +81,9 @@
   $: located = getLocatedMemories($filteredMemories);
   $: panelItems = $visualQuery ? located : visibleItems;
   let fittedQuery = '';
-  $: if (!$visualQuery) fittedQuery = '';
-  $: if (mapReady && $visualQuery && located.length && !$mapFocusMemory) {
+  $: fitResults = $visualQuery || $explorerFilter.activity;
+  $: if (!fitResults) fittedQuery = '';
+  $: if (mapReady && fitResults && located.length && !$mapFocusMemory) {
     const queryKey = JSON.stringify($explorerFilter);
     if (queryKey !== fittedQuery) {
       fittedQuery = queryKey;
@@ -785,10 +786,10 @@
   .map-actions button, .settings-buttons button { border: 0; border-radius: 9px; background: #f7f9fc; color: #162537; padding: 8px 10px; display: inline-flex; gap: 6px; align-items: center; font-size: 12px; font-weight: 700; cursor: pointer; }
   .map-actions button:disabled { opacity: .55; cursor: not-allowed; }
   .map-actions button:hover:not(:disabled), .settings-buttons button:hover { background: #d9efff; }
-  .offline-label { bottom: 42px; left: 16px; color: #c2d4df; font-size: 10px; background: #111923dc; border-radius: 6px; padding: 5px 7px; }
+  .offline-label { bottom: 42px; left: 16px; color: #c2d4df; font-size: var(--type-caption); background: #111923dc; border-radius: 6px; padding: 5px 7px; }
   .density-legend { position: absolute; z-index: 3; left: 16px; bottom: 42px; display: grid; grid-template-columns: 1fr 1fr; column-gap: 9px; align-items: center; width: 148px; padding: 8px 10px; border-radius: 8px; background: #111923e8; color: #cbdde8; font-size: 9px; }
   .density-legend.with-offline-label { bottom: 72px; }
-  .density-legend strong { grid-column: 1 / -1; color: #f2f8fc; font-size: 10px; margin-bottom: 6px; }
+  .density-legend strong { grid-column: 1 / -1; color: #f2f8fc; font-size: var(--type-caption); margin-bottom: 6px; }
   .density-scale { grid-column: 1 / -1; height: 7px; border-radius: 99px; background: linear-gradient(90deg, #167db4, #20b5d4, #77d9df, #f4dd6d, #fff2b0); margin-bottom: 4px; }
   .density-legend span:last-child { text-align: right; }
   .map-results { position: absolute; z-index: 3; right: 16px; top: 16px; bottom: 16px; width: 420px; display: flex; flex-direction: column; background: #101923f2; border: 1px solid #57718888; border-radius: 14px; overflow: hidden; }
@@ -846,7 +847,7 @@
   .map-tile-settings input { width: 100%; border: 1px solid #6c889a; background: #162a3b; border-radius: 7px; color: white; padding: 8px; }
   .map-tile-settings .tile-error { color: #ffbdbd; margin-top: 8px; }
   .settings-buttons { display: flex; gap: 7px; margin: 11px 0; }
-  .settings-buttons button { font-size: 10px; }
+  .settings-buttons button { font-size: var(--type-caption); }
   .map-tile-settings a { color: #9cdcff; font-size: 11px; }
   .close-button { position: absolute; right: 9px; top: 9px; }
   .map-empty { position: absolute; z-index: 2; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(300px, 60%); text-align: center; padding: 25px; border-radius: 12px; background: #101923ed; }

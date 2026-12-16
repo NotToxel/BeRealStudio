@@ -135,7 +135,7 @@
         <span>Export ZIP</span>
       </button>
 
-      <!-- Create Recap Video -->
+      <!-- Create recap video -->
       <button
         type="button"
         class="btn btn-secondary btn-sm dock-btn"
@@ -144,7 +144,7 @@
         title={selectedPhotos.length ? 'Create a recap from selected photos' : 'Select at least one photo to create a recap'}
       >
         <Sparkles size={13} class="text-violet-300" />
-        <span>Recap Video</span>
+        <span>Recap video</span>
       </button>
 
       <!-- Export Selected Photos -->
@@ -229,7 +229,7 @@
     border: 1px solid rgba(56, 189, 248, 0.3);
     border-radius: 9999px;
     color: #38bdf8;
-    font-size: 12px;
+    font-size: var(--type-support);
     font-weight: 600;
   }
 
@@ -245,7 +245,7 @@
 
   .badge-label {
     color: #bae6fd;
-    font-size: 11.5px;
+    font-size: var(--type-support);
   }
 
   .btn-text-action {
@@ -255,7 +255,7 @@
     background: transparent;
     border: none;
     color: var(--text-secondary, #94a3b8);
-    font-size: 11px;
+    font-size: var(--type-caption);
     font-weight: 500;
     padding: 3.5px 7px;
     border-radius: 6px;
@@ -325,7 +325,7 @@
 
     .dock-btn {
       padding-inline: 8px;
-      font-size: 11px;
+      font-size: var(--type-caption);
     }
   }
 

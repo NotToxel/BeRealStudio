@@ -3,10 +3,12 @@
   import { DropdownMenu } from 'bits-ui';
   import {
     explorerData,
+    activeExplorerView,
     calendarCurrentMonth,
     memoriesByDate,
     rawMemoriesByDate,
     openFeedAt,
+    showMemoryOnMap,
     openContextMenu,
     activeFeedMemory,
     explorerFilterCounts,
@@ -32,6 +34,8 @@
     explorerFilter,
   } from '$lib/memoriesStore';
   import ReactionStack from './ReactionStack.svelte';
+  import SocialAvatar from './SocialAvatar.svelte';
+  import { details, libraryOwner, socialFilter, stamp } from '$lib/morphe';
   import DualCameraFrame from './DualCameraFrame.svelte';
   import type { ExplorerMemory } from '$lib/types';
   import ChevronLeft from 'lucide-svelte/icons/chevron-left';
@@ -119,7 +123,7 @@
 
   // When filters change and current month has 0 matches, automatically jump to the latest matching month
   let lastFilterKey = '';
-  $: filterKey = `${$visualQuery !== null}|${JSON.stringify($explorerFilter)}`;
+  $: filterKey = JSON.stringify([$visualQuery !== null, $explorerFilter, $socialFilter]);
 
   $: if (!isFiltering) lastFilterKey = '';
   $: if (isFiltering && allMatchingDates.length && filterKey !== lastFilterKey) {
@@ -141,7 +145,66 @@
 
   $: if (yearMonth && calendarContainerEl) {
     calendarContainerEl.scrollTop = 0;
+    cardDate = null;
     lateTooltip = null;
+  }
+
+  function fitMonthPicker(panel: HTMLElement) {
+    const container = calendarContainerEl;
+    if (!container) return;
+    function fit() {
+      const bounds = container!.getBoundingClientRect();
+      const top = panel.getBoundingClientRect().top;
+      panel.style.maxHeight = Math.max(0, Math.min(bounds.bottom, window.innerHeight) - top - 12) + 'px';
+    }
+    const observer = new ResizeObserver(fit);
+    observer.observe(container);
+    observer.observe(calendarHeaderEl);
+    fit();
+    return { destroy: () => observer.disconnect() };
+  }
+
+  let cardDate: string | null = null;
+  $: if ($details || $activeFeedMemory || $activeExplorerView !== 'calendar' || isPickerOpen || isSelectionMenuOpen) {
+    cardDate = null;
+    lateTooltip = null;
+  }
+
+  function repositionCard() {
+    lateTooltip = null;
+    if (!cardDate) return;
+    const cell = document.getElementById('calendar-day-' + cardDate);
+    if (cell && cell.matches(':hover, :focus-within')) placeDayCard(cell, cardDate);
+    else cardDate = null;
+  }
+
+  function placeDayCard(cell: HTMLElement, date: string) {
+    if ($details || $activeFeedMemory || isPickerOpen || isSelectionMenuOpen) return;
+    cardDate = date;
+    const card = cell.querySelector<HTMLElement>('.calendar-day-hover-card');
+    const header = cell.closest('.calendar-view-container')?.querySelector('.weekdays-grid');
+    if (!card || !header || !calendarContainerEl) return;
+    const tile = cell.getBoundingClientRect();
+    const bounds = calendarContainerEl.getBoundingClientRect();
+    const top = header.getBoundingClientRect().bottom + 6;
+    const bottom = bounds.top + calendarContainerEl.clientHeight - 6;
+    const left = bounds.left + calendarContainerEl.clientLeft + 6;
+    const right = left + calendarContainerEl.clientWidth - 12;
+    const gap = 8;
+    card.style.maxHeight = Math.max(0, bottom - top) + 'px';
+    const { offsetWidth: width, offsetHeight: height } = card;
+    const above = tile.top - top >= height + gap;
+    const beside = !above && bottom - tile.bottom < height + gap;
+    const toRight = right - tile.right > tile.left - left;
+    const x = beside
+      ? toRight ? tile.right + gap : tile.left - width - gap
+      : tile.left + (tile.width - width) / 2;
+    const y = beside
+      ? tile.top + (tile.height - height) / 2
+      : above ? tile.top - height - gap : tile.bottom + gap;
+    card.style.left = Math.max(left, Math.min(right - width, x)) - tile.left + 'px';
+    card.style.top = Math.max(top, Math.min(bottom - height, y)) - tile.top + 'px';
+    card.dataset.side = beside ? (toRight ? 'right' : 'left') : above ? 'above' : 'below';
   }
 
   function showLateTooltip(anchor: Element | null, memory: ExplorerMemory) {
@@ -250,7 +313,7 @@
   $: matchingMonthMemories = getMonthPosts($memoriesByDate, yearMonth);
   $: hasSeparateMatchingScope = isFiltering && matchingMonthMemories.length > 0 && matchingMonthMemories.length < monthMemories.length;
   $: if (!hasSeparateMatchingScope) isSelectionMenuOpen = false;
-  $: selectionScope = hasSeparateMatchingScope ? matchingMonthMemories : monthMemories;
+  $: selectionScope = isFiltering ? matchingMonthMemories : monthMemories;
   $: allInScopeSelected = selectionScope.length > 0 && selectionScope.every(post => $selectedMemoryIds.has(post.id));
 
   $: defaultPreviewDate = [...$memoriesByDate.keys()].filter((date) => date.startsWith(yearMonth)).sort().at(-1);
@@ -261,8 +324,10 @@
   $: matchedDayPosts = previewDate ? $memoriesByDate.get(previewDate) : undefined;
   $: previewPosts = matchedDayPosts?.length ? matchedDayPosts : (previewDate && $rawMemoriesByDate.get(previewDate)) || [];
   $: previewMemory = previewPosts.find((memory) => memory.id === selectedPreviewId) ?? previewPosts[0];
+  $: previewComments = showDayPreview && $memoryHeaderSettings.showInteractions && previewMemory?.social
+    ? [...previewMemory.social.comments].sort((a,b) => Date.parse(a.postedAt) - Date.parse(b.postedAt)) : [];
   $: previewLocation = previewMemory && $memoryHeaderSettings.showLocation
-    ? formatMemoryLocation(previewMemory, $memoryHeaderSettings)
+    ? formatMemoryLocation(previewMemory, $memoryHeaderSettings) || (previewMemory.location ? 'Show on map' : '')
     : '';
   $: previewIndex = previewPosts.findIndex((memory) => memory.id === previewMemory?.id);
   $: previewColumns = previewPosts.length <= 5 ? previewPosts.length : Math.min(5, Math.ceil(previewPosts.length / 2));
@@ -338,7 +403,12 @@
     if (e.key === 'Shift') {
       isShiftHeld = true;
     }
-    if ($activeFeedMemory || isSelectionMenuOpen || e.defaultPrevented) return;
+    if ($activeExplorerView !== 'calendar' || $details || $activeFeedMemory || isSelectionMenuOpen || e.defaultPrevented) return;
+    if (e.key === 'Escape' && cardDate) {
+      cardDate = null;
+      lateTooltip = null;
+      return;
+    }
     const tag = (e.target as HTMLElement)?.tagName?.toLowerCase();
     if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
 
@@ -381,7 +451,8 @@
 <svelte:window
   on:keydown={handleKeydown}
   on:keyup={handleKeyup}
-  on:blur={() => { isShiftHeld = false; hoveredDateStr = null; }}
+  on:resize={repositionCard}
+  on:blur={() => { isShiftHeld = false; hoveredDateStr = null; cardDate = null; }}
 />
 
 <div class="calendar-workspace" bind:this={calendarWorkspaceEl} bind:clientWidth={workspaceWidth}>
@@ -404,7 +475,7 @@
   class="calendar-view-container"
   class:has-selection={$selectedCount > 0}
   bind:this={calendarContainerEl}
-  on:scroll={() => (lateTooltip = null)}
+  on:scroll={repositionCard}
   data-navigation-scroll="calendar"
 >
   <!-- Sticky Top Header containing BOTH Month Navigation and Weekday Headers in a solid opaque header -->
@@ -439,7 +510,7 @@
 
           <!-- Rich Month / Year Popover -->
           {#if isPickerOpen}
-            <div class="month-picker-popover">
+            <div class="month-picker-popover" use:fitMonthPicker>
               <div class="picker-year-row">
                 <button
                   type="button"
@@ -495,7 +566,7 @@
                   on:click={jumpToLatestMonth}
                 >
                   <Sparkles size={12} class="text-amber-400" />
-                  <span>Latest Month</span>
+                  <span>Latest month</span>
                 </button>
               </div>
             </div>
@@ -625,7 +696,9 @@
         <div
           id="calendar-day-{dateStr}"
           class="day-cell"
+          data-feed-source={primaryPost?.id}
           class:has-memory={hasRawPost}
+          class:show-card={cardDate === dateStr}
           class:is-filtered-out={isFilteredOut}
           class:is-filter-match={isFilterMatch}
           class:is-focused-match={isFocusedMatch}
@@ -635,8 +708,14 @@
           class:is-range-deselect-preview={hasRawPost && previewRange.dates.has(dateStr) && previewRange.isDeselect}
           role="button"
           tabindex={hasRawPost ? 0 : -1}
-          on:mouseenter={() => { if (hasRawPost) hoveredDateStr = dateStr; }}
-          on:mouseleave={() => { if (hoveredDateStr === dateStr) hoveredDateStr = null; }}
+          on:mouseenter={(event) => { if (hasRawPost) { hoveredDateStr = dateStr; placeDayCard(event.currentTarget, dateStr); } }}
+          on:focusin={(event) => {
+            if ((event.target as Element).matches(':focus-visible')) placeDayCard(event.currentTarget, dateStr);
+          }}
+          on:focusout={(event) => {
+            if (cardDate === dateStr && !event.currentTarget.contains(event.relatedTarget as Node)) cardDate = null;
+          }}
+          on:mouseleave={() => { if (hoveredDateStr === dateStr) hoveredDateStr = null; if (cardDate === dateStr) cardDate = null; }}
           on:focus={(event) => {
             if (primaryPost && isLate && event.currentTarget.matches(':focus-visible')) {
               showLateTooltip(event.currentTarget.querySelector('.day-late-badge'), primaryPost);
@@ -732,7 +811,7 @@
               {/if}
 
               <!-- Rich Day Hover Popover (Visible on hover/focus) -->
-              <div class="calendar-day-hover-card" role="tooltip">
+              <div class="calendar-day-hover-card">
                 <div class="cal-hover-top">
                   <span class="cal-hover-date-val">{primaryPost.dateFormatted}</span>
                   <div class="cal-hover-time-tag">
@@ -746,12 +825,20 @@
                     <div class="cal-hover-status-pill">{primaryPost.lateExact || primaryPost.lateDuration || 'Late'}</div>
                   {/if}
 
-                  {#if primaryPost.city || primaryPost.locationName}
+                  {#if $memoryHeaderSettings.showRetakesInCalendar && (primaryPost.retakeCounter ?? 0) > 0}
+                    <div class="cal-hover-loc-row"><RotateCcw size={12}/> {primaryPost.retakeCounter} {primaryPost.retakeCounter === 1 ? 'retake' : 'retakes'}</div>
+                  {/if}
+                  {#if primaryPost.location && $memoryHeaderSettings.showLocation}
+                    <button class="cal-hover-loc-row map-link" title="Show on map"
+                      on:click|stopPropagation={() => showMemoryOnMap(primaryPost)}>
+                      <MapPin size={12}/><span class="cal-hover-loc-text">{primaryPost.city || primaryPost.locationName || 'Show on map'}</span>
+                    </button>
+                  {:else if $memoryHeaderSettings.showLocation && (primaryPost.city || primaryPost.locationName)}
                     <div class="cal-hover-loc-row">
                       <MapPin size={10} class="text-rose-400 flex-shrink-0" />
                       <span class="cal-hover-loc-text">{primaryPost.city || primaryPost.locationName}</span>
                     </div>
-                  {:else}
+                  {:else if $memoryHeaderSettings.showLocation}
                     <div class="cal-hover-loc-row no-loc">
                       <MapPin size={10} class="text-muted opacity-40 flex-shrink-0" />
                       <span class="cal-hover-loc-text text-muted">No GPS coordinates</span>
@@ -769,8 +856,16 @@
                       <span>{rawPosts.length} BeReals on this day</span>
                     </div>
                   {/if}
+                  {#if $memoryHeaderSettings.showInteractions && primaryPost.social?.comments.length}
+                    {@const count = primaryPost.social.comments.length}
+                    <button type="button" class="cal-comments"
+                      on:click|stopPropagation={() => details.set({memory:primaryPost, tab:'comments'})}>
+                      <MessageSquare size={14}/>
+                      {count} {count === 1 ? 'comment' : 'comments'}
+                      <ChevronRight size={14}/>
+                    </button>
+                  {/if}
                 </div>
-                <div class="cal-hover-tip-arrow"></div>
               </div>
             </div>
           {:else}
@@ -822,7 +917,7 @@
         <button type="button" class="btn btn-primary" on:click={() => openFeedAt(previewMemory)}>Open memory <ChevronRight size={16} aria-hidden="true" /></button>
       </div>
       <div class="day-preview-body">
-        <div class="day-preview-image" class:can-advance={previewPosts.length > 1}>
+        <div class="day-preview-image" data-feed-source={previewMemory.id} class:can-advance={previewPosts.length > 1}>
           {#key previewMemory.id}
           <DualCameraFrame
             primarySrc={previewMemory.primaryPath}
@@ -850,7 +945,11 @@
           <p class="day-preview-caption">{previewMemory.caption}</p>
         {/if}
         <ul class="day-preview-facts" aria-label="Memory details">
-          {#if previewLocation}<li class="memory-tag tag-location"><MapPin size={13} aria-hidden="true" /> <span>{previewLocation}</span></li>{/if}
+          {#if previewLocation && previewMemory.location}
+            <li><button class="memory-tag tag-location map-link" title="Show on map" on:click={() => showMemoryOnMap(previewMemory)}>
+              <MapPin size={13} aria-hidden="true" /><span>{previewLocation}</span>
+            </button></li>
+          {:else if previewLocation}<li class="memory-tag tag-location"><MapPin size={13} aria-hidden="true" /> <span>{previewLocation}</span></li>{/if}
           {#if isLateBeReal(previewMemory)}
             <li
               class="memory-tag tag-late"
@@ -858,12 +957,27 @@
               on:mouseleave={() => (lateTooltip = null)}
             ><Clock size={13} aria-hidden="true" /> {previewMemory.lateDuration || 'Late'}</li>
           {/if}
-          {#if previewMemory.retakeCounter > 0}
+          {#if $memoryHeaderSettings.showRetakesInCalendar && (previewMemory.retakeCounter ?? 0) > 0}
             <li class="memory-tag"><RotateCcw size={13} aria-hidden="true" /> {previewMemory.retakeCounter} {previewMemory.retakeCounter === 1 ? 'retake' : 'retakes'}</li>
           {/if}
           {#if previewMemory.btsPath}<li class="memory-tag tag-media"><Film size={13} aria-hidden="true" /> Behind-the-scenes clip</li>{/if}
           {#if previewMemory.isVideo}<li class="memory-tag tag-media"><Film size={13} aria-hidden="true" /> Video</li>{/if}
         </ul>
+        {#if previewComments.length}
+          <button class="day-comments" aria-label="Open comments ({previewComments.length})"
+            on:click={() => details.set({ memory:previewMemory, tab:'comments' })}>
+            <span class="thread-title">Comments <small>{previewComments.length}</small><ChevronRight size={15}/></span>
+            {#each previewComments.slice(-3) as comment}
+              <span class="excerpt">
+                <SocialAvatar user={comment.username} size={30}
+                  own={comment.username === ($explorerData?.userName || $libraryOwner) ? $explorerData?.profilePictureDataUrl : undefined}/>
+                <span><strong>{comment.username}</strong> <time datetime={comment.postedAt}>{stamp(comment.postedAt, previewMemory)}</time>
+                  <span class="message">{comment.text}</span>
+                </span>
+              </span>
+            {/each}
+          </button>
+        {/if}
       </div>
     {:else}
       <h2>Selected day</h2>
@@ -874,7 +988,7 @@
 </div>
 {#if lateTooltip}
   <div class="calendar-late-tooltip" class:below={lateTooltip.below} style:left={`${lateTooltip.x}px`} style:top={`${lateTooltip.y}px`} role="tooltip">
-    <strong>Posted Late</strong>
+    <strong>Posted late</strong>
     <span>{lateTooltip.detail}</span>
   </div>
 {/if}
@@ -977,7 +1091,7 @@
     flex: none;
   }
   .day-preview-image { position: relative; width: 310px; margin-inline: auto; border-radius: 12px; }
-  .day-preview-image :global(.bereal-frame-container) { border-radius: inherit; box-shadow: none; }
+  .day-preview-image :global(.bereal-frame-container) { border-radius: inherit; box-shadow: none; animation: studio-enter var(--transition-normal); }
   .day-preview-image.can-advance :global(.large-canvas-wrap) { cursor: pointer; }
   .day-preview-image :global(.inset-hit:hover),
   .day-preview-image :global(.pip-frame:hover) { outline: 2px solid #7dd3fc; outline-offset: 2px; }
@@ -1018,6 +1132,7 @@
   }
   .day-preview-action { flex: none; }
   .day-preview-action button { width: 100%; min-height: 42px; justify-content: space-between; }
+  .day-preview-facts:empty { display: none; }
   .day-preview-facts {
     display: flex;
     flex-wrap: wrap;
@@ -1045,6 +1160,14 @@
   .memory-tag :global(svg) { flex: none; }
   .memory-tag span { min-width: 0; overflow-wrap: anywhere; }
   .tag-location { --tag-ink: #a6d9f5; }
+  .map-link, .day-comments { cursor:pointer; text-align:left }
+  .map-link:hover, .day-comments:hover .thread-title { text-decoration:underline }
+  .map-link:focus-visible, .day-comments:focus-visible { outline:2px solid #7dd3fc; outline-offset:2px }
+  .day-comments { display:grid; width:100%; gap:12px; margin-top:14px; padding:14px 3px 4px; border-top:1px solid var(--border-medium); color:var(--text-primary); font-size:13px; white-space:normal }
+  .thread-title { display:flex; align-items:center; gap:6px; font-weight:650; font-size:14px }
+  .thread-title small, .excerpt time { color:var(--text-secondary); font-size:11px }
+  .excerpt { display:grid; grid-template-columns:30px minmax(0,1fr); gap:9px; overflow-wrap:anywhere }
+  .message { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2; overflow:hidden; margin-top:3px; white-space:pre-wrap }
   .tag-late { --tag-ink: #ebc085; }
   .tag-media { --tag-ink: #d9c5fa; }
   .day-cell.is-preview-day::after {
@@ -1145,9 +1268,9 @@
   }
 
   .month-picker-trigger-btn {
-    display: inline-flex;
-    width: 184px;
-    justify-content: space-between;
+    display: grid;
+    grid-template-columns: 16px 1fr 14px;
+    width: 232px;
     align-items: center;
     gap: 10px;
     padding: 6px 14px;
@@ -1166,6 +1289,7 @@
   }
 
   .month-title-text {
+    text-align: center;
     white-space: nowrap;
     font-size: 16px;
     font-weight: 800;
@@ -1173,8 +1297,8 @@
     letter-spacing: -0.01em;
   }
 
-  :global(.picker-chevron) {
-    color: var(--text-muted);
+  .month-picker-trigger-btn :global(.picker-chevron) {
+    color: var(--text-secondary);
     transition: transform 0.2s ease;
   }
 
@@ -1187,7 +1311,10 @@
     position: absolute;
     top: calc(100% + 8px);
     left: 0;
-    width: 260px;
+    width: min(280px, calc(100cqw - 40px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
     background: #101017;
     border: 1px solid var(--border-medium);
     border-radius: var(--radius-md);
@@ -1211,6 +1338,7 @@
     }
   }
 
+  .month-picker-popover > div { flex:none }
   .picker-year-row {
     display: flex;
     align-items: center;
@@ -1417,6 +1545,7 @@
 
   .day-cell {
     position: relative;
+    isolation: isolate;
     width: 100%;
     aspect-ratio: 3 / 4;
     min-height: 0;
@@ -1467,13 +1596,17 @@
     pointer-events: none;
   }
 
+  .day-cell.has-memory.show-card {
+    overflow:visible;
+    z-index:5;
+  }
   .day-cell.has-memory:hover {
-    transform: scale(1.05);
+    outline: 2px solid var(--border-focus);
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.8);
     z-index: 5;
   }
 
-  .day-cell.has-memory:active {
+  .day-cell.has-memory:active:not(:has(.calendar-day-hover-card:hover)) {
     transform: scale(0.96);
     transition: transform 0.08s ease;
   }
@@ -1575,9 +1708,8 @@
   /* Rich Day Hover Popover */
   .calendar-day-hover-card {
     position: absolute;
-    bottom: calc(100% + 10px);
-    left: 50%;
-    transform: translateX(-50%) translateY(6px);
+    top: 0;
+    left: 0;
     background: rgba(12, 12, 18, 0.96);
     backdrop-filter: blur(16px);
     -webkit-backdrop-filter: blur(16px);
@@ -1587,20 +1719,41 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
-    min-width: 170px;
-    max-width: 220px;
+    width: 210px;
+    visibility: hidden;
     box-shadow: 0 12px 32px rgba(0, 0, 0, 0.9), 0 0 16px rgba(0, 0, 0, 0.5);
     opacity: 0;
     pointer-events: none;
-    transition: all 0.18s cubic-bezier(0.16, 1, 0.3, 1);
     z-index: 60;
   }
 
-  .day-cell.has-memory:hover .calendar-day-hover-card,
-  .day-cell.has-memory:focus-visible .calendar-day-hover-card {
+  /* Bridge the pointer gap without covering the day buttons. */
+  .calendar-day-hover-card::after { content: ''; position: absolute; }
+  .calendar-day-hover-card:global([data-side="above"])::after { inset: 100% 0 -10px; }
+  .calendar-day-hover-card:global([data-side="below"])::after { inset: -10px 0 100%; }
+  .calendar-day-hover-card:global([data-side="right"])::after { inset: 0 100% 0 -10px; }
+  .calendar-day-hover-card:global([data-side="left"])::after { inset: 0 -10px 0 100%; }
+  .calendar-day-hover-card button { color:#a6d9f5 }
+  .day-cell.show-card .calendar-day-hover-card {
+    visibility: visible;
+    pointer-events: auto;
     opacity: 1;
-    transform: translateX(-50%) translateY(0);
+    animation: reveal-card 130ms ease-out;
   }
+  @keyframes reveal-card { from { opacity: 0; translate: 0 3px; } }
+  .cal-comments {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 7px 9px;
+    margin: 3px 0 0;
+    background: #7dd3fc14;
+    border-radius: 7px;
+    font: 600 12px var(--font-ui);
+    cursor: pointer;
+  }
+  .cal-comments :global(svg:last-child) { margin-left: auto; }
+  .cal-comments:hover, .cal-comments:focus-visible { background: #7dd3fc2b; color: white; }
 
   .cal-hover-top {
     display: flex;
@@ -1622,21 +1775,23 @@
     display: flex;
     align-items: center;
     gap: 4px;
-    font-size: 10.5px;
+    font-size: 12px;
     font-variant-numeric: tabular-nums;
     color: #38bdf8;
     white-space: nowrap;
   }
 
   .cal-hover-details {
+    overflow: auto;
     display: flex;
     flex-direction: column;
     gap: 4px;
   }
 
+  .cal-hover-details > * { flex: none; }
   .cal-hover-status-pill {
     align-self: flex-start;
-    font-size: 9.5px;
+    font-size: 11px;
     font-weight: 700;
     padding: 1px 6px;
     border-radius: 999px;
@@ -1653,7 +1808,7 @@
     display: flex;
     align-items: flex-start;
     gap: 5px;
-    font-size: 10.5px;
+    font-size: 12px;
     line-height: 1.3;
   }
 
@@ -1667,7 +1822,7 @@
 
   .cal-hover-caption-text {
     color: #e4e4e7;
-    font-style: italic;
+    overflow-wrap: anywhere;
     display: -webkit-box;
     -webkit-line-clamp: 2;
     line-clamp: 2;
@@ -1676,23 +1831,13 @@
   }
 
   .cal-hover-multi-tag {
-    font-size: 9.5px;
+    font-size: 11px;
     font-weight: 600;
     color: #a1a1aa;
     padding-top: 2px;
   }
 
-  .cal-hover-tip-arrow {
-    position: absolute;
-    bottom: -5px;
-    left: 50%;
-    transform: translateX(-50%) rotate(45deg);
-    width: 9px;
-    height: 9px;
-    background: #0c0c12;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.16);
-    border-right: 1px solid rgba(255, 255, 255, 0.16);
-  }
+
 
   .day-cell.is-focused-match::before {
     z-index: 13;

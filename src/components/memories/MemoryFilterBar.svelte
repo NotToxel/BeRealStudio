@@ -32,15 +32,25 @@
   import Check from 'lucide-svelte/icons/check';
   import Globe from 'lucide-svelte/icons/globe';
   import Building from 'lucide-svelte/icons/building';
+  import { weekdays } from '$lib/memorySearch';
+  import Clock from 'lucide-svelte/icons/clock';
   import Calendar from 'lucide-svelte/icons/calendar';
   import PhotoContentSearch from './PhotoContentSearch.svelte';
   import { isTauri } from '$lib/tauri';
 
   let showAdvanced = false;
+  let filterBar: HTMLElement;
+
+  function dismissOutside(event: PointerEvent) {
+    if (showAdvanced && !filterBar.contains(event.target as Node)) {
+      closeDropdowns();
+      showAdvanced = false;
+    }
+  }
   let searchInput: HTMLInputElement;
   import { assets, libraryOwner, matching, socialFilter, type Social, type SocialFilters } from '$lib/morphe';
 
-  type Dropdown = keyof SocialFilters | 'country' | 'city' | 'suburb' | 'year' | 'month' | 'location' | 'media' | 'bts' | 'caption';
+  type Dropdown = keyof SocialFilters | 'country' | 'city' | 'suburb' | 'year' | 'month' | 'selectedHour' | 'selectedWeekday' | 'location' | 'media' | 'bts' | 'caption';
   let activeOpenDropdown: Dropdown | null = null;
   let term = '';
   let byFrequency: Partial<Record<Dropdown, boolean>> = {};
@@ -56,7 +66,7 @@
     return [...group.options].sort(([a,left],[b,right]) =>
       compare(frequency,left,right,counts.get(a) ?? 0,counts.get(b) ?? 0));
   }
-  $: countryCount = new Set($explorerData?.uniqueCountries.map(countryLabel)).size;
+  $: countryCount = activeOpenDropdown === 'country' ? new Set($explorerData?.uniqueCountries.map(countryLabel)).size : 0;
   $: countryOptions = activeOpenDropdown === 'country' ? sortedPlaces(counts.byCountry, byFrequency.country) : [];
   $: suburbOptions = activeOpenDropdown === 'suburb' ? sortedPlaces(counts.bySuburb, byFrequency.suburb) : [];
   $: cityGroups = activeOpenDropdown === 'city' ? $citiesByCountry.map(group => ({
@@ -67,8 +77,10 @@
   const normalize = (text: string) => text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
   $: needle = normalize(term.trim());
   $: library = $explorerData?.enhanced;
-  $: people = library ? Array.from(assets(library, $explorerData?.userName || $libraryOwner).people.keys()) : [];
-  $: emojis = [...new Set(library?.events.flatMap(event => event?.realmojis.map(r => r.emoji) ?? []))];
+  $: people = showAdvanced && library ? Array.from(assets(library, $explorerData?.userName || $libraryOwner).people.keys()) : [];
+  $: emojis = showAdvanced && library
+    ? [...new Set(library.events.flatMap(event => event?.realmojis.map(r => r.emoji) ?? []))]
+    : [];
   type Group = { key: keyof SocialFilters; label: string; all: string; options: string[][] };
   // Only evaluate the open facet. Substitute one option at a time so the other
   // filters still apply, including person-specific emoji and activity matches.
@@ -76,10 +88,11 @@
     const totals = new Map<string, number>();
     if (!group) return totals;
     const key = group.key;
+    const values = group.options.map(([value]) => value);
     for (const event of events) {
       const options = key === 'person' ? new Set([...event.comments, ...event.realmojis].map(item => item.username))
         : key === 'emoji' ? new Set(event.realmojis.map(item => item.emoji))
-        : group.options.map(([value]) => value);
+        : values;
       for (const value of options) {
         if (matching(event, { ...filter, [key]: value })) totals.set(value, (totals.get(value) ?? 0) + 1);
       }
@@ -94,7 +107,7 @@
     { key: 'audience', label: 'Audience', all: 'All audiences', options: Array.from(audiences) },
   ] satisfies Group[];
   $: advancedCount = Object.values($socialFilter).filter(Boolean).length +
-    [$explorerFilter.selectedYear, $explorerFilter.selectedMonth, $explorerFilter.selectedCountry,
+    [$explorerFilter.selectedWeekday ?? 'all', $explorerFilter.selectedHour ?? 'all', $explorerFilter.selectedYear, $explorerFilter.selectedMonth, $explorerFilter.selectedCountry,
       $explorerFilter.selectedCity, $explorerFilter.selectedSuburb].filter(value => value !== 'all').length;
 
   function fitMenu(menu: HTMLElement) {
@@ -139,7 +152,7 @@
     if (activeOpenDropdown === name) activeOpenDropdown = null;
   }
 
-  function values<T extends number|string>(value: T | T[] | undefined): T[] {
+  function values<T extends number|string>(value: T | T[] | 'all' | undefined): T[] {
     return Array.isArray(value) ? value : value === undefined || value === 'all' || value === '' ? [] : [value];
   }
   function toggle<T extends number|string>(current: T | T[] | 'all', value: T | 'all'): T | T[] | 'all' {
@@ -168,6 +181,16 @@
     $explorerFilter.selectedSuburb = toggle($explorerFilter.selectedSuburb, value);
     if (value === 'all') closeDropdowns();
   }
+  const timeFilters = [
+    { key: 'selectedWeekday', label: 'Weekday', counts: 'byWeekday', options: [1, 2, 3, 4, 5, 6, 0],
+      format: (day: number) => weekdays[day] },
+    { key: 'selectedHour', label: 'Hour', counts: 'byHour', options: Array.from({ length: 24 }, (_, hour) => hour),
+      format: (hour: number) => String(hour).padStart(2, '0') + ':00' },
+  ] as const;
+  function selectTime(key: typeof timeFilters[number]['key'], value: number | 'all') {
+    $explorerFilter[key] = toggle<number>($explorerFilter[key] ?? 'all', value);
+    if (value === 'all') closeDropdowns();
+  }
   function selectMonth(value: string) {
     $explorerFilter.selectedMonth = toggle($explorerFilter.selectedMonth, value);
     if (value === 'all') closeDropdowns();
@@ -177,6 +200,7 @@
     if (value === 'all') closeDropdowns();
   }
   $: isFiltered =
+    !!$explorerFilter.activity ||
     $explorerFilter.searchQuery !== '' ||
     advancedCount > 0 ||
     $explorerFilter.locationFilter !== 'all' ||
@@ -195,7 +219,7 @@
 <NavigationState name="filter-menu" bind:value={activeOpenDropdown} initial={null} layer={true} />
 <NavigationState name="advanced-filters" bind:value={showAdvanced} initial={false} layer={true} />
 
-<svelte:window on:click={closeDropdowns} />
+<svelte:window on:click={closeDropdowns} on:pointerdown|capture={dismissOutside} />
 
 {#snippet findOption(key: Dropdown, label = '')}
   <div class="option-search">
@@ -221,7 +245,7 @@
   </div>
 {/snippet}
 
-<div class="filter-bar-container">
+<div class="filter-bar-container" bind:this={filterBar}>
   <div class="main-filter-row">
     <!-- Search Input -->
     <div class="search-input-wrap">
@@ -231,7 +255,8 @@
         type="text"
         class="search-input"
         aria-label="Search memories"
-        placeholder={$photoSearchMode ? 'Try dogs in London in summer' : library ? 'Search captions, @people, places or dates...' : 'Search captions, places or dates...'}
+        title="Filter by capture time with weekday:Friday or hour:18, alone or alongside search terms."
+        placeholder={$photoSearchMode ? 'Try dogs in London in summer' : library ? 'Search captions, @people, places or dates…' : 'Search captions, places or dates…'}
         bind:value={$explorerFilter.searchQuery}
       />
       {#if $explorerFilter.searchQuery}
@@ -264,6 +289,7 @@
           class="filter-chip chip-location"
           class:active={$explorerFilter.locationFilter !== 'all'}
           class:is-exclude={$explorerFilter.locationFilter === 'exclude'}
+          aria-expanded={activeOpenDropdown === 'location'}
           on:click={(e) => toggleDropdown('location', e)}
           title="Filter by GPS location"
         >
@@ -275,7 +301,7 @@
             {/if}
             <ChevronDown size={10} class="chip-caret" />
           {:else if $explorerFilter.locationFilter === 'include'}
-            <span>With Location</span>
+            <span>With location</span>
             <span class="chip-count-badge">{counts.locationWithCount}</span>
             <span
               role="button"
@@ -288,7 +314,7 @@
               <X size={11} />
             </span>
           {:else}
-            <span>No Location</span>
+            <span>No location</span>
             <span class="chip-count-badge">{counts.locationWithoutCount}</span>
             <span
               role="button"
@@ -312,7 +338,7 @@
               on:click={() => { setLocationFilter('all'); closeDropdowns(); }}
             >
               <span class="radio-circle"></span>
-              <span class="item-text">Any Location</span>
+              <span class="item-text">Any location</span>
             </button>
             <button
               type="button"
@@ -321,7 +347,7 @@
               on:click={() => { setLocationFilter('include'); closeDropdowns(); }}
             >
               <span class="radio-circle"></span>
-              <span class="item-text">With Location</span>
+              <span class="item-text">With location</span>
               <span class="item-count">{counts.locationWithCount}</span>
             </button>
             <button
@@ -331,7 +357,7 @@
               on:click={() => { setLocationFilter('exclude'); closeDropdowns(); }}
             >
               <span class="radio-circle"></span>
-              <span class="item-text">No Location</span>
+              <span class="item-text">No location</span>
               <span class="item-count">{counts.locationWithoutCount}</span>
             </button>
           </div>
@@ -345,6 +371,7 @@
           class="filter-chip chip-video"
           class:active={$explorerFilter.mediaFilter !== 'all'}
           class:is-exclude={$explorerFilter.mediaFilter === 'exclude'}
+          aria-expanded={activeOpenDropdown === 'media'}
           on:click={(e) => toggleDropdown('media', e)}
           title="Filter by media type (photos / videos)"
         >
@@ -390,7 +417,7 @@
               on:click={() => { setMediaFilter('all'); closeDropdowns(); }}
             >
               <span class="radio-circle"></span>
-              <span class="item-text">Any Media</span>
+              <span class="item-text">Any media</span>
             </button>
             <button
               type="button"
@@ -399,7 +426,7 @@
               on:click={() => { setMediaFilter('include'); closeDropdowns(); }}
             >
               <span class="radio-circle"></span>
-              <span class="item-text">Videos Only</span>
+              <span class="item-text">Videos only</span>
               <span class="item-count">{counts.videoCount}</span>
             </button>
             <button
@@ -409,7 +436,7 @@
               on:click={() => { setMediaFilter('exclude'); closeDropdowns(); }}
             >
               <span class="radio-circle"></span>
-              <span class="item-text">Photos Only</span>
+              <span class="item-text">Photos only</span>
               <span class="item-count">{counts.photoCount}</span>
             </button>
           </div>
@@ -423,12 +450,13 @@
           class="filter-chip chip-bts"
           class:active={$explorerFilter.btsFilter !== 'all'}
           class:is-exclude={$explorerFilter.btsFilter === 'exclude'}
+          aria-expanded={activeOpenDropdown === 'bts'}
           on:click={(e) => toggleDropdown('bts', e)}
           title="Filter by Behind-the-Scenes video clips"
         >
           <Film size={12} />
           {#if $explorerFilter.btsFilter === 'all'}
-            <span>BTS Clips</span>
+            <span>BTS clips</span>
             {#if counts.btsWithCount > 0}
               <span class="chip-count-badge">{counts.btsWithCount}</span>
             {/if}
@@ -480,7 +508,7 @@
               on:click={() => { setBtsFilter('include'); closeDropdowns(); }}
             >
               <span class="radio-circle"></span>
-              <span class="item-text">With BTS Clips</span>
+              <span class="item-text">With BTS clips</span>
               <span class="item-count">{counts.btsWithCount}</span>
             </button>
             <button
@@ -490,7 +518,7 @@
               on:click={() => { setBtsFilter('exclude'); closeDropdowns(); }}
             >
               <span class="radio-circle"></span>
-              <span class="item-text">Without BTS Clips</span>
+              <span class="item-text">Without BTS clips</span>
               <span class="item-count">{counts.btsWithoutCount}</span>
             </button>
           </div>
@@ -504,6 +532,7 @@
           class="filter-chip chip-captions"
           class:active={$explorerFilter.captionFilter !== 'all'}
           class:is-exclude={$explorerFilter.captionFilter === 'exclude'}
+          aria-expanded={activeOpenDropdown === 'caption'}
           on:click={(e) => toggleDropdown('caption', e)}
           title="Filter by captions"
         >
@@ -515,7 +544,7 @@
             {/if}
             <ChevronDown size={10} class="chip-caret" />
           {:else if $explorerFilter.captionFilter === 'include'}
-            <span>With Caption</span>
+            <span>With caption</span>
             <span class="chip-count-badge">{counts.captionWithCount}</span>
             <span
               role="button"
@@ -528,7 +557,7 @@
               <X size={11} />
             </span>
           {:else}
-            <span>No Caption</span>
+            <span>No caption</span>
             <span class="chip-count-badge">{counts.captionWithoutCount}</span>
             <span
               role="button"
@@ -552,7 +581,7 @@
               on:click={() => { setCaptionFilter('all'); closeDropdowns(); }}
             >
               <span class="radio-circle"></span>
-              <span class="item-text">Any Caption</span>
+              <span class="item-text">Any caption</span>
             </button>
             <button
               type="button"
@@ -561,7 +590,7 @@
               on:click={() => { setCaptionFilter('include'); closeDropdowns(); }}
             >
               <span class="radio-circle"></span>
-              <span class="item-text">With Caption</span>
+              <span class="item-text">With caption</span>
               <span class="item-count">{counts.captionWithCount}</span>
             </button>
             <button
@@ -571,7 +600,7 @@
               on:click={() => { setCaptionFilter('exclude'); closeDropdowns(); }}
             >
               <span class="radio-circle"></span>
-              <span class="item-text">Without Caption</span>
+              <span class="item-text">Without caption</span>
               <span class="item-count">{counts.captionWithoutCount}</span>
             </button>
           </div>
@@ -614,6 +643,12 @@
       <span class="count-total">/ {totalMemories}</span>
     </div>
   </div>
+  {#if $explorerFilter.activity}
+    <button class="filter-chip active insight" title="Clear activity filter"
+      on:click={() => $explorerFilter.activity = undefined}>
+      <span>Activity · {$explorerFilter.activity.label}</span><X size={14}/>
+    </button>
+  {/if}
   {#if isTauri() && $explorerData?.memories.length}
     {#key $explorerData.mediaBasePath}
       <PhotoContentSearch open={$photoSearchMode} input={searchInput} archiveKey={$explorerData.mediaBasePath} memories={$explorerData.memories} />
@@ -633,6 +668,7 @@
             type="button"
             class="custom-select-trigger"
             class:is-selected={$explorerFilter.selectedCountry !== 'all'}
+            aria-expanded={activeOpenDropdown === 'country'}
             on:click={(e) => toggleDropdown('country', e)}
           >
             <div class="trigger-left-content">
@@ -641,7 +677,7 @@
                 <span class="trigger-label-text">{labelFor($explorerFilter.selectedCountry)}</span>
               {:else}
                 <Globe size={13} class="text-secondary" />
-                <span class="trigger-label-text text-secondary">All Countries</span>
+                <span class="trigger-label-text text-secondary">All countries</span>
               {/if}
             </div>
             <ChevronDown size={13} class="chevron-arrow" />
@@ -658,7 +694,7 @@
               >
                 <div class="popover-item-left">
                   <Globe size={14} class="text-secondary" />
-                  <span>All Countries</span>
+                  <span>All countries</span>
                 </div>
                 <span class="item-count-badge">{countryCount}</span>
               </button>
@@ -695,6 +731,7 @@
             type="button"
             class="custom-select-trigger"
             class:is-selected={$explorerFilter.selectedCity !== 'all'}
+            aria-expanded={activeOpenDropdown === 'city'}
             on:click={(e) => toggleDropdown('city', e)}
           >
             <div class="trigger-left-content">
@@ -703,7 +740,7 @@
                 <span class="trigger-label-text">{labelFor($explorerFilter.selectedCity)}</span>
               {:else}
                 <Building size={13} class="text-secondary" />
-                <span class="trigger-label-text text-secondary">All Cities</span>
+                <span class="trigger-label-text text-secondary">All cities</span>
               {/if}
             </div>
             <ChevronDown size={13} class="chevron-arrow" />
@@ -720,7 +757,7 @@
               >
                 <div class="popover-item-left">
                   <Building size={14} class="text-secondary" />
-                  <span>All Cities</span>
+                  <span>All cities</span>
                 </div>
                 <span class="item-count-badge">{$explorerData.uniqueCities.length}</span>
               </button>
@@ -756,12 +793,13 @@
 
       {#if $explorerData.uniqueSuburbs && $explorerData.uniqueSuburbs.length > 0}
         <div class="custom-select-group">
-          <span class="custom-select-label">Area / Suburb</span>
+          <span class="custom-select-label">Area or suburb</span>
           {#if $explorerFilter.selectedSuburb !== 'all'}<button class="clear-one" aria-label="Clear Suburb filter" on:click={() => selectSuburb('all')}><X size={13}/>Clear</button>{/if}
           <button
             type="button"
             class="custom-select-trigger"
             class:is-selected={$explorerFilter.selectedSuburb !== 'all'}
+            aria-expanded={activeOpenDropdown === 'suburb'}
             on:click={(e) => toggleDropdown('suburb', e)}
           >
             <div class="trigger-left-content">
@@ -770,7 +808,7 @@
                 <span class="trigger-label-text">{labelFor($explorerFilter.selectedSuburb)}</span>
               {:else}
                 <MapPin size={13} class="text-secondary" />
-                <span class="trigger-label-text text-secondary">All Areas</span>
+                <span class="trigger-label-text text-secondary">All areas</span>
               {/if}
             </div>
             <ChevronDown size={13} class="chevron-arrow" />
@@ -785,7 +823,7 @@
                 class:active={$explorerFilter.selectedSuburb === 'all'}
                 on:click={() => selectSuburb('all')}
               >
-                <span>All Areas</span>
+                <span>All areas</span>
                 <span class="item-count-badge">{$explorerData.uniqueSuburbs.length}</span>
               </button>
 
@@ -819,12 +857,13 @@
             type="button"
             class="custom-select-trigger"
             class:is-selected={$explorerFilter.selectedYear !== 'all'}
+            aria-expanded={activeOpenDropdown === 'year'}
             on:click={(e) => toggleDropdown('year', e)}
           >
             <div class="trigger-left-content">
               <Calendar size={13} class={$explorerFilter.selectedYear !== 'all' ? 'text-amber-400' : 'text-secondary'} />
               <span class="trigger-label-text">
-                {$explorerFilter.selectedYear !== 'all' ? labelFor($explorerFilter.selectedYear) : 'All Years'}
+                {$explorerFilter.selectedYear !== 'all' ? labelFor($explorerFilter.selectedYear) : 'All years'}
               </span>
             </div>
             <ChevronDown size={13} class="chevron-arrow" />
@@ -838,7 +877,7 @@
                 class:active={$explorerFilter.selectedYear === 'all'}
                 on:click={() => selectYear('all')}
               >
-                <span>All Years</span>
+                <span>All years</span>
               </button>
 
               <div class="popover-divider"></div>
@@ -871,6 +910,7 @@
             type="button"
             class="custom-select-trigger"
             class:is-selected={$explorerFilter.selectedMonth !== 'all'}
+            aria-expanded={activeOpenDropdown === 'month'}
             on:click={(e) => toggleDropdown('month', e)}
           >
             <div class="trigger-left-content">
@@ -881,7 +921,7 @@
                   {@const mName = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][parseInt(m) - 1]}
                   {mName} {y}
                 {:else}
-                  All Months
+                  All months
                 {/if}
               </span>
             </div>
@@ -896,7 +936,7 @@
                 class:active={$explorerFilter.selectedMonth === 'all'}
                 on:click={() => selectMonth('all')}
               >
-                <span>All Months</span>
+                <span>All months</span>
               </button>
 
               <div class="popover-divider"></div>
@@ -922,6 +962,34 @@
           {/if}
         </div>
       {/if}
+      {#each timeFilters as facet}
+        {@const selected = values<number>($explorerFilter[facet.key])}
+        {@const all = 'All ' + facet.label.toLowerCase() + 's'}
+        <div class="custom-select-group">
+          <span class="custom-select-label">{facet.label}</span>
+          {#if selected.length}<button class="clear-one" aria-label={'Clear ' + facet.label + ' filter'} on:click={() => selectTime(facet.key, 'all')}><X size={13}/>Clear</button>{/if}
+          <button type="button" class="custom-select-trigger" class:is-selected={selected.length > 0}
+            aria-expanded={activeOpenDropdown === facet.key} on:click={e => toggleDropdown(facet.key, e)}>
+            <div class="trigger-left-content">
+              <svelte:component this={facet.key === 'selectedHour' ? Clock : Calendar} size={13} class={selected.length ? 'text-amber-400' : 'text-secondary'} />
+              <span class="trigger-label-text">{selected.length > 1 ? labelFor(selected) : selected.length ? facet.format(selected[0]) : all}</span>
+            </div>
+            <ChevronDown size={13} class="chevron-arrow" />
+          </button>
+          {#if activeOpenDropdown === facet.key}
+            <div use:fitMenu class="custom-popover-menu">
+              <button type="button" class="popover-item" class:active={!selected.length} on:click={() => selectTime(facet.key, 'all')}>{all}</button>
+              <div class="popover-divider"></div>
+              {#each facet.options.filter(option => counts[facet.counts].has(option) || selected.includes(option)) as option}
+                <button type="button" class="popover-item" class:active={selected.includes(option)} aria-pressed={selected.includes(option)} on:click={() => selectTime(facet.key, option)}>
+                  <span class="popover-item-title">{facet.format(option)}</span>
+                  <span class="item-count-badge">{counts[facet.counts].get(option) ?? 0}</span>
+                </button>
+              {:else}<span class="no-options">No matches</span>{/each}
+            </div>
+          {/if}
+        </div>
+      {/each}
       </div>
       {#if library}
         <div class="social-row">
@@ -971,7 +1039,10 @@
 </div>
 
 <style>
+  .insight { align-self:flex-start; max-width:100%; }
+  .insight span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .filter-bar-container {
+    position: relative;
     display: flex;
     flex-direction: column;
     gap: 10px;
@@ -1021,7 +1092,7 @@
     border: 1px solid var(--border-medium);
     border-radius: var(--radius-md);
     color: var(--text-main);
-    font-size: 12.5px;
+    font-size: var(--type-control);
     transition: border-color 180ms ease, box-shadow 180ms ease;
   }
 
@@ -1072,7 +1143,7 @@
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-full);
     color: var(--text-secondary);
-    font-size: 11.5px;
+    font-size: var(--type-support);
     font-weight: 500;
     cursor: pointer;
     transition: all var(--transition-fast);
@@ -1132,7 +1203,7 @@
   }
 
   .chip-count-badge {
-    font-size: 9.5px;
+    font-size: var(--type-caption);
     font-weight: 700;
     padding: 1px 5px;
     border-radius: var(--radius-full);
@@ -1167,7 +1238,7 @@
     background: #181824;
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-full);
-    font-size: 11.5px;
+    font-size: var(--type-support);
     margin-left: auto;
     transition: all 0.2s ease;
   }
@@ -1187,8 +1258,13 @@
   .advanced-filter-drawer {
     display: grid;
     gap: 12px;
-    padding-top: 12px;
-    border-top: 1px solid var(--border-subtle);
+    position: absolute;
+    inset: calc(100% + 6px) 0 auto;
+    padding: 12px 14px;
+    background: var(--bg-card);
+    border: 1px solid var(--border-medium);
+    border-radius: var(--radius-lg);
+    box-shadow: 0 12px 28px #0008;
     animation: drawerFade 0.15s ease-out;
   }
   .place-date-row, .social-row {
@@ -1202,6 +1278,19 @@
   .place-date-row .custom-select-group:nth-child(2) { flex-grow: 1.7; }
   .place-date-row .custom-select-group:nth-last-child(2) { flex-grow: .7; }
   .social-row .custom-select-group:last-child { flex-grow: 1.2; }
+
+  @media (max-width: 840px) {
+    .advanced-filter-drawer { padding: 10px; gap: 8px; }
+    .place-date-row, .social-row { gap: 6px; }
+    .custom-select-group { flex-basis: 110px; }
+    .advanced-filter-drawer .custom-select-trigger { padding-inline: 6px; }
+    .custom-select-group:has(.clear-one) .custom-select-label {
+      margin-right: 44px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+  }
 
   @keyframes drawerFade {
     from {
@@ -1222,7 +1311,7 @@
   }
 
   .custom-select-label {
-    font-size: 10.5px;
+    font-size: var(--type-caption);
     font-weight: 700;
     color: var(--text-muted);
     text-transform: uppercase;
@@ -1240,7 +1329,7 @@
     border: 1px solid var(--border-medium);
     border-radius: var(--radius-sm);
     color: #ffffff;
-    font-size: 12px;
+    font-size: var(--type-support);
     cursor: pointer;
     transition: all 0.15s ease;
     width: 100%;
@@ -1313,7 +1402,7 @@
   .option-search {
     height:var(--tools-height);
     box-sizing:border-box;
-    font-size:13px;
+    font-size: var(--type-control);
     color:var(--text-secondary);
     position: sticky;
     top: -6px;
@@ -1349,7 +1438,7 @@
   .no-options { padding: 14px; color: var(--text-muted); }
   .custom-popover-menu .popover-item, .popover-menu .popover-item {
     min-height: 38px;
-    font-size: 13px;
+    font-size: var(--type-control);
   }
 
   @keyframes popoverFadeIn {
@@ -1373,7 +1462,7 @@
     border: none;
     border-radius: var(--radius-sm);
     color: #f4f4f5;
-    font-size: 12px;
+    font-size: var(--type-support);
     cursor: pointer;
     text-align: left;
     transition: all 0.12s ease;
@@ -1421,7 +1510,7 @@
     flex: none;
     margin-left: auto;
     font-variant-numeric: tabular-nums;
-    font-size: 10.5px;
+    font-size: var(--type-caption);
     font-weight: 600;
     color: var(--text-muted);
     background: rgba(255, 255, 255, 0.06);
@@ -1440,7 +1529,7 @@
     align-items: center;
     gap: 6px;
     padding: 8px 10px 4px 8px;
-    font-size: 11px;
+    font-size: var(--type-caption);
     font-weight: 700;
     color: #a1a1aa;
     text-transform: uppercase;
@@ -1530,7 +1619,7 @@
     background: transparent;
     border: none;
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: var(--type-support);
     cursor: pointer;
     text-align: left;
     width: 100%;
@@ -1592,7 +1681,7 @@
     border: 1px solid var(--border-medium);
   }
   .active .choice-mark { color: #09111a; background: #81d2ff; border-color: transparent; }
-  .clear-one { display:flex; align-items:center; gap:4px; position:absolute; right:0; top:-3px; color:#97d9ff; cursor:pointer; font-size:11px; padding:2px }
+  .clear-one { display:flex; align-items:center; gap:4px; position:absolute; right:0; top:-3px; color:#97d9ff; cursor:pointer; font-size: var(--type-caption); padding:2px }
   .clear-one:hover { color:white }
   .custom-select-label { min-height:16px }
 

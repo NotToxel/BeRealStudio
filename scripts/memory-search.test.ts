@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { matchesMemoryQuery, parseMemoryQuery } from '../src/lib/memorySearch';
+import { matchesMemoryQuery, parseMemoryQuery, parseCaptureTime } from '../src/lib/memorySearch';
 import type { ExplorerData, ExplorerMemory } from '../src/lib/types';
 
 const archive = { uniqueCities: ['London', 'St. Albans'], uniqueCountries: ['United Kingdom'] } as ExplorerData;
@@ -31,4 +31,10 @@ test('this time of year spans adjacent months in any archive year', () => {
   expect(matchesMemoryQuery(memory('London', 2024, 12), query)).toBe(true);
   expect(matchesMemoryQuery(memory('London', 2025, 2), query)).toBe(true);
   expect(matchesMemoryQuery(memory('London', 2024, 8), query)).toBe(false);
+});
+
+test('capture time tokens combine with search terms and preserve midnight and Sunday', () => {
+  expect(parseCaptureTime('weekday:Sun dogs hour:00:00 in London')).toEqual({ phrase: 'dogs in london', weekday: 0, hour: 0 });
+  expect(parseCaptureTime('hour:18 weekday:Friday')).toEqual({ phrase: '', weekday: 5, hour: 18 });
+  expect(parseCaptureTime('Friday night hour:24 weekday:unknown').phrase).toBe('friday night hour:24 weekday:unknown');
 });

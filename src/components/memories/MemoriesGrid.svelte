@@ -154,24 +154,31 @@
   let isShiftHeld = false;
   let hoveredMemoryId: string | null = null;
 
+  // Index once per Shift gesture instead of scanning the archive on every pointer move.
+  $: rangePositions = isShiftHeld && $lastSelectedMemoryId
+    ? new Map($filteredMemories.map((memory, index) => [memory.id, index]))
+    : null;
+
   $: previewRange = (() => {
     if (!isShiftHeld || !hoveredMemoryId || !$lastSelectedMemoryId) {
       return { memoryIds: new Set<string>(), isDeselect: false, count: 0 };
     }
     const list = $filteredMemories;
-    const lastIdx = list.findIndex((m) => m.id === $lastSelectedMemoryId);
-    const hoverIdx = list.findIndex((m) => m.id === hoveredMemoryId);
-    if (lastIdx === -1 || hoverIdx === -1) {
+    const lastIdx = rangePositions?.get($lastSelectedMemoryId);
+    const hoverIdx = rangePositions?.get(hoveredMemoryId);
+    if (lastIdx === undefined || hoverIdx === undefined) {
       return { memoryIds: new Set<string>(), isDeselect: false, count: 0 };
     }
     const start = Math.min(lastIdx, hoverIdx);
     const end = Math.max(lastIdx, hoverIdx);
-    const slice = list.slice(start, end + 1);
-    const idSet = new Set(slice.map((m) => m.id));
-
-    // Shift-deselect: if ALL items in this candidate range are already selected -> isDeselect is true!
-    const isDeselect = slice.length > 0 && slice.every((m) => $selectedMemoryIds.has(m.id));
-    return { memoryIds: idSet, isDeselect, count: slice.length };
+    const memoryIds = new Set<string>();
+    let isDeselect = true;
+    for (let index = start; index <= end; index++) {
+      const id = list[index].id;
+      memoryIds.add(id);
+      if (!$selectedMemoryIds.has(id)) isDeselect = false;
+    }
+    return { memoryIds, isDeselect, count: end - start + 1 };
   })();
 
   function handleCardClick(memory: ExplorerMemory, e?: MouseEvent) {
@@ -409,10 +416,10 @@
         <Images size={28} class="text-muted" />
       </div>
       {#if $explorerData?.memories.length === 0}
-        <h3 class="empty-title">This Archive Has No Memories</h3>
+        <h3 class="empty-title">This archive has no memories</h3>
         <p class="empty-desc">Use the archive menu to open a different BeReal export.</p>
       {:else}
-        <h3 class="empty-title">No Memories Match Your Filter</h3>
+        <h3 class="empty-title">No memories match your filters</h3>
         <p class="empty-desc">Try clearing your search query or adjusting your filters above.</p>
       {/if}
     </div>
@@ -476,6 +483,7 @@
                 {@const isLateFirst = memory.isLate && isFirst}
                 <div
                   class="grid-card-wrap"
+                  data-feed-source={memory.id}
                   class:is-selected={$selectedMemoryIds.has(memory.id)}
                   class:is-range-preview={previewRange.memoryIds.has(memory.id) && !previewRange.isDeselect}
                   class:is-range-deselect-preview={previewRange.memoryIds.has(memory.id) && previewRange.isDeselect}
@@ -572,7 +580,7 @@
                           </span>
                           <!-- Rich Late Tooltip Popover -->
                           <div class="late-rich-tooltip" role="tooltip">
-                            <div class="late-tooltip-title">Posted Late</div>
+                            <div class="late-tooltip-title">Posted late</div>
                             <div class="late-tooltip-desc">{memory.lateExact || memory.lateDuration || 'Posted after BeReal alert'}</div>
                             <div class="tooltip-tip-arrow"></div>
                           </div>
@@ -909,7 +917,7 @@
     transform: translateX(-50%);
     background: var(--selection-accent);
     color: #15151f;
-    font-size: 10px;
+    font-size: var(--type-caption);
     font-weight: 700;
     padding: 3px 8px;
     border-radius: var(--radius-full);
@@ -940,7 +948,7 @@
     background: rgba(255, 255, 255, 0.04);
     border: 1px solid rgba(255, 255, 255, 0.08);
     color: var(--text-muted);
-    font-size: 10.5px;
+    font-size: var(--type-caption);
     font-weight: 500;
     cursor: pointer;
     opacity: 0.55;
@@ -1027,7 +1035,7 @@
   }
 
   .caption-bubble-text {
-    font-size: 10.5px;
+    font-size: var(--type-caption);
     font-weight: 500;
     color: #f1f5f9;
     line-height: 1.3;
@@ -1156,7 +1164,7 @@
   }
 
   .tooltip-subtag {
-    font-size: 10px;
+    font-size: var(--type-caption);
     font-weight: 700;
     padding: 1px 6px;
     border-radius: 999px;
@@ -1175,7 +1183,7 @@
   }
 
   .late-tooltip-desc {
-    font-size: 10px;
+    font-size: var(--type-caption);
     color: var(--text-secondary);
   }
 
@@ -1186,14 +1194,14 @@
   }
 
   .loc-tooltip-coords {
-    font-size: 10px;
+    font-size: var(--type-caption);
     font-variant-numeric: tabular-nums;
     color: #38bdf8;
   }
 
   .loc-tooltip-action {
     color: var(--text-secondary);
-    font-size: 10px;
+    font-size: var(--type-caption);
     font-weight: 700;
   }
 
@@ -1220,7 +1228,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     min-width: 0;
-    font-size: 10.5px;
+    font-size: var(--type-caption);
   }
 
   .card-meta-right {
@@ -1258,7 +1266,7 @@
     display: inline-flex;
     align-items: center;
     gap: 3px;
-    font-size: 10px;
+    font-size: var(--type-caption);
     color: var(--text-muted);
     white-space: nowrap;
     overflow: hidden;
@@ -1424,7 +1432,7 @@
   }
 
   .month-tooltip-badge {
-    font-size: 10px;
+    font-size: var(--type-caption);
     font-weight: 700;
     color: #38bdf8;
     background: rgba(56, 189, 248, 0.14);

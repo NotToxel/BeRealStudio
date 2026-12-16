@@ -395,7 +395,7 @@
   }
   .saved-trigger {
     flex:none; padding:11px 14px; border:1px solid var(--border-medium); border-radius:var(--radius-md);
-    background:var(--bg-card); font-size:13px; cursor:pointer;
+    background:var(--bg-card); font-size: var(--type-control); cursor:pointer;
   }
   .saved-trigger:hover, .saved-trigger:focus-visible { border-color:var(--status-info); background:#38bdf810; }
   .saved-trigger b { margin-left:auto; padding:2px 9px; border-radius:99px; color:#98d9ff; background:#38bdf819; }
@@ -408,7 +408,7 @@
   .saved-dialog::backdrop { background:#03050abd; }
   .saved-dialog header { justify-content:space-between; padding:16px 20px; border-bottom:1px solid var(--border-medium); }
   .saved-actions, .edit-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-  .saved-actions { padding:14px 20px; border-top:1px solid var(--border-medium); font-size:13px; }
+  .saved-actions { padding:14px 20px; border-top:1px solid var(--border-medium); font-size: var(--type-control); }
   .saved-actions span { margin-right:auto; }
   .saved-meta .edit-actions { margin:12px 0 4px; }
   .saved-dialog header { flex-wrap:wrap; }
@@ -425,9 +425,9 @@
   .saved-photo { aspect-ratio:3/4; border-radius:10px; overflow:hidden; }
   .saved-meta { overflow-wrap:anywhere; }
   .saved-meta h5 { font-size:15px; margin-bottom:12px; }
-  .saved-times { display:grid; grid-template-columns:1fr auto 1fr; align-items:center; gap:12px; font-size:12px; }
+  .saved-times { display:grid; grid-template-columns:1fr auto 1fr; align-items:center; gap:12px; font-size: var(--type-support); }
   .saved-times strong, .saved-times time { display:block; }
-  .saved-times time { color:var(--text-main); font-size:13px; margin-top:4px; font-variant-numeric:tabular-nums; }
+  .saved-times time { color:var(--text-main); font-size: var(--type-control); margin-top:4px; font-variant-numeric:tabular-nums; }
   .saved-times div:last-child strong { color:var(--status-info); }
   @media(max-width:720px) {
     .saved-times { grid-template-columns:1fr; gap:8px; }
@@ -437,7 +437,7 @@
   p, h4, h5, dl, dd { margin: 0; }
   h4, h5, .home-zone p { color: var(--text-main); font-weight: 650; }
   h4 { font-size: 14px; }
-  h5 { font-size: 13px; }
+  h5 { font-size: var(--type-control); }
   .review-intro {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 320px);
@@ -461,12 +461,12 @@
     border-radius: var(--radius-md);
   }
   .queue-toolbar { padding: 10px 12px 6px; }
-  .selection-count, .row-zone, .zone-name, .context-meta > span { font-size: 12px; }
+  .selection-count, .row-zone, .zone-name, .context-meta > span { font-size: var(--type-support); }
   .selection-actions { display: flex; gap: 12px; }
   .text-button {
     padding: 5px 0;
     color: var(--status-info);
-    font-size: 12px;
+    font-size: var(--type-support);
     font-weight: 600;
     cursor: pointer;
   }
@@ -527,7 +527,7 @@
   .photo-details { display: grid; justify-items: start; gap: 8px; min-width: 0; padding-block: 5px; overflow-wrap: anywhere; }
   .comparison { width: 100%; }
   .comparison > div { padding: 7px 0; }
-  .comparison dt { display: flex; align-items: center; gap: 5px; font-size: 12px; }
+  .comparison dt { display: flex; align-items: center; gap: 5px; font-size: var(--type-support); }
   .comparison dd:not(.zone-name), .context-capture { color: var(--text-main); font-weight: 650; font-variant-numeric: tabular-nums; }
   .comparison .suggested-time { border-top: 1px solid var(--border-subtle); }
   .suggested-time dt { color: var(--status-info); }
@@ -556,7 +556,7 @@
     --map-thumbnail-pip-radius: 3px;
   }
   .context-meta { display: grid; gap: 1px; min-width: 0; }
-  .context-meta strong { display: flex; align-items: center; gap: 4px; color: var(--text-main); font-size: 12px; }
+  .context-meta strong { display: flex; align-items: center; gap: 4px; color: var(--text-main); font-size: var(--type-support); }
   .context-meta .place { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .preview-row:focus-visible, .context-post:focus-visible, .suggestions input:focus-visible, .text-button:focus-visible {
     outline: 2px solid var(--status-info);

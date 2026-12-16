@@ -1,8 +1,9 @@
 <script lang="ts">
+  import { DEFAULT_IMAGE_QUALITY } from '$lib/exportDefaults';
   import type { PhotoExportPreferences } from '$lib/memoriesStore';
 
   export let format: PhotoExportPreferences['format'] = 'Jpeg';
-  export let quality = 95;
+  export let quality = DEFAULT_IMAGE_QUALITY;
   export let jpegOnly = false;
   export let showJpegQuality = false;
 
@@ -39,7 +40,7 @@
 
   {#if jpegOnly || showJpegQuality || format === 'Jpeg'}
     <div class="quality-number-row">
-      <span class="quality-label">JPEG Quality</span>
+      <span class="quality-label">JPEG quality</span>
       <div class="number-stepper">
         <button type="button" class="stepper-btn" aria-label="Decrease JPEG quality" disabled={quality <= 50} on:click={() => setQuality(quality - 5)}>−</button>
         <input type="number" class="quality-number-input" aria-label="JPEG quality" min="50" max="100" step="1" value={quality} on:change={commitQuality} />

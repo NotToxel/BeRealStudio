@@ -79,6 +79,7 @@ BeReal Studio is engineered with native Rust algorithms to minimize dependencies
 - Browse your archive as photo cards, a monthly calendar, or a continuous feed.
 - Swap the two cameras, move the selfie inset, and play behind-the-scenes clips.
 - Search by caption, date, or place; filter by media type and location.
+- In Memories or Calendar, open **Filters** to choose one or more weekdays and hours. The filters use the date and time displayed on each post. You can also type `weekday:Friday hour:18` to find Friday posts from 18:00 through 18:59, or combine these terms with a search.
 - Turn on **Visual search** beside the Memories search field. Try `dogs in London in summer`, `computer screen in 2024`, or `blue in December`. The grid, calendar and map share the same results and filters. Setup downloads the [CLIP models](https://huggingface.co/Xenova/clip-vit-base-patch32) once and can be paused. Windows can use the GPU through DirectML, with a CPU fallback. Photos and queries stay on your device.
 - Save one memory as a combined photo or video, an individual camera view, or a motion photo.
 
@@ -122,6 +123,15 @@ BeReal Studio is engineered with native Rust algorithms to minimize dependencies
 9. Once downloaded, select the ZIP or unzipped folder directly in **BeReal Studio**.
 
 ---
+
+### Experimental Morphe backup
+
+Creating this unofficial backup requires Android. You can use an Android device or emulator. Keep a copy of your source files in case the backup format changes.
+
+1. Download [Morphe Manager](https://github.com/MorpheApp/morphe-manager/releases) and the [HX Reborn patches](https://github.com/hxreborn/morphe-patches/releases). Apply the patches to BeReal in Morphe Manager and install the patched app.
+2. In BeReal, open **Settings → HX Reborn patches → Backup** and select **Backup Memories**. Wait for the backup to finish.
+3. Copy all JSON files and photos from **Downloads/BeReal** and **Pictures/BeReal** into one folder on your computer. Keep the original file names.
+4. In BeReal Studio, enable **Settings → Experimental → Morphe backup support**. In **Memories**, open the folder directly or choose **Link Morphe metadata** in an existing archive. Profile and reaction photos download separately.
 
 ## 🛠️ Prerequisites (For Building from Source)
 
@@ -175,9 +185,9 @@ npm run tauri build
 ```
 
 ### Build Artifact Locations:
-- **Windows:** `src-tauri/target/release/bundle/nsis/BeReal Studio_2.9.0_x64-setup.exe` or `src-tauri/target/release/bereal-studio.exe`
-- **macOS Universal:** Build with `bun run tauri build --target universal-apple-darwin`. The outputs are `src-tauri/target/universal-apple-darwin/release/bundle/dmg/BeReal Studio_2.9.0_universal.dmg` and `src-tauri/target/universal-apple-darwin/release/bundle/macos/BeReal Studio.app`.
-- **Linux:** `src-tauri/target/release/bundle/deb/BeReal Studio_2.9.0_amd64.deb` or `appimage/BeReal Studio_2.9.0_amd64.AppImage`
+- **Windows:** `src-tauri/target/release/bundle/nsis/BeReal Studio_2.10.0_x64-setup.exe` or `src-tauri/target/release/bereal-studio.exe`
+- **macOS Universal:** Build with `bun run tauri build --target universal-apple-darwin`. The outputs are `src-tauri/target/universal-apple-darwin/release/bundle/dmg/BeReal Studio_2.10.0_universal.dmg` and `src-tauri/target/universal-apple-darwin/release/bundle/macos/BeReal Studio.app`.
+- **Linux:** `src-tauri/target/release/bundle/deb/BeReal Studio_2.10.0_amd64.deb` or `appimage/BeReal Studio_2.10.0_amd64.AppImage`
 
 ---
 

@@ -1,7 +1,8 @@
+import { DEFAULT_IMAGE_QUALITY } from './exportDefaults';
 import { clearExportLayouts, exportLayout } from './viewerLayout';
 import { countryLabel } from './countryFlags';
 import { experimentalMorpheImport, matching, readCache, restoreOwner, socialFilter, profile, details, setting } from './morphe';
-import { savedPhotoEdits,photoEditKey } from './photoEdits';
+import { savedPhotoEdits, photoEditKey, orientationScan, photoInspections } from './photoEdits';
 import { navigation } from './navigation';
 import { getSystemTimezone } from './timezones';
 import { writable, derived, get } from 'svelte/store';
@@ -10,12 +11,14 @@ import type { ExplorerData, ExplorerMemory, ExplorerFilterState, PipCorner } fro
 import { loadExplorerMemories, scanArchive, readMediaFileDataUrl, convertFileSrc, isTauri } from './tauri';
 import { lastScannedArchivePath, currentArchive } from './stores';
 import { captureTimezoneMemoryKey, captureTimezonesForArchive, localizeMemoryTimezone, rememberCaptureTimezones } from './memoryTimezones';
-import { matchesMemoryQuery, parseMemoryQuery } from './memorySearch';
+import { matchesMemoryQuery, parseMemoryQuery, parseCaptureTime } from './memorySearch';
 
 export const initialFilterState: ExplorerFilterState = {
   searchQuery: '',
   selectedYear: 'all',
   selectedMonth: 'all',
+  selectedWeekday: 'all',
+  selectedHour: 'all',
   selectedCountry: 'all',
   selectedCity: 'all',
   selectedSuburb: 'all',
@@ -40,6 +43,8 @@ explorerData.subscribe(data => {
   // Replacing or disconnecting an archive must not resurrect its old dialogs.
   if (Boolean(data) !== Boolean(previousArchiveData) || data?.mediaBasePath !== previousArchiveData?.mediaBasePath || data?.userName !== previousArchiveData?.userName) {
     clearExportLayouts();
+    orientationScan.set(null);
+    photoInspections.set({});
     navigation.invalidate(key => key.startsWith('memories:') || key.startsWith('app:memory-menu:') || key.startsWith('app:orientation-') ||
       ['explorer-filter', 'calendar-month', 'feed', 'feed-index', 'context-menu', 'memory-export', 'batch-export', 'batch-timezone', 'map-focus', 'orientation-editor', 'orientation-review'].includes(key));
   }
@@ -73,7 +78,7 @@ export const explorerFilter = navigation.store<ExplorerFilterState>('explorer-fi
 
 const noPhotoMatches: ReadonlyMap<string, number> = new Map();
 export const visualQuery = derived([explorerData, explorerFilter, photoSearchMode], ([$data, filter, enabled]) =>
-  enabled && filter.searchQuery.trim() ? parseMemoryQuery(filter.searchQuery, $data) : null);
+  enabled && filter.searchQuery.trim() ? parseMemoryQuery(parseCaptureTime(filter.searchQuery).phrase, $data) : null);
 export const photoContentRanks = derived([explorerData, visualQuery, photoSearchMatches], ([$data, query, matches]) =>
   query?.phrase ? matches?.archive === $data?.mediaBasePath && matches?.phrase === query.phrase
     ? matches.ranks : noPhotoMatches : null);
@@ -441,6 +446,8 @@ export function updateMemoriesTimezone(ids: Set<string>, timezone: string) {
 
 export interface ExplorerFilterCounts {
   socialCandidates: NonNullable<ExplorerMemory["social"]>[];
+  byWeekday: Map<number, number>;
+  byHour: Map<number, number>;
   byYear: Map<number, number>;
   byMonth: Map<string, number>;
   byCountry: Map<string, number>;
@@ -469,6 +476,8 @@ const MONTH = 2;
 const COUNTRY = 4;
 const CITY = 8;
 const SUBURB = 16;
+const WEEKDAY = 32;
+const HOUR = 64;
 
 function increment<Key>(counts: Map<Key, number>, key: Key) {
   counts.set(key, (counts.get(key) ?? 0) + 1);
@@ -487,6 +496,8 @@ const explorerResults = derived([explorerData, explorerFilter, photoContentRanks
   const cityCountsByCountry = new Map<string, Map<string, number>>();
   const counts: ExplorerFilterCounts = {
     socialCandidates: [],
+    byWeekday: new Map(),
+    byHour: new Map(),
     byYear: new Map(),
     byMonth: new Map(),
     byCountry: new Map(),
@@ -504,13 +515,16 @@ const explorerResults = derived([explorerData, explorerFilter, photoContentRanks
     btsCount: 0,
   };
 
-  const query = filter.searchQuery.trim().toLowerCase();
+  const { phrase: query, weekday: searchDay, hour: searchHour } = parseCaptureTime(filter.searchQuery);
   const locationFilter = filter.locationFilter ?? (filter.hasLocationOnly ? 'include' : 'all');
   const btsFilter = filter.btsFilter ?? (filter.hasBtsOnly ? 'include' : 'all');
   const captionFilter = filter.captionFilter ?? (filter.hasCaptionOnly ? 'include' : 'all');
   const mediaFilter = filter.mediaFilter ?? (filter.hasVideoOnly ? 'include' : 'all');
 
+  // Preserve the exact posts matching a People insight, including its event-level filters.
+  const activityIds = filter.activity && new Set(filter.activity.ids);
   for (const memory of $data?.memories ?? []) {
+    if (activityIds && !activityIds.has(memory.id)) continue;
     const matchesSocial = !$data?.enhanced || matching(memory.social, social);
     if (photoRanks && !photoRanks.has(memory.id)) continue;
     if (visual ? !matchesMemoryQuery(memory, visual) : !matchesMemorySearch(memory, query)) continue;
@@ -519,6 +533,12 @@ const explorerResults = derived([explorerData, explorerFilter, photoContentRanks
     let excludedBy = 0;
     if (!accepts(filter.selectedYear, memory.year)) excludedBy |= YEAR;
     if (!accepts(filter.selectedMonth, memory.monthKey)) excludedBy |= MONTH;
+    // Use the same local calendar date and capture time as the post.
+    const weekday = new Date(Date.UTC(memory.year, memory.month - 1, memory.day)).getUTCDay();
+    const hour = Number(memory.timeFormatted.split(':', 1)[0]);
+    if ((searchDay !== undefined && weekday !== searchDay) || (searchHour !== undefined && hour !== searchHour)) continue;
+    if (!accepts(filter.selectedWeekday ?? 'all', weekday)) excludedBy |= WEEKDAY;
+    if (!accepts(filter.selectedHour ?? 'all', hour)) excludedBy |= HOUR;
     const country = countryLabel(memory.country);
     if (!accepts(filter.selectedCountry, country)) excludedBy |= COUNTRY;
     if (!accepts(filter.selectedCity, memory.city)) excludedBy |= CITY;
@@ -544,6 +564,8 @@ const explorerResults = derived([explorerData, explorerFilter, photoContentRanks
     if (!excludedBy && memory.social) counts.socialCandidates.push(memory.social);
     if (!matchesSocial) continue;
     if (excludedBy === 0) memories.push(memory);
+    if (excludedBy === 0 || excludedBy === WEEKDAY) increment(counts.byWeekday, weekday);
+    if (excludedBy === 0 || excludedBy === HOUR) increment(counts.byHour, hour);
     if (excludedBy === 0 || excludedBy === YEAR) increment(counts.byYear, memory.year);
     if (excludedBy === 0 || excludedBy === MONTH) increment(counts.byMonth, memory.monthKey);
     if ((excludedBy === 0 || excludedBy === COUNTRY) && country) increment(counts.byCountry, country);
@@ -585,10 +607,13 @@ export const explorerFilterCounts = derived(explorerResults, result => result.co
 export const citiesByCountry = derived(explorerResults, result => result.cities);
 
 // Count of currently active filters for clear UI indication
-export const activeFilterCount = derived(explorerFilter, ($f) => {
-  let count = 0;
+export const activeFilterCount = derived([explorerFilter, socialFilter], ([$f, social]) => {
+  let count = Object.values(social).filter(Boolean).length;
+  if ($f.activity) count++;
   if ($f.searchQuery.trim()) count++;
   if ($f.selectedYear !== 'all') count++;
+  if (($f.selectedWeekday ?? 'all') !== 'all') count++;
+  if (($f.selectedHour ?? 'all') !== 'all') count++;
   if ($f.selectedMonth !== 'all') count++;
   if ($f.selectedCountry !== 'all') count++;
   if ($f.selectedCity !== 'all') count++;
@@ -862,7 +887,7 @@ export type ExportPreferences = PhotoExportPreferences;
 export const defaultPhotoPreferences: PhotoExportPreferences = {
   exportType: 'combined_pip',
   format: 'Jpeg',
-  quality: 95,
+  quality: DEFAULT_IMAGE_QUALITY,
   embedExif: true,
   embedGps: true,
   isDefaultSet: false,
@@ -885,7 +910,14 @@ function loadSavedPhotoPreferences(): PhotoExportPreferences {
   if (typeof window !== 'undefined') {
     try {
       const saved = localStorage.getItem('bereal_photo_export_prefs') || localStorage.getItem('bereal_export_preferences');
-      if (saved) return { ...defaultPhotoPreferences, ...JSON.parse(saved) };
+      if (saved) {
+        const prefs = { ...defaultPhotoPreferences, ...JSON.parse(saved) };
+        // Older builds persisted their initial value even before the first export.
+        if (!prefs.qualityVersion && !prefs.isDefaultSet && (prefs.quality === 95 || prefs.quality === 92)) {
+          prefs.quality = DEFAULT_IMAGE_QUALITY;
+        }
+        return prefs;
+      }
     } catch {}
   }
   return { ...defaultPhotoPreferences };
@@ -943,7 +975,7 @@ export async function memoryExportSavePath(filename: string, destination: keyof 
 if (typeof window !== 'undefined') {
   photoExportPreferences.subscribe((val) => {
     try {
-      localStorage.setItem('bereal_photo_export_prefs', JSON.stringify(val));
+      localStorage.setItem('bereal_photo_export_prefs', JSON.stringify({ ...val, qualityVersion: 1 }));
     } catch {}
   });
 
@@ -1000,6 +1032,9 @@ export const defaultMemoryHeaderSettings: MemoryHeaderSettings = {
   showLateAddition: true,
   showLatePillsInGrid: true,
   showLatePillsInCalendar: true,
+  showInteractions: true,
+  showRetakesInDetails: true,
+  showRetakesInCalendar: true,
 };
 
 function loadMemoryHeaderSettings(): MemoryHeaderSettings {

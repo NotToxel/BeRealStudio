@@ -48,7 +48,6 @@ export type Report = {
   comments: number;
 };
 export const experimentalMorpheImport = writable(false);
-export const interactions = writable(true);
 export type SocialFilters = Partial<Record<'person' | 'activity' | 'emoji' | 'post' | 'audience', string | string[]>>;
 export const socialFilter = writable<SocialFilters>({});
 export const profile = writable('');
