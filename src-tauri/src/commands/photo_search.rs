@@ -573,7 +573,7 @@ pub async fn search_photo_content(
                 let mut text = TEXT_SEARCH
                     .lock()
                     .map_err(|_| anyhow::anyhow!("Text encoder unavailable"))?;
-                SearchSignal::Text(text.embed(&dir, &query)?)
+                SearchSignal::Text(Box::new(text.embed(&dir, &query)?))
             };
             let data = index
                 .read()
@@ -588,7 +588,7 @@ pub async fn search_photo_content(
 
 enum SearchSignal {
     Color(usize),
-    Text(Embedding),
+    Text(Box<Embedding>),
 }
 
 fn rank(index: &ArchiveIndex, signal: &SearchSignal) -> Vec<String> {
@@ -674,8 +674,8 @@ mod tests {
             3
         );
         let mut text = TextEncoder::load(&model_dir)?;
-        let screen = SearchSignal::Text(text.encode("computer screen")?);
-        let river = SearchSignal::Text(text.encode("buildings along a river")?);
+        let screen = SearchSignal::Text(Box::new(text.encode("computer screen")?));
+        let river = SearchSignal::Text(Box::new(text.encode("buildings along a river")?));
         let cold = index.into_inner().unwrap();
         assert_eq!(
             cold.views.len(),

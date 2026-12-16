@@ -299,19 +299,14 @@ pub enum CombineMode {
     SideBySide,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]
 pub enum PipCorner {
+    #[default]
     TopLeft,
     TopRight,
     BottomLeft,
     BottomRight,
-}
-
-impl Default for PipCorner {
-    fn default() -> Self {
-        PipCorner::TopLeft
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -671,7 +666,7 @@ pub struct FontInfo {
 
 // ─── App Settings (persisted) ─────────────────────────────────────────────────
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
     pub toolkit: ToolkitConfig,
@@ -680,16 +675,6 @@ pub struct AppSettings {
     pub last_output_path: Option<String>,
 }
 
-impl Default for AppSettings {
-    fn default() -> Self {
-        Self {
-            toolkit: ToolkitConfig::default(),
-            recapper: RecapperConfig::default(),
-            last_input_path: None,
-            last_output_path: None,
-        }
-    }
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

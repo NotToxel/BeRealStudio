@@ -111,6 +111,12 @@ pub struct SpatialGrid {
     pub total_count: usize,
 }
 
+impl Default for SpatialGrid {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl SpatialGrid {
     pub fn new() -> Self {
         let mut grid = Self {

@@ -9,18 +9,23 @@ use crate::pipeline::{
     video_ops,
 };
 
+pub struct PairOutput<'a> {
+    pub directory: &'a Path,
+    pub base_name: &'a str,
+}
+
 /// Create an Apple Photos compatible Live Photo pair (.jpg + .mov)
 /// with matching Apple Content Identifier UUIDs in the MakerNote and QuickTime container.
 pub fn create_apple_live_photo_pair(
     composite_image_path: &Path,
     bts_video_path: &Path,
-    output_dir: &Path,
-    base_name: &str,
+    output: PairOutput<'_>,
     datetime: &DateTime<Utc>,
     location: Option<&Location>,
     caption: Option<&str>,
     fallback_timezone: Option<&str>,
 ) -> Result<(PathBuf, PathBuf)> {
+    let PairOutput { directory: output_dir, base_name } = output;
     if !output_dir.exists() {
         std::fs::create_dir_all(output_dir)
             .with_context(|| format!("Failed to create live photo directory: {}", output_dir.display()))?;
@@ -203,8 +208,7 @@ pub fn create_apple_live_photo_package(
         create_apple_live_photo_pair(
             composite_image_path,
             bts_video_path,
-            package_path,
-            base_name,
+            PairOutput { directory: package_path, base_name },
             datetime,
             location,
             caption,

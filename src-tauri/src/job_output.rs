@@ -49,16 +49,21 @@ pub fn list_interrupted_jobs(app: AppHandle, state: State<'_, AppState>) -> Resu
 
 pub const CANCELLED: &str = "Job cancelled.";
 
+pub struct JobPaths {
+    pub destination: String,
+    pub input: String,
+    pub is_directory: bool,
+}
+
 pub async fn run(
     app: AppHandle,
     state: AppState,
     job_id: Option<String>,
     feature: &'static str,
-    destination: String,
-    input: String,
-    is_directory: bool,
+    paths: JobPaths,
     process: impl FnOnce(String, ProgressEmitter) -> Result<ProcessingResult> + Send + 'static,
 ) -> Result<ProcessingResult, String> {
+    let JobPaths { destination, input, is_directory } = paths;
     let logs = state.log_buffer.clone();
     let abort = state.abort_flag.clone();
     let Some(job_id) = job_id else {

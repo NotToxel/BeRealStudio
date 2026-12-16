@@ -330,7 +330,7 @@ fn scan_progress(
                         && f.canonicalize()?.starts_with(&canonical_dir),
                     "Invalid sidecar"
                 );
-                let x: V = serde_json::from_slice(&fs::read(&f)?)?;
+                let x: V = serde_json::from_slice(&fs::read(f)?)?;
                 let p = sidecar(dir, &x)?;
                 Ok((x, p))
             })

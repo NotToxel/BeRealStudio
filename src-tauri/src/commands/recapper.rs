@@ -317,7 +317,8 @@ pub async fn start_recapper(
     config.font_size = config.font_size.clamp(30, 200);
     let destination = config.output_path.clone();
     crate::job_output::run(
-        app, state.inner().clone(), job_id, "recapper", destination, config.input_folder.clone(), false,
+        app, state.inner().clone(), job_id, "recapper",
+        crate::job_output::JobPaths { destination, input: config.input_folder.clone(), is_directory: false },
         move |output_path, emitter| {
             config.output_path = output_path;
             run_recapper(config, photos, emitter)

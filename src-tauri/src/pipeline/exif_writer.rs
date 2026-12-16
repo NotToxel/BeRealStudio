@@ -167,11 +167,15 @@ pub fn write_metadata_exiftool(
         datetime,
         location,
         caption,
-        is_video,
-        apple_asset_id,
-        true,
-        None,
+        ExifToolOptions { is_video, apple_asset_id, adjust_timezone: true, fallback_timezone: None },
     )
+}
+
+pub struct ExifToolOptions<'a> {
+    pub is_video: bool,
+    pub apple_asset_id: Option<&'a str>,
+    pub adjust_timezone: bool,
+    pub fallback_timezone: Option<&'a str>,
 }
 
 pub fn write_metadata_exiftool_with_options(
@@ -180,11 +184,9 @@ pub fn write_metadata_exiftool_with_options(
     datetime: &DateTime<Utc>,
     location: Option<&Location>,
     caption: Option<&str>,
-    is_video: bool,
-    apple_asset_id: Option<&str>,
-    adjust_timezone: bool,
-    fallback_timezone: Option<&str>,
+    options: ExifToolOptions<'_>,
 ) -> Result<()> {
+    let ExifToolOptions { is_video, apple_asset_id, adjust_timezone, fallback_timezone } = options;
     let mut cmd = silent_command(exiftool_path);
     cmd.args(exiftool_metadata_args(datetime, location, caption, is_video, apple_asset_id, adjust_timezone, fallback_timezone));
     cmd.arg(path);
@@ -344,8 +346,11 @@ pub(crate) fn write_metadata_batch(
     direct.into_iter().filter_map(|write| {
         write_metadata_exiftool_with_options(
             exiftool_path, &write.path, &write.datetime, write.location.as_ref(),
-            write.caption.as_deref(), write.is_video, None, adjust_timezone,
-            write.capture_timezone.as_deref().or(fallback_timezone),
+            write.caption.as_deref(),
+            ExifToolOptions {
+                is_video: write.is_video, apple_asset_id: None, adjust_timezone,
+                fallback_timezone: write.capture_timezone.as_deref().or(fallback_timezone),
+            },
         ).err().map(|err| format!("EXIF write error for {}: {err}", write.path.display()))
     }).collect()
 }
@@ -386,7 +391,10 @@ pub fn write_metadata_full(
     if apple_asset_id.is_none() {
         if let Some(exiftool) = detect_exiftool() {
             let is_video = path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mp4") || ext.eq_ignore_ascii_case("mov"));
-            return write_metadata_exiftool_with_options(&exiftool, path, datetime, location, caption, is_video, None, adjust_timezone, fallback_timezone);
+            return write_metadata_exiftool_with_options(
+                &exiftool, path, datetime, location, caption,
+                ExifToolOptions { is_video, apple_asset_id: None, adjust_timezone, fallback_timezone },
+            );
         }
     }
 
@@ -534,7 +542,7 @@ fn build_iptc_bytes(caption: Option<&str>, source: &str, program: &str) -> Vec<u
     let records_len = iptc_records.len() as u32;
     block.extend_from_slice(&records_len.to_be_bytes());
     block.extend_from_slice(&iptc_records);
-    if iptc_records.len() % 2 != 0 {
+    if !iptc_records.len().is_multiple_of(2) {
         block.push(0); // Pad to even
     }
 

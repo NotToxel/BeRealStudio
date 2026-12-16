@@ -41,7 +41,7 @@ pub struct ExplorerMemory {
     pub late_duration: Option<String>,
     pub late_exact: Option<String>,
     pub late_in_seconds: Option<i64>,
-    pub retake_counter: u32,
+    pub retake_counter: Option<u32>,
     pub caption: Option<String>,
     pub location: Option<Location>,
     pub location_name: Option<String>,
@@ -169,7 +169,7 @@ pub(super) fn load_explorer_memories_inner(
         }
 
         // Keep extracted media reusable when the index schema or location data changes.
-        const INDEX_VERSION: u32 = 2;
+        const INDEX_VERSION: u32 = 3;
         let geodata = app
             .and_then(|app| geocoder::get_geodata_path(app).ok())
             .and_then(|path| path.metadata().ok())
@@ -320,7 +320,7 @@ pub(super) fn load_explorer_memories_inner(
             let day_number = format!("{}", day);
             let time_formatted = capture_local_dt.format("%H:%M").to_string();
 
-            let retake_counter = post.retake_counter.unwrap_or(0);
+            let retake_counter = post.retake_counter;
             
             // Calculate moment difference between notification time and actual post time
             let notif_dt = post.notification_at.as_deref().and_then(parser::parse_taken_at);
@@ -853,8 +853,7 @@ fn export_single_memory_inner(opts: ExportSinglePostOptions) -> Result<String> {
                 crate::pipeline::live_photo::create_apple_live_photo_pair(
                         &temp_composite,
                         bts_path,
-                        parent_dir,
-                        file_stem,
+                        crate::pipeline::live_photo::PairOutput { directory: parent_dir, base_name: file_stem },
                         &dt,
                         location.as_ref(),
                         opts.caption.as_deref(),
@@ -964,16 +963,24 @@ fn get_unique_filepath(target_dir: &Path, base_stem: &str, ext: &str) -> PathBuf
     }
 }
 
+#[derive(Clone, Copy)]
+struct BatchRenderOptions<'a> {
+    format: &'a str,
+    quality: u8,
+    embed_exif: bool,
+    fallback_timezone: Option<&'a str>,
+    corner: PipCorner,
+}
+
 fn export_batch_item(
     item: &BatchExportItem,
     target_dir: &Path,
     export_type: &str,
-    format_str: &str,
-    quality: u8,
-    embed_exif: bool,
-    default_fallback_tz: Option<&str>,
-    corner: PipCorner,
+    options: BatchRenderOptions<'_>,
 ) -> Result<Vec<PathBuf>> {
+    let BatchRenderOptions {
+        format: format_str, quality, embed_exif, fallback_timezone: default_fallback_tz, corner,
+    } = options;
     let prim_path = Path::new(&item.primary_path);
     if !prim_path.exists() {
         anyhow::bail!("Primary photo file does not exist: {}", item.primary_path);
@@ -1220,7 +1227,8 @@ fn export_batch_item(
                 let destination = get_unique_filepath(target_dir, &base_name, "jpg");
                 let stem = destination.file_stem().and_then(|s| s.to_str()).unwrap_or(&base_name);
                 crate::pipeline::live_photo::create_apple_live_photo_pair(
-                    &temp_composite, bts_path, target_dir, stem, &raw_dt,
+                    &temp_composite, bts_path,
+                    crate::pipeline::live_photo::PairOutput { directory: target_dir, base_name: stem }, &raw_dt,
                     location.as_ref(), item.caption.as_deref(), fb_tz,
                 ).map(|(jpg, mov)| vec![jpg, mov])
             };
@@ -1299,11 +1307,7 @@ fn export_batch_compositions(
     output: &Path,
     primary_type: &str,
     export_types: &[String],
-    format: &str,
-    quality: u8,
-    embed_exif: bool,
-    fallback_timezone: Option<&str>,
-    corner: PipCorner,
+    options: BatchRenderOptions<'_>,
     observer: Option<&BatchExportObserver>,
 ) -> BatchExportResult {
     let mut selected = Vec::new();
@@ -1336,7 +1340,7 @@ fn export_batch_compositions(
                 return None;
             }
             let outcome = export_batch_item(
-                item, output, composition, format, quality, embed_exif, fallback_timezone, corner,
+                item, output, composition, options,
             ).map_err(|error| format!("Export error for item {} ({}): {}", item.id, composition, error));
             if let Some(observer) = observer {
                 observer.report(Some(observer.completed.fetch_add(1, Ordering::Relaxed) + 1));
@@ -1393,8 +1397,11 @@ pub async fn export_selected_memories(
         let out_dir = Path::new(&opts.output_dir);
         fs::create_dir_all(out_dir).map_err(|error| error.to_string())?;
         let mut result = export_batch_compositions(
-            &opts.items, out_dir, &opts.export_type, &opts.export_types, &opts.format,
-            opts.quality, opts.embed_exif, opts.fallback_timezone.as_deref(), opts.pip_corner.unwrap_or_default(),
+            &opts.items, out_dir, &opts.export_type, &opts.export_types,
+            BatchRenderOptions {
+                format: &opts.format, quality: opts.quality, embed_exif: opts.embed_exif,
+                fallback_timezone: opts.fallback_timezone.as_deref(), corner: opts.pip_corner.unwrap_or_default(),
+            },
             Some(observer),
         );
         result.cancelled |= id.and_then(|id| state.seal_job(id)).is_some();
@@ -1425,8 +1432,11 @@ fn export_selected_memories_zip_inner(
     let temp_dir = output.directory.join(format!("media-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(&temp_dir).map_err(|e| e.to_string())?;
     let mut result = export_batch_compositions(
-        &opts.items, &temp_dir, &opts.export_type, &opts.export_types, &opts.format,
-        opts.quality, opts.embed_exif, opts.fallback_timezone.as_deref(), opts.pip_corner.unwrap_or_default(),
+        &opts.items, &temp_dir, &opts.export_type, &opts.export_types,
+        BatchRenderOptions {
+            format: &opts.format, quality: opts.quality, embed_exif: opts.embed_exif,
+            fallback_timezone: opts.fallback_timezone.as_deref(), corner: opts.pip_corner.unwrap_or_default(),
+        },
         Some(observer),
     );
     observer.report(None);
@@ -1632,6 +1642,21 @@ mod explorer_cache_tests {
 
     use super::*;
 
+    #[test]
+    fn explorer_preserves_zero_and_missing_retakes() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        fs::write(dir.path().join("posts.json"), br#"[
+          {"takenAt":"2026-09-01T12:00:00Z","primary":{"path":"one.jpg","mediaType":"image"},"retakeCounter":0},
+          {"takenAt":"2026-09-02T12:00:00Z","primary":{"path":"two.jpg","mediaType":"image"}},
+          {"takenAt":"2026-09-03T12:00:00Z","primary":{"path":"three.jpg","mediaType":"image"},"retakeCounter":4}
+        ]"#)?;
+        let data = load_explorer_memories_inner(dir.path(), &dir.path().join("cache"), None)?;
+        let mut counts: Vec<_> = data.memories.iter().map(|m| (m.day, m.retake_counter)).collect();
+        counts.sort_unstable();
+        assert_eq!(counts, [(1, Some(0)), (2, None), (3, Some(4))]);
+        Ok(())
+    }
+
     fn write_archive(path: &Path, caption: &str, media: &[u8]) -> Result<()> {
         use zip::write::SimpleFileOptions;
 
@@ -1708,7 +1733,7 @@ mod photo_export_tests {
             ]))?;
             let selected = ["primary_only", "combined_pip"].map(str::to_string);
             let result = export_batch_compositions(
-                &items, &dir, "primary_only", &selected, "Png", 95, false, Some("UTC"), PipCorner::TopLeft,
+                &items, &dir, "primary_only", &selected, BatchRenderOptions { format: "Png", quality: 95, embed_exif: false, fallback_timezone: Some("UTC"), corner: PipCorner::TopLeft },
                 None,);
             assert_eq!(result.total_requested, 3);
             assert_eq!(result.success_count, 3);
@@ -1743,7 +1768,7 @@ mod photo_export_tests {
                 "id": "stable-media-id", "primaryPath": primary, "secondaryPath": secondary,
                 "takenAt": "2024-08-25T12:00:00Z", "photoEdits": edits
             })).unwrap();
-            let outputs = export_batch_item(&item, &dir, kind, "Png", 95, false, Some("UTC"), PipCorner::TopLeft).unwrap();
+            let outputs = export_batch_item(&item, &dir, kind, BatchRenderOptions { format: "Png", quality: 95, embed_exif: false, fallback_timezone: Some("UTC"), corner: PipCorner::TopLeft }).unwrap();
             let expected = image_ops::render_photo(&primary, Some(&secondary), kind, edits, PipCorner::TopLeft, None).unwrap().to_rgb8();
             assert_eq!(image::open(out).unwrap().to_rgb8(), expected, "individual {kind}");
             assert_eq!(image::open(&outputs[0]).unwrap().to_rgb8(), expected, "batch/ZIP item {kind}");

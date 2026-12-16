@@ -45,7 +45,8 @@ pub async fn start_toolkit(
 ) -> Result<ProcessingResult, String> {
     let destination = config.output_path.clone();
     crate::job_output::run(
-        app, state.inner().clone(), job_id, "toolkit", destination, config.input_path.clone(), true,
+        app, state.inner().clone(), job_id, "toolkit",
+        crate::job_output::JobPaths { destination, input: config.input_path.clone(), is_directory: true },
         move |output_path, emitter| {
             config.output_path = output_path;
             run_toolkit(config, emitter)
@@ -210,39 +211,36 @@ pub async fn check_toolkit_conflicts(config: ToolkitConfig) -> Result<Destinatio
                 conflicting_files_count += 1;
             }
         }
-        if post.bts_media.is_some() {
-            if dir_singles.join(format!("{}_bts.mp4", time_str)).exists() {
-                conflicting_files_count += 1;
-            }
+        if post.bts_media.is_some()
+            && dir_singles.join(format!("{}_bts.mp4", time_str)).exists()
+        {
+            conflicting_files_count += 1;
         }
 
         // 2. Combined
-        if config.create_combined {
-            if dir_combined.join(format!("{}_combined.{}", time_str, ext)).exists()
-                || dir_combined.join(format!("{}_combined.mp4", time_str)).exists()
-            {
-                conflicting_files_count += 1;
-            }
+        if config.create_combined
+            && (dir_combined.join(format!("{}_combined.{}", time_str, ext)).exists()
+                || dir_combined.join(format!("{}_combined.mp4", time_str)).exists())
+        {
+            conflicting_files_count += 1;
         }
 
         // 3. Reversed
-        if config.create_reversed {
-            if dir_reversed.join(format!("{}_combined_reversed.{}", time_str, ext)).exists()
-                || dir_reversed.join(format!("{}_combined_reversed.mp4", time_str)).exists()
-            {
-                conflicting_files_count += 1;
-            }
+        if config.create_reversed
+            && (dir_reversed.join(format!("{}_combined_reversed.{}", time_str, ext)).exists()
+                || dir_reversed.join(format!("{}_combined_reversed.mp4", time_str)).exists())
+        {
+            conflicting_files_count += 1;
         }
 
         // 4. Live Photos
-        if config.create_live_photos {
-            if dir_live_photos.join(format!("{}_combined.pvt", time_str)).exists()
+        if config.create_live_photos
+            && (dir_live_photos.join(format!("{}_combined.pvt", time_str)).exists()
                 || dir_live_photos.join(format!("{}_combined_reversed.pvt", time_str)).exists()
                 || dir_live_photos.join(format!("{}_combined.jpg", time_str)).exists()
-                || dir_live_photos.join(format!("{}_combined.mov", time_str)).exists()
-            {
-                conflicting_files_count += 1;
-            }
+                || dir_live_photos.join(format!("{}_combined.mov", time_str)).exists())
+        {
+            conflicting_files_count += 1;
         }
     }
 
@@ -469,8 +467,7 @@ fn run_toolkit(
     let live_photos_created = Arc::new(AtomicUsize::new(0));
     let files_skipped = Arc::new(AtomicUsize::new(0));
     // Collect pairs for combination phase
-    let pairs: Arc<std::sync::Mutex<Vec<(PathBuf, PathBuf, DateTime<chrono::Utc>, Option<Location>, Option<String>, Option<PathBuf>, PhotoEdits, Option<&str>)>>> =
-        Arc::new(std::sync::Mutex::new(Vec::new()));
+    let pairs = std::sync::Mutex::new(Vec::new());
 
     emitter.info("Processing individual files...");
     if !config.photo_edits.is_empty() && (config.create_motion_photos || config.create_live_photos) {
@@ -594,7 +591,12 @@ fn run_toolkit(
         // Collect pairs for combination phase
         if let (Some(p), Some(s)) = (prim_out, sec_out) {
             if let Ok(mut pairs_lock) = pairs.lock() {
-                pairs_lock.push((p, s, dt, post.location.clone(), post.caption.clone(), bts_out, PhotoEdits { primary_rotation: 0, secondary_rotation: 0, ..edits }, capture_timezone));
+                pairs_lock.push(PhotoPair {
+                    primary: p, secondary: s, dt, location: post.location.as_ref(),
+                    caption: post.caption.as_deref(), bts_path: bts_out,
+                    edits: PhotoEdits { primary_rotation: 0, secondary_rotation: 0, ..edits },
+                    capture_timezone,
+                });
             }
         }
 
@@ -620,7 +622,7 @@ fn run_toolkit(
     }
 
     // ── Stage 5: Create combined images ──────────────────────────────────────
-    let pairs_vec = std::mem::take(&mut *pairs.lock().unwrap());
+    let pairs_vec = pairs.into_inner().unwrap();
     let combo_total = pairs_vec.len();
 
     if (config.create_combined || config.create_reversed) && !pairs_vec.is_empty() {
@@ -636,19 +638,21 @@ fn run_toolkit(
             current_file: None,
         });
 
-        pairs_vec.par_iter().for_each(|(prim_path, sec_path, dt, location, caption, bts_path, edits, capture_timezone)| {
+        pairs_vec.par_iter().for_each(|pair| {
+            let PhotoPair { primary: prim_path, secondary: sec_path, dt, bts_path, .. } = pair;
+            let (location, caption, capture_timezone) = (pair.location, pair.caption, pair.capture_timezone);
             if emitter.is_aborted() {
                 return;
             }
 
             let fallback_timezone = capture_timezone.or(config.fallback_timezone.as_deref());
-            let localized = timezone::localize_post_time_with_fallback(dt, location.as_ref(), config.adjust_timezone, fallback_timezone);
+            let localized = timezone::localize_post_time_with_fallback(dt, location, config.adjust_timezone, fallback_timezone);
             let timestamp = &localized.filename_prefix;
 
             if config.create_combined {
                 let ext = config.convert_format.extension();
                 let dest = dir_combined.join(format!("{}_combined.{}", timestamp, ext));
-                match combine_and_save(prim_path, sec_path, &dest, &metadata, dt, location.as_ref(), caption.as_deref(), *edits, *capture_timezone) {
+                match combine_and_save(prim_path, sec_path, &dest, &metadata, pair) {
                     Ok(actual_dest) => {
                         combined_created.fetch_add(1, Ordering::Relaxed);
                         // Samsung/Google Motion photo
@@ -671,13 +675,14 @@ fn run_toolkit(
                                     let result = if config.package_live_photos {
                                         live_photo::create_apple_live_photo_package(
                                             &actual_dest, bts, &dir_live_photos.join(format!("{}.pvt", base_name)),
-                                            dt, location.as_ref(), caption.as_deref(),
+                                            dt, location, caption,
                                             fallback_timezone,
                                         ).map(|_| ())
                                     } else {
                                         live_photo::create_apple_live_photo_pair(
-                                            &actual_dest, bts, &dir_live_photos, &base_name,
-                                            dt, location.as_ref(), caption.as_deref(),
+                                            &actual_dest, bts,
+                                            live_photo::PairOutput { directory: &dir_live_photos, base_name: &base_name },
+                                            dt, location, caption,
                                             fallback_timezone,
                                         ).map(|_| ())
                                     };
@@ -700,7 +705,7 @@ fn run_toolkit(
             if config.create_reversed {
                 let ext = config.convert_format.extension();
                 let dest = dir_reversed.join(format!("{}_combined_reversed.{}", timestamp, ext));
-                match combine_and_save(sec_path, prim_path, &dest, &metadata, dt, location.as_ref(), caption.as_deref(), *edits, *capture_timezone) {
+                match combine_and_save(sec_path, prim_path, &dest, &metadata, pair) {
                     Ok(actual_dest) => {
                         reversed_created.fetch_add(1, Ordering::Relaxed);
                         // Apple Live Photos for reversed composite
@@ -711,13 +716,14 @@ fn run_toolkit(
                                     let result = if config.package_live_photos {
                                         live_photo::create_apple_live_photo_package(
                                             &actual_dest, bts, &dir_live_photos.join(format!("{}.pvt", base_name)),
-                                            dt, location.as_ref(), caption.as_deref(),
+                                            dt, location, caption,
                                             fallback_timezone,
                                         ).map(|_| ())
                                     } else {
                                         live_photo::create_apple_live_photo_pair(
-                                            &actual_dest, bts, &dir_live_photos, &base_name,
-                                            dt, location.as_ref(), caption.as_deref(),
+                                            &actual_dest, bts,
+                                            live_photo::PairOutput { directory: &dir_live_photos, base_name: &base_name },
+                                            dt, location, caption,
                                             fallback_timezone,
                                         ).map(|_| ())
                                     };
@@ -765,22 +771,24 @@ fn run_toolkit(
         let _ = std::fs::remove_dir_all(&working_dir);
     }
 
-    let mut result = make_result(
-        counter.load(Ordering::Relaxed),
-        files_converted.load(Ordering::Relaxed),
-        combined_created.load(Ordering::Relaxed),
-        reversed_created.load(Ordering::Relaxed),
-        motion_photos_created.load(Ordering::Relaxed),
-        live_photos_created.load(Ordering::Relaxed),
-        files_skipped.load(Ordering::Relaxed),
-        errors.lock().unwrap().clone(),
-        start.elapsed().as_secs_f64(),
-        &config.output_path,
-    );
+    let mut result = ProcessingResult {
+        entries_processed: counter.load(Ordering::Relaxed),
+        files_converted: files_converted.load(Ordering::Relaxed),
+        combined_created: combined_created.load(Ordering::Relaxed),
+        reversed_created: reversed_created.load(Ordering::Relaxed),
+        motion_photos_created: motion_photos_created.load(Ordering::Relaxed),
+        live_photos_created: live_photos_created.load(Ordering::Relaxed),
+        files_skipped: files_skipped.load(Ordering::Relaxed),
+        errors: std::mem::take(&mut *errors.lock().unwrap()),
+        duration_secs: start.elapsed().as_secs_f64(),
+        output_path: config.output_path.clone(),
+        capture_range: None,
+        video_duration_secs: None,
+        photos_exported: Some(photos_exported.load(Ordering::Relaxed)),
+    };
     for date in posts.iter().filter_map(|post| parser::parse_taken_at(&post.taken_at)) {
         CaptureDateRange::include(&mut result.capture_range, date.date_naive());
     }
-    result.photos_exported = Some(photos_exported.load(Ordering::Relaxed));
 
     emitter.info(format!(
         "Complete! Processed: {}, Combined: {}, Live Photos: {}, Skipped: {}, Errors: {} ({:.1}s)",
@@ -841,8 +849,11 @@ impl ToolkitMetadata<'_> {
                 Ok(())
             }
             Some(exiftool) => exif_writer::write_metadata_exiftool_with_options(
-                exiftool, path, datetime, location, caption, is_video, None,
-                self.config.adjust_timezone, capture_timezone.or(self.config.fallback_timezone.as_deref()),
+                exiftool, path, datetime, location, caption,
+                exif_writer::ExifToolOptions {
+                    is_video, apple_asset_id: None, adjust_timezone: self.config.adjust_timezone,
+                    fallback_timezone: capture_timezone.or(self.config.fallback_timezone.as_deref()),
+                },
             ),
             None => exif_writer::write_native_metadata(
                 path, datetime, location, caption, None, self.config.adjust_timezone,
@@ -866,17 +877,26 @@ impl ToolkitMetadata<'_> {
     }
 }
 
+struct PhotoPair<'a> {
+    primary: PathBuf,
+    secondary: PathBuf,
+    dt: DateTime<chrono::Utc>,
+    location: Option<&'a Location>,
+    caption: Option<&'a str>,
+    bts_path: Option<PathBuf>,
+    edits: PhotoEdits,
+    capture_timezone: Option<&'a str>,
+}
+
 fn combine_and_save(
     primary: &Path,
     secondary: &Path,
     dest: &Path,
     metadata: &ToolkitMetadata<'_>,
-    dt: &DateTime<chrono::Utc>,
-    location: Option<&Location>,
-    caption: Option<&str>,
-    edits: PhotoEdits,
-    capture_timezone: Option<&str>,
+    pair: &PhotoPair<'_>,
 ) -> anyhow::Result<PathBuf> {
+    let dt = &pair.dt;
+    let edits = pair.edits;
     let config = metadata.config;
     let p_is_video = primary.extension().map(|e| e.eq_ignore_ascii_case("mp4") || e.eq_ignore_ascii_case("mov")).unwrap_or(false);
     let s_is_video = secondary.extension().map(|e| e.eq_ignore_ascii_case("mp4") || e.eq_ignore_ascii_case("mov")).unwrap_or(false);
@@ -901,36 +921,7 @@ fn combine_and_save(
     let _ = filetime::set_file_times(dest, ft, ft);
 
     if config.embed_exif && matches!(config.convert_format, OutputFormat::Jpeg) {
-        let _ = metadata.write(dest, dt, location, caption, capture_timezone, !config.create_motion_photos && !config.create_live_photos);
+        let _ = metadata.write(dest, dt, pair.location, pair.caption, pair.capture_timezone, !config.create_motion_photos && !config.create_live_photos);
     }
     Ok(dest.to_path_buf())
-}
-
-fn make_result(
-    entries: usize,
-    converted: usize,
-    combined: usize,
-    reversed: usize,
-    motion: usize,
-    live: usize,
-    skipped: usize,
-    errors: Vec<String>,
-    duration: f64,
-    output_path: &str,
-) -> ProcessingResult {
-    ProcessingResult {
-        entries_processed: entries,
-        files_converted: converted,
-        combined_created: combined,
-        reversed_created: reversed,
-        motion_photos_created: motion,
-        live_photos_created: live,
-        files_skipped: skipped,
-        errors,
-        duration_secs: duration,
-        output_path: output_path.to_string(),
-        capture_range: None,
-        video_duration_secs: None,
-        photos_exported: None,
-    }
 }

@@ -154,9 +154,9 @@ fn scan_zip_archive(zip_path: &Path, include_preview: bool) -> Result<ArchiveInf
             let norm = name.replace('\\', "/");
             let norm_lower = norm.to_lowercase();
 
-            if norm_lower.ends_with("memories.json") {
-                posts_entry_name = Some(name.clone());
-            } else if norm_lower.ends_with("posts.json") && posts_entry_name.is_none() {
+            if norm_lower.ends_with("memories.json")
+                || (posts_entry_name.is_none() && norm_lower.ends_with("posts.json"))
+            {
                 posts_entry_name = Some(name.clone());
             }
             if norm_lower.ends_with("user.json") && user_entry_name.is_none() {
@@ -253,16 +253,15 @@ fn scan_zip_archive(zip_path: &Path, include_preview: bool) -> Result<ArchiveInf
                         || name_lower.ends_with(".jpeg")
                         || name_lower.ends_with(".png");
 
-                    if is_image && !entry.name().ends_with('/') {
-                        if name_lower.contains("/profile/")
+                    if is_image && !entry.name().ends_with('/')
+                        && (name_lower.contains("/profile/")
                             || name_lower.starts_with("profile/")
                             || name_lower.contains("profile_picture")
                             || name_lower.contains("profile-picture")
-                            || name_lower.contains("avatar")
-                        {
-                            found_pic_entry = Some(entry.name().to_string());
-                            break;
-                        }
+                            || name_lower.contains("avatar"))
+                    {
+                        found_pic_entry = Some(entry.name().to_string());
+                        break;
                     }
                 }
             }
