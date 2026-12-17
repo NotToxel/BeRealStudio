@@ -1,16 +1,12 @@
 <script lang="ts">
-  import { DEFAULT_IMAGE_QUALITY } from '$lib/exportDefaults';
   import { viewerLayout } from '$lib/viewerLayout';
-  import { getSystemTimezone } from '$lib/timezones';
   import NavigationState from '$components/NavigationState.svelte';
-  import { exportMedia } from '$lib/downloadMemory';
   import { openOrientationEditor } from "$lib/photoEdits";
   import RotateCw from "lucide-svelte/icons/rotate-cw";
   import { fade } from 'svelte/transition';
   import type { ExplorerMemory } from '$lib/types';
-  import { isMemoryVideo, isFirstBeRealOfDay, openExportModal, getFormattedExportFilename, formatMemoryCaptureTime, memoryExportSavePath } from '$lib/memoriesStore';
-  import { exportSingleMemory, revealInFolder, renderPhotoPreview } from '$lib/tauri';
-  import { save } from '@tauri-apps/plugin-dialog';
+  import { isMemoryVideo, isFirstBeRealOfDay, openExportModal, getFormattedExportFilename, formatMemoryCaptureTime } from '$lib/memoriesStore';
+  import { revealInFolder } from '$lib/tauri';
   import MoreHorizontal from 'lucide-svelte/icons/ellipsis';
   import FolderOpen from 'lucide-svelte/icons/folder-open';
   import Download from 'lucide-svelte/icons/download';
@@ -28,7 +24,13 @@
   import FileText from 'lucide-svelte/icons/file-text';
   import Music from 'lucide-svelte/icons/music';
 
+  import { canShareImage, imageFile, performWriteToClipboard, saveMemory, timestamps } from '$lib/memoryMenuActions';
+  import type { ExportSinglePostOptions } from '$lib/types';
+  import { onDestroy, type Snippet } from 'svelte';
+
   export let memory: ExplorerMemory;
+  export let children: Snippet | undefined = undefined;
+  export let context: { close: () => void; feedback: (label: string, text: string) => void } | undefined = undefined;
 
   const { forExport } = viewerLayout();
   let isOpen = false;
@@ -36,26 +38,6 @@
   let copiedInfo: { label: string; text: string } | null = null;
 
   let trigger: HTMLButtonElement;
-
-  function timestamps(post: ExplorerMemory) {
-    const zone = post.timezoneOverride || post.timezone || getSystemTimezone();
-    const taken = new Date(post.takenAt);
-    const posted = new Date(post.social?.postedAt || '');
-    try {
-      const date = new Intl.DateTimeFormat(undefined, { timeZone: zone, dateStyle: 'medium' });
-      const clock = new Intl.DateTimeFormat(undefined, { timeZone: zone, timeStyle: 'medium', hourCycle: 'h23' });
-      const offset = new Intl.DateTimeFormat(undefined, { timeZone: zone, timeZoneName: 'longOffset' })
-        .formatToParts(taken).find(part => part.type === 'timeZoneName')?.value;
-      const day = date.format(taken);
-      return {
-        zone, offset, day, time: clock.format(taken),
-        posted: Number.isFinite(+posted) && +posted !== +taken
-          ? (date.format(posted) === day ? '' : date.format(posted) + ' · ') + clock.format(posted) : '',
-      };
-    } catch {
-      return { zone, offset: '', day: post.dateFormatted, time: post.timeFormatted, posted: '' };
-    }
-  }
 
   function positionMenu(node: HTMLElement) {
     // The top layer escapes the feed's scrolling cards and the native detail dialog.
@@ -95,6 +77,7 @@
   }
 
   function closeMenu() {
+    context?.close();
     isOpen = false;
   }
 
@@ -111,30 +94,18 @@
     }
   }
 
-  const canShareImage = typeof navigator !== 'undefined' && !!navigator.share &&
-    navigator.canShare?.({ files: [new File(['x'], 'BeReal.png', { type: 'image/png' })] });
-
-  async function imageFile(mem: ExplorerMemory, path: string) {
-    const kind = mem.secondaryPath ? 'combined_pip' : 'primary_only';
-    const media = exportMedia(mem, path, kind, forExport(path));
-    const { dataUrl } = await renderPhotoPreview(media.primaryPath, media.secondaryPath,
-      kind, media.photoEdits, media.pipCorner, true);
-    const bytes = Uint8Array.from(atob(dataUrl.split(',')[1]), c => c.charCodeAt(0));
-    return new File([bytes], 'BeReal.png', { type: 'image/png' });
-  }
-
   async function sendImage(action: 'copy' | 'share') {
     closeMenu();
     if (!memory.primaryPath || isExporting) return;
     isExporting = true;
     try {
       if (action === 'share') {
-        const file = await imageFile(memory, memory.primaryPath);
+        const file = await imageFile(memory, memory.primaryPath, forExport(memory.primaryPath));
         await navigator.share({ files: [file] });
       } else {
         // Start the clipboard write during the click, while user activation is live.
         await navigator.clipboard.write([new ClipboardItem({
-          'image/png': imageFile(memory, memory.primaryPath),
+          'image/png': imageFile(memory, memory.primaryPath, forExport(memory.primaryPath)),
         })]);
         showFeedback('Copied image');
       }
@@ -148,80 +119,17 @@
     }
   }
 
-  async function handleExport(exportType: 'combined_pip' | 'combined_sidebyside' | 'primary_only' | 'secondary_only' | 'bts_only' | 'motion_photo' | 'apple_live_photo' | 'apple_live_photo_pvt') {
+  async function handleExport(exportType: ExportSinglePostOptions['exportType']) {
+    if (isExporting) return;
     closeMenu();
-    if (!memory.primaryPath) return;
-
+    isExporting = true;
     try {
-      isExporting = true;
-      const media = exportMedia(memory, memory.primaryPath, exportType, forExport(memory.primaryPath));
-      const isVideo = isMemoryVideo(memory) || exportType === 'bts_only';
-      const ext = isVideo ? 'mp4' : exportType === 'apple_live_photo_pvt' ? 'pvt' : 'jpg';
-      const defaultFilename = getFormattedExportFilename(memory, exportType, ext);
-      const filters = isVideo
-        ? [{ name: 'MP4 Video', extensions: ['mp4'] }]
-        : exportType === 'apple_live_photo_pvt'
-          ? [{ name: 'Apple Live Photo package', extensions: ['pvt'] }]
-          : [{ name: 'JPEG Image', extensions: ['jpg', 'jpeg'] }];
-
-      const savePath = await save({
-        defaultPath: await memoryExportSavePath(defaultFilename),
-        filters,
-      });
-
-      if (!savePath) {
-        isExporting = false;
-        return;
-      }
-
-      await exportSingleMemory({
-        memoryIndex: memory.index,
-        ...media,
-        btsPath: memory.btsPath,
-        outputPath: savePath,
-        exportType,
-        format: 'Jpeg',
-        quality: DEFAULT_IMAGE_QUALITY,
-        embedExif: true,
-        takenAt: memory.takenAt,
-        fallbackTimezone: memory.timezoneOverride,
-        latitude: memory.location?.latitude,
-        longitude: memory.location?.longitude,
-        caption: memory.caption,
-      });
-
-      isExporting = false;
+      await saveMemory(memory, exportType, forExport(memory.primaryPath));
     } catch (err) {
-      console.error('Failed to export single memory:', err);
+      showFeedback('Couldn’t export BeReal');
+      console.error(err);
+    } finally {
       isExporting = false;
-    }
-  }
-
-  async function performWriteToClipboard(text: string): Promise<boolean> {
-    try {
-      if (navigator.clipboard && window.isSecureContext) {
-        await navigator.clipboard.writeText(text);
-        return true;
-      }
-    } catch (e) {
-      console.warn('Standard clipboard write failed, trying fallback:', e);
-    }
-
-    try {
-      const textarea = document.createElement('textarea');
-      textarea.value = text;
-      textarea.style.position = 'fixed';
-      textarea.style.left = '-999999px';
-      textarea.style.top = '-999999px';
-      document.body.appendChild(textarea);
-      textarea.focus();
-      textarea.select();
-      const success = document.execCommand('copy');
-      document.body.removeChild(textarea);
-      return success;
-    } catch (err) {
-      console.error('Fallback clipboard copy failed:', err);
-      return false;
     }
   }
 
@@ -230,267 +138,279 @@
     if (!text) return;
     const success = await performWriteToClipboard(text);
     if (success) showFeedback(`Copied ${label}`, text);
+    else showFeedback(`Couldn’t copy ${label}`);
   }
 
   let feedbackTimer: ReturnType<typeof setTimeout>;
+  onDestroy(() => clearTimeout(feedbackTimer));
   function showFeedback(label: string, text = '') {
+    if (context) return context.feedback(label, text);
     clearTimeout(feedbackTimer);
     copiedInfo = { label, text };
     feedbackTimer = setTimeout(() => copiedInfo = null, 2500);
   }
 </script>
 
-<NavigationState record={false} name="memory-menu:{memory.id}" bind:value={isOpen} initial={false} layer={true} />
+{#snippet actions()}
+  {@const captureTime = formatMemoryCaptureTime(memory)}
+  {@const song = memory.social?.music?.trim()}
+  {@const stamp = timestamps(memory)}
+  {@const main = memory.social?.isMain ?? isFirstBeRealOfDay(memory)}
+  <div class="capture">
+    <div><strong>{stamp.day}</strong>
+      <span class="state" class:late={main && memory.isLate} class:extra={!main} title={main ? memory.lateExact : undefined}>
+        {!main ? 'Bonus' : memory.isLate ? memory.lateDuration || 'Late' : 'On time'}
+      </span>
+    </div>
+    <div>Captured <time datetime={memory.takenAt}>{stamp.time}</time></div>
+    {#if stamp.posted}<div>Posted <time datetime={memory.social?.postedAt}>{stamp.posted}</time></div>{/if}
+    <div class="zone"><span>{stamp.zone}</span><span>{stamp.offset}</span></div>
+  </div>
+  <div class="menu-divider"></div>
+  {@render children?.()}
+  <div class="menu-section">
+    {#if memory.primaryPath}
+      <button type="button" class="menu-item" disabled={isExporting}
+        on:click={() => handleExport(memory.secondaryPath ? 'combined_pip' : 'primary_only')}>
+        <Download size={16} />
+        <span>Save BeReal</span>
+      </button>
+      <button type="button" class="menu-item" on:click={handleOpenExportDialog}>
+        <SlidersHorizontal size={16} />
+        <span>Export…</span>
+      </button>
+      {#if !isMemoryVideo(memory)}
+        <button type="button" class="menu-item" disabled={isExporting} on:click={() => sendImage('copy')}>
+          <Copy size={16} />
+          <span>Copy image</span>
+        </button>
+        {#if canShareImage}
+          <button type="button" class="menu-item" disabled={isExporting} on:click={() => sendImage('share')}>
+            <Share2 size={16} />
+            <span>Share…</span>
+          </button>
+        {/if}
+      {/if}
+    {/if}
 
-<div class="action-menu-wrap">
-  <button
-    type="button"
-    bind:this={trigger}
-    aria-haspopup="dialog"
-    aria-expanded={isOpen}
-    class="menu-trigger-btn"
-    class:active={isOpen}
-    on:click={toggleMenu}
-    title="Memory options"
-    aria-label="Memory options"
-  >
-    <MoreHorizontal size={18} />
-  </button>
+    {#if memory.primaryPath && !isMemoryVideo(memory)}
+      <button type="button" class="menu-item" on:click={() => { closeMenu(); openOrientationEditor(memory); }}>
+        <RotateCw size={16} /><span>Edit…</span>
+      </button>
+    {/if}
+  </div>
+  {#if memory.primaryPath && (memory.secondaryPath || memory.btsPath)}
+    <details class="quick-save">
+      <summary class="menu-item"><ChevronRight size={16} />Quick save</summary>
+      {#if memory.secondaryPath}
+        <button type="button" class="menu-item" disabled={isExporting} on:click={() => handleExport('combined_sidebyside')}>
+          <SlidersHorizontal size={14} />
+          <span>Save side by side</span>
+        </button>
+        <button type="button" class="menu-item" on:click={() => handleExport('primary_only')}>
+          <Camera size={14} />
+          <span>Save main camera</span>
+        </button>
 
-  {#if isOpen}
-    {@const captureTime = formatMemoryCaptureTime(memory)}
-    {@const song = memory.social?.music?.trim()}
-    {@const stamp = timestamps(memory)}
-    {@const main = memory.social?.isMain ?? isFirstBeRealOfDay(memory)}
-    <div class="menu-popover" popover="manual" use:positionMenu role="dialog" aria-label="Memory actions" tabindex="-1"
-      on:click|stopPropagation on:keydown|stopPropagation={(e) => {
-        if (e.key === 'Escape') { e.preventDefault(); closeMenu(); trigger.focus({ preventScroll: true }); }
-      }}>
-      <div class="capture">
-        <div><strong>{stamp.day}</strong>
-          <span class="state" class:late={main && memory.isLate} class:extra={!main} title={main ? memory.lateExact : undefined}>
-            {!main ? 'Bonus' : memory.isLate ? memory.lateDuration || 'Late' : 'On time'}
-          </span>
-        </div>
-        <div>Captured <time datetime={memory.takenAt}>{stamp.time}</time></div>
-        {#if stamp.posted}<div>Posted <time datetime={memory.social?.postedAt}>{stamp.posted}</time></div>{/if}
-        <div class="zone"><span>{stamp.zone}</span><span>{stamp.offset}</span></div>
-      </div>
-      <div class="menu-divider"></div>
-      <div class="menu-section">
+        <button type="button" class="menu-item" on:click={() => handleExport('secondary_only')}>
+          <User size={14} />
+          <span>Save selfie camera</span>
+        </button>
+      {/if}
+
+      {#if memory.btsPath}
+        <button type="button" class="menu-item" on:click={() => handleExport('bts_only')}>
+          <Film size={14} />
+          <span>Save BTS video (.mp4)</span>
+        </button>
+        <button type="button" class="menu-item" on:click={() => handleExport('motion_photo')}>
+          <Sparkles size={14} />
+          <span>Save Motion Photo (Android)</span>
+        </button>
+        <button type="button" class="menu-item" on:click={() => handleExport('apple_live_photo')}>
+          <Sparkles size={14} />
+          <span>Save Apple Live Photo (iOS)</span>
+        </button>
+        <button type="button" class="menu-item" on:click={() => handleExport('apple_live_photo_pvt')}>
+          <Sparkles size={14} />
+          <span>Save Apple Live Photo package (.pvt)</span>
+        </button>
+      {/if}
+    </details>
+  {/if}
+
+  <div class="menu-divider"></div>
+  {#if memory.primaryPath || memory.secondaryPath || memory.btsPath}
+    <div class="inline-reveal-row">
+      <span class="inline-reveal-label">
+        <FolderOpen size={13} />
+        <span>Reveal in folder</span>
+      </span>
+      <div class="inline-reveal-buttons">
         {#if memory.primaryPath}
-          <button type="button" class="menu-item" disabled={isExporting}
-            on:click={() => handleExport(memory.secondaryPath ? 'combined_pip' : 'primary_only')}>
-            <Download size={16} />
-            <span>Save BeReal</span>
-          </button>
-          <button type="button" class="menu-item" on:click={handleOpenExportDialog}>
-            <SlidersHorizontal size={16} />
-            <span>Export…</span>
-          </button>
-          {#if !isMemoryVideo(memory)}
-            <button type="button" class="menu-item" disabled={isExporting} on:click={() => sendImage('copy')}>
-              <Copy size={16} />
-              <span>Copy image</span>
-            </button>
-            {#if canShareImage}
-              <button type="button" class="menu-item" disabled={isExporting} on:click={() => sendImage('share')}>
-                <Share2 size={16} />
-                <span>Share…</span>
-              </button>
-            {/if}
-          {/if}
-        {/if}
-
-        {#if memory.primaryPath && !isMemoryVideo(memory)}
-          <button type="button" class="menu-item" on:click={() => { closeMenu(); openOrientationEditor(memory); }}>
-            <RotateCw size={16} /><span>Edit…</span>
-          </button>
-        {/if}
-      </div>
-      {#if memory.primaryPath && (memory.secondaryPath || memory.btsPath)}
-        <details class="quick-save">
-          <summary class="menu-item"><ChevronRight size={16} />Quick save</summary>
-          {#if memory.secondaryPath}
-            <button type="button" class="menu-item" on:click={() => handleExport('combined_sidebyside')}>
-              <SlidersHorizontal size={14} />
-              <span>Save side by side</span>
-            </button>
-            <button type="button" class="menu-item" on:click={() => handleExport('primary_only')}>
-              <Camera size={14} />
-              <span>Save main camera</span>
-            </button>
-
-            <button type="button" class="menu-item" on:click={() => handleExport('secondary_only')}>
-              <User size={14} />
-              <span>Save selfie camera</span>
-            </button>
-          {/if}
-
-          {#if memory.btsPath}
-            <button type="button" class="menu-item" on:click={() => handleExport('bts_only')}>
-              <Film size={14} />
-              <span>Save BTS video (.mp4)</span>
-            </button>
-            <button type="button" class="menu-item" on:click={() => handleExport('motion_photo')}>
-              <Sparkles size={14} />
-              <span>Save Motion Photo (Android)</span>
-            </button>
-            <button type="button" class="menu-item" on:click={() => handleExport('apple_live_photo')}>
-              <Sparkles size={14} />
-              <span>Save Apple Live Photo (iOS)</span>
-            </button>
-            <button type="button" class="menu-item" on:click={() => handleExport('apple_live_photo_pvt')}>
-              <Sparkles size={14} />
-              <span>Save Apple Live Photo package (.pvt)</span>
-            </button>
-          {/if}
-        </details>
-      {/if}
-
-      <div class="menu-divider"></div>
-      {#if memory.primaryPath || memory.secondaryPath || memory.btsPath}
-        <div class="inline-reveal-row">
-          <span class="inline-reveal-label">
-            <FolderOpen size={13} />
-            <span>Reveal in folder</span>
-          </span>
-          <div class="inline-reveal-buttons">
-            {#if memory.primaryPath}
-              <button
-                type="button"
-                class="inline-pill-btn"
-                on:click={() => handleReveal(memory.primaryPath)}
-                title="Reveal Main Camera photo in file explorer"
-              >
-                <Camera size={11} />
-                <span>Main</span>
-              </button>
-            {/if}
-
-            {#if memory.secondaryPath}
-              <button
-                type="button"
-                class="inline-pill-btn"
-                on:click={() => handleReveal(memory.secondaryPath)}
-                title="Reveal Selfie Camera photo in file explorer"
-              >
-                <User size={11} />
-                <span>Selfie</span>
-              </button>
-            {/if}
-
-            {#if memory.btsPath}
-              <button
-                type="button"
-                class="inline-pill-btn"
-                on:click={() => handleReveal(memory.btsPath)}
-                title="Reveal BTS Video in file explorer"
-              >
-                <Film size={11} />
-                <span>BTS</span>
-              </button>
-            {/if}
-          </div>
-        </div>
-      {/if}
-
-      <!-- Copy metadata -->
-      <div class="menu-section">
-        <span class="menu-header">Copy</span>
-
-        <div class="copy-compact-grid">
           <button
             type="button"
-            class="copy-grid-btn"
-            on:click={() => copyToClipboard(captureTime, 'Date & Time')}
-            title="Copy capture date, time and time zone"
+            class="inline-pill-btn"
+            on:click={() => handleReveal(memory.primaryPath)}
+            title="Reveal Main Camera photo in file explorer"
           >
-            <Clock size={12} />
-            <span>Date</span>
+            <Camera size={11} />
+            <span>Main</span>
           </button>
+        {/if}
 
-          {#if memory.primaryPath}
-            <button
-              type="button"
-              class="copy-grid-btn"
-              on:click={() => copyToClipboard(memory.primaryPath || '', 'File Path')}
-              title="Copy absolute file path"
-            >
-              <FolderOpen size={12} />
-              <span>Path</span>
-            </button>
-          {/if}
-
-          {#if memory.locationName || memory.location}
-            <button
-              type="button"
-              class="copy-grid-btn"
-              on:click={() =>
-                copyToClipboard(
-                  memory.locationName || `${memory.location?.latitude.toFixed(6)}, ${memory.location?.longitude.toFixed(6)}`,
-                  'Location'
-                )}
-              title="Copy location / GPS coordinates"
-            >
-              <MapPin size={12} />
-              <span>Location</span>
-            </button>
-          {/if}
-
-          {#if song}
-            <button
-              type="button"
-              class="copy-grid-btn"
-              on:click={() => copyToClipboard(song, 'Song')}
-              title={`Copy song: ${song}`}
-            >
-              <Music size={12} />
-              <span>Song</span>
-            </button>
-          {/if}
-
-          {#if memory.caption}
-            <button
-              type="button"
-              class="copy-grid-btn"
-              on:click={() => copyToClipboard(memory.caption || '', 'Caption')}
-              title="Copy caption text"
-            >
-              <FileText size={12} />
-              <span>Caption</span>
-            </button>
-          {/if}
-
+        {#if memory.secondaryPath}
           <button
             type="button"
-            class="copy-grid-btn"
-            on:click={() => copyToClipboard(getFormattedExportFilename(memory, 'combined_pip', isMemoryVideo(memory) ? 'mp4' : 'jpg'), 'Filename')}
-            title="Copy standard output filename"
+            class="inline-pill-btn"
+            on:click={() => handleReveal(memory.secondaryPath)}
+            title="Reveal Selfie Camera photo in file explorer"
           >
-            <FileText size={12} />
-            <span>Filename</span>
+            <User size={11} />
+            <span>Selfie</span>
           </button>
-        </div>
+        {/if}
+
+        {#if memory.btsPath}
+          <button
+            type="button"
+            class="inline-pill-btn"
+            on:click={() => handleReveal(memory.btsPath)}
+            title="Reveal BTS Video in file explorer"
+          >
+            <Film size={11} />
+            <span>BTS</span>
+          </button>
+        {/if}
       </div>
     </div>
   {/if}
 
-  <!-- Live Toast Indicator with Copy Preview -->
-  {#if copiedInfo}
-    <div class="toast-preview-card" transition:fade={{ duration: 150 }}>
-      <div class="toast-preview-header">
-        {#if copiedInfo.text}<Check size={13} />{/if}
-        <span class="toast-preview-title">{copiedInfo.label}</span>
-      </div>
-      {#if copiedInfo.text}
-      <div class="toast-preview-snippet" title={copiedInfo.text}>
-        <code>{copiedInfo.text.length > 36 ? copiedInfo.text.slice(0, 36) + '...' : copiedInfo.text}</code>
-      </div>
+  <!-- Copy metadata -->
+  <div class="menu-section">
+    <span class="menu-header">Copy</span>
+
+    <div class="copy-compact-grid">
+      <button
+        type="button"
+        class="copy-grid-btn"
+        on:click={() => copyToClipboard(captureTime, 'Date & Time')}
+        title="Copy capture date, time and time zone"
+      >
+        <Clock size={12} />
+        <span>Date</span>
+      </button>
+
+      {#if memory.primaryPath}
+        <button
+          type="button"
+          class="copy-grid-btn"
+          on:click={() => copyToClipboard(memory.primaryPath || '', 'File Path')}
+          title="Copy absolute file path"
+        >
+          <FolderOpen size={12} />
+          <span>Path</span>
+        </button>
       {/if}
+
+      {#if memory.locationName || memory.location}
+        <button
+          type="button"
+          class="copy-grid-btn"
+          on:click={() =>
+            copyToClipboard(
+              memory.locationName || `${memory.location?.latitude.toFixed(6)}, ${memory.location?.longitude.toFixed(6)}`,
+              'Location'
+            )}
+          title="Copy location / GPS coordinates"
+        >
+          <MapPin size={12} />
+          <span>Location</span>
+        </button>
+      {/if}
+
+      {#if song}
+        <button
+          type="button"
+          class="copy-grid-btn"
+          on:click={() => copyToClipboard(song, 'Song')}
+          title={`Copy song: ${song}`}
+        >
+          <Music size={12} />
+          <span>Song</span>
+        </button>
+      {/if}
+
+      {#if memory.caption}
+        <button
+          type="button"
+          class="copy-grid-btn"
+          on:click={() => copyToClipboard(memory.caption || '', 'Caption')}
+          title="Copy caption text"
+        >
+          <FileText size={12} />
+          <span>Caption</span>
+        </button>
+      {/if}
+
+      <button
+        type="button"
+        class="copy-grid-btn"
+        on:click={() => copyToClipboard(getFormattedExportFilename(memory, 'combined_pip', isMemoryVideo(memory) ? 'mp4' : 'jpg'), 'Filename')}
+        title="Copy standard output filename"
+      >
+        <FileText size={12} />
+        <span>Filename</span>
+      </button>
     </div>
-  {/if}
-</div>
+  </div>
+{/snippet}
+
+{#if context}
+  {@render actions()}
+{:else}
+  <NavigationState record={false} name="memory-menu:{memory.id}" bind:value={isOpen} initial={false} layer={true} />
+
+  <div class="action-menu-wrap">
+    <button
+      type="button"
+      bind:this={trigger}
+      aria-haspopup="dialog"
+      aria-expanded={isOpen}
+      class="menu-trigger-btn"
+      class:active={isOpen}
+      on:click={toggleMenu}
+      title="Memory options"
+      aria-label="Memory options"
+    >
+      <MoreHorizontal size={18} />
+    </button>
+
+    {#if isOpen}
+      <div class="menu-popover" popover="manual" use:positionMenu role="dialog" aria-label="Memory actions" tabindex="-1"
+        on:click|stopPropagation on:keydown|stopPropagation={(e) => {
+          if (e.key === 'Escape') { e.preventDefault(); closeMenu(); trigger.focus({ preventScroll: true }); }
+        }}>
+        {@render actions()}
+      </div>
+    {/if}
+
+    <!-- Live Toast Indicator with Copy Preview -->
+    {#if copiedInfo}
+      <div class="toast-preview-card" transition:fade={{ duration: 150 }}>
+        <div class="toast-preview-header">
+          {#if copiedInfo.text}<Check size={13} />{/if}
+          <span class="toast-preview-title">{copiedInfo.label}</span>
+        </div>
+        {#if copiedInfo.text}
+        <div class="toast-preview-snippet" title={copiedInfo.text}>
+          <code>{copiedInfo.text.length > 36 ? copiedInfo.text.slice(0, 36) + '...' : copiedInfo.text}</code>
+        </div>
+        {/if}
+      </div>
+    {/if}
+  </div>
+{/if}
 
 <style>
   .action-menu-wrap {
@@ -600,8 +520,8 @@
     background: var(--bg-card-hover);
     border: 1px solid var(--border-medium);
   }
-  .menu-popover :is(button, summary):hover { background: var(--border-subtle); }
-  .menu-popover :is(button, summary):focus-visible, .menu-trigger-btn:focus-visible {
+  :is(.menu-item, .inline-pill-btn, .copy-grid-btn):hover { background: var(--border-subtle); }
+  :is(.menu-item, .inline-pill-btn, .copy-grid-btn):focus-visible, .menu-trigger-btn:focus-visible {
     outline: 2px solid var(--status-info);
     outline-offset: -2px;
   }

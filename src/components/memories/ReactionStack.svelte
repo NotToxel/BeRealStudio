@@ -5,6 +5,7 @@
   import MessageCircle from 'lucide-svelte/icons/message-circle';
   import SocialAvatar from './SocialAvatar.svelte';
   export let memory: ExplorerMemory;
+  export let hideReactionMark = false;
   export let compact = false;
   $: s = memory.social;
 </script>
@@ -20,6 +21,7 @@
           <span
             ><SocialAvatar
               {reaction}
+              showReactionMark={!hideReactionMark}
               user={reaction.username}
               size={compact ? 22 : 32}
             />{#if i === 2 && s.realmojis.length > 3}<b>+{s.realmojis.length - 3}</b>{/if}</span

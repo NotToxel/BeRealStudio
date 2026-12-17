@@ -53,18 +53,29 @@
 </div>
 
 <style>
-  .enhanced { display: grid; gap: 2px; }
+  .enhanced { display: grid; grid-template-columns:minmax(0,1fr); gap: 2px; }
   button {
     display: flex;
     align-items: center;
     gap: 10px;
-    padding: 9px 10px;
+    padding: 8px 10px;
+    min-height: 36px;
+    text-align: left;
     color: var(--text-main);
     border-radius: var(--radius-sm);
-    font: 600 12.5px var(--font-ui);
+    font: 600 var(--type-control) var(--font-ui);
     cursor: pointer;
   }
-  button:hover { background: var(--bg-card-hover); }
-  button :global(svg) { color: var(--accent-sky, #7dd3fc); }
-  small { margin-left: auto; color: var(--text-secondary); font: 11px var(--font-ui); }
+  button:hover:enabled { background: var(--bg-card-hover); }
+  button :global(svg) { flex:none; color: var(--status-info); }
+  small {
+    margin-left: auto;
+    padding: 3px 7px;
+    border-radius: 20px;
+    background: var(--bg-card);
+    color: var(--text-secondary);
+    font: 500 var(--type-caption) var(--font-ui);
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
 </style>

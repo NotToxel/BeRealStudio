@@ -8,6 +8,7 @@
     finished,
     importError,
     applyLibrary,
+    retryImport,
     dismissImport,
   } from '$lib/libraryManager';
   import Loader from 'lucide-svelte/icons/loader-circle';
@@ -69,8 +70,10 @@
         <p>Your library is available in the Archive menu.</p>{/if}
       {#if $importError}<p role="alert">{$importError}</p>{/if}
       <footer>
-        <button class="btn btn-secondary" on:click={dismissImport}>{$report && !$report.unchanged ? 'Cancel' : 'Done'}</button>
-        {#if ($report && !$report.unchanged) || $finished}<button class="btn btn-primary" on:click={applyLibrary}
+        <button class="btn btn-secondary" on:click={dismissImport}>{$importError ? 'Dismiss' : $report && !$report.unchanged ? 'Cancel' : 'Done'}</button>
+        {#if $importError}
+          <button class="btn btn-primary" on:click={retryImport}>Retry</button>
+        {:else if ($report && !$report.unchanged) || $finished}<button class="btn btn-primary" on:click={applyLibrary}
             >{$finished ? 'Open library' : 'Import and open'}</button
           >{/if}
       </footer>

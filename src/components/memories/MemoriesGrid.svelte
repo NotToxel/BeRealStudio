@@ -845,7 +845,11 @@
     z-index: 8;
   }
 
-  .grid-card-wrap:focus-visible {
+  :global(html[data-focus-modality="pointer"]) .grid-card-wrap:focus-visible {
+    outline: none;
+  }
+
+  :global(html[data-focus-modality="keyboard"]) .grid-card-wrap:focus-visible {
     --thumbnail-outline: 2px solid var(--selection-accent);
     --thumbnail-outline-offset: -3px;
   }
@@ -1028,7 +1032,7 @@
   }
 
   .grid-card-wrap:hover .card-caption-hover-bubble,
-  .grid-card-wrap:focus-visible .card-caption-hover-bubble {
+  :global(html[data-focus-modality="keyboard"]) .grid-card-wrap:focus-visible .card-caption-hover-bubble {
     opacity: 1;
     visibility: visible;
     transform: translateY(0);

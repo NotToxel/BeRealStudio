@@ -47,12 +47,27 @@
   let filterBar: HTMLElement;
 
   function dismissOutside(event: PointerEvent) {
+    if (aiPanel && !aiAnchor?.contains(event.target as Node)) aiPanel = false;
     if (showAdvanced && !filterBar.contains(event.target as Node)) {
       closeDropdowns();
       showAdvanced = false;
     }
   }
   let preview = '';
+  let aiLabel = 'AI Search';
+  let aiReady = false;
+  let aiPanel = false;
+  let aiSearch: { toggle(): void; submit(): void };
+  let aiAnchor: HTMLElement;
+  const tabHintKey = 'studio.aiSearch.tabUsed';
+  let usedSearch = false;
+  try { usedSearch = localStorage.getItem(tabHintKey) === '1'; } catch { /* Storage may be disabled. */ }
+  $: if (!usedSearch && $photoSearchMode && aiReady && $explorerFilter.searchQuery.trim()) {
+    usedSearch = true;
+    try { localStorage.setItem(tabHintKey, '1'); } catch { /* Keep the in-session flag. */ }
+  }
+  $: placeholder = $photoSearchMode ? preview || 'Search scenes, places and dates…'
+    : library ? 'Search captions, @people, places or dates…' : 'Search captions, places or dates…';
   let searchInput: HTMLInputElement;
   import { assets, libraryOwner, matching, socialFilter, type Social, type SocialFilters } from '$lib/morphe';
 
@@ -112,7 +127,7 @@
     { key: 'post', label: 'Post type', all: 'All posts', options: [['main','Main posts'], ['extra','Bonus posts']] },
     { key: 'audience', label: 'Audience', all: 'All audiences', options: Array.from(audiences) },
   ] satisfies Group[];
-  $: advancedCount = Object.values($socialFilter).filter(Boolean).length +
+  $: advancedCount = Number(!!$explorerFilter.lateOnly) + Object.values($socialFilter).filter(Boolean).length +
     [$explorerFilter.selectedWeekday ?? 'all', $explorerFilter.selectedHour ?? 'all', $explorerFilter.selectedYear, $explorerFilter.selectedMonth, $explorerFilter.selectedCountry,
       $explorerFilter.selectedCity, $explorerFilter.selectedSuburb].filter(value => value !== 'all').length;
 
@@ -136,6 +151,7 @@
       event.stopPropagation();
       event.preventDefault();
       menu.parentElement?.querySelector<HTMLButtonElement>('.custom-select-trigger, .filter-chip')?.focus({ preventScroll: true });
+      aiPanel = false;
       closeDropdowns();
     }
     window.addEventListener('keydown', dismiss, true);
@@ -148,6 +164,7 @@
   }
 
   function toggleDropdown(name: Dropdown, e?: MouseEvent) {
+    aiPanel = false;
     term = '';
     e?.stopPropagation();
     activeOpenDropdown = activeOpenDropdown === name ? null : name;
@@ -267,42 +284,56 @@
   <div class="main-filter-row">
     <!-- Search Input -->
     <div class="search-input-wrap">
-      <Search size={15} class="search-icon text-muted" />
-      <input
-        bind:this={searchInput}
-        type="text"
-        class="search-input"
-        aria-label="Search memories"
-        title="Filter by capture time with weekday:Friday or hour:18, alone or alongside search terms."
-        on:keydown={event => {
-          if (preview && event.key === 'Tab' && !event.shiftKey) {
-            event.preventDefault();
-            $explorerFilter.searchQuery = preview;
-          }
-        }}
-        placeholder={$photoSearchMode ? preview || 'Search scenes, places and dates…'  : library ? 'Search captions, @people, places or dates…' : 'Search captions, places or dates…'}
-        bind:value={$explorerFilter.searchQuery}
-      />
-      {#if preview}
-        <button type="button" class="btn btn-secondary btn-sm" title="Accept suggestion (Tab)" on:click={() => $explorerFilter.searchQuery = preview}>Search</button>
-      {/if}
-      {#if $explorerFilter.searchQuery}
-        <button
-          type="button"
-          class="clear-search-btn"
-          on:click={() => ($explorerFilter.searchQuery = '')}
-          title="Clear search"
-          aria-label="Clear search input"
-        >
-          <X size={13} />
-        </button>
-      {/if}
+      <div class="search-field">
+        <Search size={15} class="search-icon text-muted" />
+        <input
+          bind:this={searchInput}
+          type="text"
+          class="search-input"
+          aria-label="Search memories"
+          title="Filter by capture time with weekday:Friday or hour:18, alone or alongside search terms."
+          on:keydown={event => {
+            if (event.key === 'Enter' && $photoSearchMode) aiSearch?.submit();
+            if (preview && event.key === 'Tab' && !event.shiftKey) {
+              event.preventDefault();
+              $explorerFilter.searchQuery = preview;
+            }
+          }}
+          bind:value={$explorerFilter.searchQuery}
+        />
+        {#if !$explorerFilter.searchQuery}
+          <div class="search-placeholder" aria-hidden="true">
+            {#key preview}
+              <span transition:fade={{ duration: prefersReducedMotion.current ? 0 : 160 }}>{placeholder}</span>
+            {/key}
+            {#if preview && !usedSearch}<kbd>Tab</kbd>{/if}
+          </div>
+        {/if}
+        {#if $explorerFilter.searchQuery}
+          <button
+            type="button"
+            class="clear-search-btn"
+            on:click={() => ($explorerFilter.searchQuery = '')}
+            title="Clear search"
+            aria-label="Clear search input"
+          >
+            <X size={13} />
+          </button>
+        {/if}
+      </div>
       {#if isTauri() && $explorerData?.memories.length}
-        <button type="button" class="filter-chip visual-toggle" class:active={$photoSearchMode}
-          aria-pressed={$photoSearchMode} title="Search photo contents with places and dates"
-          on:click={() => { photoSearchMode.update(value => !value); searchInput.focus(); }}>
-          <ScanSearch size={14} /> <span>AI Search</span>
-        </button>
+        <div class="popover-anchor" bind:this={aiAnchor}>
+          <button type="button" class="filter-chip visual-toggle" class:active={$photoSearchMode}
+            aria-pressed={$photoSearchMode} aria-expanded={aiReady ? undefined : aiPanel}
+            title="Search photo contents with places and dates"
+            on:click={() => { closeDropdowns(); aiSearch.toggle(); }}>
+            <ScanSearch size={14} /> <span>{aiLabel}</span>
+          </button>
+          {#key $explorerData.mediaBasePath}
+            <PhotoContentSearch bind:this={aiSearch} bind:preview bind:label={aiLabel} bind:ready={aiReady}
+              bind:panel={aiPanel} {fitMenu} input={searchInput} archiveKey={$explorerData.mediaBasePath} memories={$explorerData.memories} />
+          {/key}
+        </div>
       {/if}
     </div>
 
@@ -676,12 +707,6 @@
       <span>Activity · {$explorerFilter.activity.label}</span><X size={14}/>
     </button>
   {/if}
-  {#if isTauri() && $explorerData?.memories.length}
-    {#key $explorerData.mediaBasePath}
-      <PhotoContentSearch bind:preview open={$photoSearchMode} input={searchInput} archiveKey={$explorerData.mediaBasePath} memories={$explorerData.memories} />
-    {/key}
-  {/if}
-
   <!-- Advanced Custom Dropdowns (Country with flags, Grouped Cities, Suburbs, Years, Months) -->
   {#if showAdvanced && $explorerData}
     <div transition:slide={{ duration: prefersReducedMotion.current ? 0 : 145 }} class="advanced-filter-drawer" role="presentation" on:click|stopPropagation>
@@ -1040,6 +1065,11 @@
           {/if}
         </div>
       {/each}
+        <button type="button" class="filter-chip late-filter" class:active={$explorerFilter.lateOnly}
+          aria-pressed={!!$explorerFilter.lateOnly} on:click={() => $explorerFilter.lateOnly = !$explorerFilter.lateOnly}>
+          <Clock size={14} /> Late
+          {#if $explorerFilter.lateOnly}<Check size={13} />{/if}
+        </button>
       </div>
       {#if library}
         <div class="social-row">
@@ -1130,7 +1160,17 @@
     min-width: 0;
   }
 
-  .search-input-wrap > :global(.search-icon) {
+  .search-field { position:relative; display:flex; align-items:center; flex:1; min-width:0; }
+  .search-placeholder {
+    position:absolute; inset-inline:35px 12px; display:grid; grid-template-columns:minmax(0,1fr) auto;
+    align-items:center; gap:6px; color:var(--text-muted); pointer-events:none; font-size:var(--type-control);
+  }
+  .search-placeholder span { grid-area:1 / 1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .search-placeholder kbd {
+    padding:2px 5px; border:1px solid var(--border-medium); border-radius:5px; font:inherit; font-size:11px;
+  }
+  .late-filter { align-self:flex-end; }
+  .search-field > :global(.search-icon) {
     position: absolute;
     left: 12px;
     pointer-events: none;
@@ -1150,14 +1190,13 @@
   }
 
   .search-input:focus {
-    outline: none;
     border-color: #8ac9ee99;
     box-shadow: 0 0 0 3px #8ac9ee16;
   }
 
   .clear-search-btn {
-    flex: 0 0 20px;
-    margin-left: -28px;
+    position:absolute;
+    right:8px;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -1171,8 +1210,7 @@
   }
 
   .visual-toggle { flex: 0 0 auto; white-space: nowrap; margin-left: 6px; }
-  .search-input-wrap:has(.clear-search-btn) .visual-toggle { margin-left: 14px; }
-  .visual-toggle.active {
+  .late-filter.active, .visual-toggle.active {
     background: color-mix(in srgb, var(--accent-yellow) 13%, var(--bg-input));
     border-color: color-mix(in srgb, var(--accent-yellow) 45%, var(--border-medium));
     color: var(--accent-yellow);

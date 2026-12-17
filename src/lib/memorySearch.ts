@@ -35,6 +35,7 @@ export interface MemoryQuery {
   hour?: number;
   main?: boolean;
   late?: boolean;
+  camera?: 'primary' | 'secondary';
   music?: boolean;
   reactions?: boolean;
   comments?: boolean;
@@ -54,14 +55,19 @@ export function parseMemoryQuery(query: string, archive: ExplorerData | null, no
   phrase = time.phrase;
   if (time.weekday !== undefined) result.weekday = time.weekday;
   if (time.hour !== undefined) result.hour = time.hour;
-  phrase = phrase.replace(/\b(main|bonus|late) posts\b/g, (_, kind) => {
-    if (kind === 'late') result.late = true;
-    else result.main = kind === 'main';
+  phrase = phrase.replace(/\b(?:is:late|posted late|late(?: posts?)?)\b/g, () => {
+    result.late = true;
+    return '';
+  }).replace(/\b(?:(?:in|on) (?:the )?)?(?:camera:)?(primary|secondary|back|front|selfie)(?: camera)?\b/g, (_, view) => {
+    result.camera = view === 'primary' || view === 'back' ? 'primary' : 'secondary';
+    return '';
+  }).replace(/\b(main|bonus) posts\b/g, (_, kind) => {
+    result.main = kind === 'main';
     return '';
   }).replace(/\bwith (music|comments|reactions|realmojis|bts|caption|video|location)\b/g, (_, key) => {
     Object.assign(result, { [key]: true });
     return '';
-  }).trim();
+  }).replace(/\s+/g, ' ').trim();
   const remove = (match: RegExpExecArray) => {
     phrase = (phrase.slice(0, match.index) + ' ' + phrase.slice(match.index + match[0].length)).replace(/\s+/g, ' ').trim();
   };

@@ -103,6 +103,7 @@ try {
   await back(); assert(!await exists('.modal-backdrop .modal-card'));
   await forward(); assert(await exists('.modal-backdrop .modal-card'));
   await page.keyboard.press('Escape'); await pause();
+  await page.click('.review-trigger');
   await page.click('[title="Review photo orientation and landscape layouts"]');
   await page.waitForSelector('dialog[open]');
   await back(); assert(!await exists('dialog[open]'));

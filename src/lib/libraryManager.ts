@@ -59,12 +59,29 @@ export async function inspectLibrary(merge: boolean, folder: string) {
   }
   const data = get(explorerData),
     lib = data?.enhanced;
+  // The last scan may point at the original ZIP or an unrelated archive.
+  // Only reuse an index from Studio's library list for this exact source pair.
+  const previous = merge && lib && get(libraries).find(entry =>
+    normal(entry.folder) === normal(lib.folder) &&
+    normal(entry.original || '') === normal(lib.original || '')
+  );
   args = {
     folder,
     base: merge ? (lib ? lib.base : data?.mediaBasePath) : null,
     original: merge ? (lib ? lib.original : get(lastScannedArchivePath)) : null,
-    previous: merge && lib ? get(lastScannedArchivePath) : null,
+    previous: previous ? previous.path : null,
   };
+  await previewLibrary(merge);
+}
+export async function retryImport() {
+  if (get(stage)) return;
+  if (get(finished)) return applyLibrary();
+  // Obtain a fresh preview token if files changed while applying a report.
+  report.set(undefined);
+  await previewLibrary(!!(args.previous || args.base || args.original));
+}
+async function previewLibrary(merge: boolean) {
+  const data = get(explorerData);
   importPanel.set(true);
   importError.set('');
   stage.set('Matching metadata to memories');

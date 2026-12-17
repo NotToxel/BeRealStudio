@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { prefersReducedMotion } from 'svelte/motion';
+  import { fade } from 'svelte/transition';
   import NavigationState from '$components/NavigationState.svelte';
   import { getLocatedMemories } from '$lib/memoriesMap';
   import { explorerData, explorerFilter, mapFocusMemory, activeExplorerView, resetFilters, openFeedAt } from '$lib/memoriesStore';
@@ -43,18 +45,58 @@
     layout = value;
     try { localStorage.setItem('studio-person-activity', value); } catch {}
   }
-  let byMonthYear = false;
-  function groupedActivity(items: Interaction[], monthly: boolean) {
-    const groups = new Map<string, Interaction[]>();
-    for (const item of items) {
-      const label = monthly ? new Date(item.event.postedAt).toLocaleDateString(undefined, {
-        month: 'long', year: 'numeric', timeZone: item.memory.timezoneOverride || item.memory.timezone || undefined,
-      }) : eventDate(item, false);
-      if (!groups.has(label)) groups.set(label, []);
-      groups.get(label)!.push(item);
+  const intervals = ['Day', 'Week', 'Month', 'Year'] as const;
+  type Interval = typeof intervals[number];
+  let interval: Interval = 'Day';
+  let collapsed = new Set<string>();
+  let cardLimit = 20;
+  let rowLimits: Record<string, number> = {};
+  const pageSize = 30;
+  const localDates = new Map<string | undefined, Intl.DateTimeFormat>();
+
+  function periodKey(row: Interaction, unit: Interval) {
+    const timeZone = row.memory.timezoneOverride || row.memory.timezone || undefined;
+    let format = localDates.get(timeZone);
+    if (!format) {
+      format = new Intl.DateTimeFormat('sv-SE', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
+      localDates.set(timeZone, format);
     }
-    return Array.from(groups);
+    if (!Number.isFinite(row.time)) return 'Unknown';
+    const day = format.format(row.time);
+    if (unit === 'Year') return day.slice(0, 4);
+    if (unit === 'Month') return day.slice(0, 7);
+    if (unit === 'Day') return day;
+    // Do calendar arithmetic on the local date so DST never shifts a week boundary.
+    const monday = new Date(day);
+    monday.setUTCDate(monday.getUTCDate() - (monday.getUTCDay() + 6) % 7);
+    return monday.toISOString().slice(0, 10);
   }
+
+  function groupedActivity(rows: Interaction[], unit: Interval) {
+    const date = new Intl.DateTimeFormat(undefined, {
+      timeZone: 'UTC', year: 'numeric', month: unit === 'Month' ? 'long' : 'short',
+      day: unit === 'Month' ? undefined : 'numeric',
+    });
+    return groupBy(rows, row => periodKey(row, unit)).map(([key, items]) => {
+      const label = key === 'Unknown' || unit === 'Year' ? key
+        : (unit === 'Week' ? 'Week of ' : '') + date.format(new Date(key));
+      const emojis = items.flatMap(row => 'emoji' in row.event ? [row.event.emoji] : []);
+      const topEmojis = groupBy(emojis, value => value)
+        .sort((a, b) => b[1].length - a[1].length).slice(0, 3);
+      return {
+        key, label, items, topEmojis, reactions: emojis.length, comments: items.length - emojis.length,
+        posts: new Set(items.map(row => row.memory.id)).size,
+        actors: [...new Set(items.map(row => row.user))],
+      };
+    });
+  }
+
+  function toggleCard(key: string) {
+    if (collapsed.has(key)) collapsed.delete(key);
+    else collapsed.add(key);
+    collapsed = new Set(collapsed);
+  }
+
   const all = timeline(data.memories);
   const accounts = data.enhanced ? assets(data.enhanced).people : new Map<string,string>();
   const friends = friendDirectory(data.enhanced?.friends ?? data.friends);
@@ -168,6 +210,12 @@
   $: groups = breakdown(group);
   $: if (bucket && !groups.some(([key]) => key === bucket)) bucket = '';
   $: filtered = bucket ? rows.filter((e) => groupKey(e, group) === bucket) : rows;
+  $: cards = tab === 'Activity' || tab === 'Insights' ? groupedActivity(filtered, interval) : [];
+  $: if (cards) {
+    collapsed = new Set();
+    rowLimits = {};
+    cardLimit = 20;
+  }
   $: stats = summary(filtered);
   $: matchingPosts = [...new Map(filtered.map(r => [r.memory.id, r.memory])).values()];
   $: canMap = group === 'place' && bucket && bucket !== 'Unknown' && getLocatedMemories(matchingPosts).length > 0;
@@ -544,12 +592,23 @@
       <div class="activity-heading">
         <h3>Activity <small>{filtered.length.toLocaleString()} interactions</small></h3>
         <div class="activity-controls">
-          <button type="button" class="btn btn-secondary btn-sm month-toggle" aria-pressed={byMonthYear}
-            on:click={() => byMonthYear = !byMonthYear}>Month &amp; Year</button>
-        <div class="modes" role="group" aria-label="Activity layout">
-          <button aria-pressed={layout === 'timeline'} on:click={() => setLayout('timeline')}>Timeline</button>
-          <button aria-pressed={layout === 'log'} on:click={() => setLayout('log')}>Log</button>
-        </div>
+          {#if layout === 'timeline'}
+            <div class="interval" role="group" aria-label="Group activity by">
+              {#each intervals as unit}
+                <button type="button" aria-pressed={interval === unit} on:click={() => interval = unit}>{unit}</button>
+              {/each}
+            </div>
+            <div class="bulk">
+              <button class="btn btn-secondary btn-sm" disabled={collapsed.size === cards.length}
+                on:click={() => collapsed = new Set(cards.map(card => card.key))}>Collapse all</button>
+              <button class="btn btn-secondary btn-sm" disabled={!collapsed.size}
+                on:click={() => collapsed = new Set()}>Expand all</button>
+            </div>
+          {/if}
+          <div class="modes" role="group" aria-label="Activity layout">
+            <button aria-pressed={layout === 'timeline'} on:click={() => setLayout('timeline')}>Timeline</button>
+            <button aria-pressed={layout === 'log'} on:click={() => setLayout('log')}>Log</button>
+          </div>
         </div>
       </div>
       {#snippet interaction(row: Interaction)}
@@ -566,27 +625,60 @@
           </span>
           <span class="memory-date">{row.memory.dateFormatted}</span>
           <time datetime={row.event.postedAt} title={stamp(row.event.postedAt, row.memory)}>
-            {layout === 'log' || byMonthYear ? eventDate(row, false) + ' · ' : ''}{eventDate(row, true)}
+            {layout === 'log' || interval !== 'Day' ? eventDate(row, false) + ' · ' : ''}{eventDate(row, true)}
             <small>{elapsed}</small>
           </time>
         </button>
       {/snippet}
-      <div class="events" class:timeline={layout === 'timeline'} class:log={layout === 'log'} class:card={layout === 'log'}>
-        {#if !filtered.length}<p class="empty">No activity in this selection.</p>
-        {:else if layout === 'timeline' || byMonthYear}
-          {#each groupedActivity(filtered.slice(0, limit), byMonthYear) as [label, rows]}
-            <section class="day">
-              <h4>{label}</h4>
-              {#each rows as row}{@render interaction(row)}{/each}
-            </section>
-          {/each}
-        {:else}
-          {#each filtered.slice(0, limit) as row}{@render interaction(row)}{/each}
-        {/if}
+      <div class="event-stack">
+        {#key layout}
+          <div class="events" class:timeline={layout === 'timeline'} class:log={layout === 'log'} class:card={layout === 'log'}
+            in:fade={{duration: prefersReducedMotion.current ? 0 : 160}}
+            out:fade={{duration: prefersReducedMotion.current ? 0 : 110}}>
+            {#if !filtered.length}<p class="empty">No activity in this selection.</p>
+            {:else if layout === 'timeline'}
+              {#each cards.slice(0, cardLimit) as card (card.key)}
+                {@const expanded = !collapsed.has(card.key)}
+                {@const visible = rowLimits[card.key] ?? pageSize}
+                <section class="day">
+                  <h4>
+                    <button class="summary-toggle" aria-expanded={expanded} on:click={() => toggleCard(card.key)}>
+                      <span class="period"><ChevronRight size={15} />{card.label}</span>
+                      <span class="counts">
+                        <span>{card.reactions} {card.reactions === 1 ? 'RealMoji' : 'RealMojis'}</span>
+                        <span>{card.comments} {card.comments === 1 ? 'comment' : 'comments'}</span>
+                        <span>{card.posts} {card.posts === 1 ? 'post' : 'posts'}</span>
+                      </span>
+                      <span class="participants">
+                        {#each card.topEmojis as [mark, uses]}<span>{mark} {uses.length}</span>{/each}
+                        <span class="faces">
+                          {#each card.actors.slice(0, 4) as user}<SocialAvatar {user} size={24} />{/each}
+                        </span>
+                        {#if card.actors.length > 4}+{card.actors.length - 4}{/if}
+                      </span>
+                    </button>
+                  </h4>
+                  {#if expanded}
+                    {#each card.items.slice(0, visible) as row}{@render interaction(row)}{/each}
+                    {#if card.items.length > visible}
+                      <button class="btn btn-secondary btn-sm more" on:click={() => rowLimits[card.key] = visible + pageSize}>
+                        Show more · {card.items.length - visible} remaining
+                      </button>
+                    {/if}
+                  {/if}
+                </section>
+              {/each}
+            {:else}
+              {#each filtered.slice(0, limit) as row}{@render interaction(row)}{/each}
+            {/if}
+          </div>
+        {/key}
       </div>
-      {#if filtered.length > limit}<button class="btn btn-secondary" on:click={() => (limit += 60)}
-          >Show more</button
-        >{/if}
+      {#if layout === 'timeline' && cards.length > cardLimit}
+        <button class="btn btn-secondary" on:click={() => cardLimit += 20}>Show more</button>
+      {:else if layout === 'log' && filtered.length > limit}
+        <button class="btn btn-secondary" on:click={() => limit += 60}>Show more</button>
+      {/if}
     {/if}
   </div>
 </div>
@@ -884,10 +976,10 @@
     padding: 4px 0 24px;
   }
   .collection article { background:var(--bg-card); border:1px solid var(--border-medium); border-radius:var(--radius-lg); overflow:hidden; }
-  .modes { display:flex; align-items:center; gap:4px; font-size:12px; }
-  .modes { background:var(--bg-input); padding:4px; border-radius:10px; }
-  .modes button { display:flex; align-items:center; padding:8px 10px; border-radius:7px; font-weight:600; }
-  .modes button[aria-pressed=true] { background:#80ccee22; color:#a9e1ff; }
+  :is(.modes, .interval) { display:flex; align-items:center; gap:4px; font-size:12px; }
+  :is(.modes, .interval) { background:var(--bg-input); padding:4px; border-radius:10px; }
+  :is(.modes, .interval) button { display:flex; align-items:center; padding:8px 10px; border-radius:7px; font-weight:600; }
+  :is(.modes, .interval) button[aria-pressed=true] { background:#80ccee22; color:#a9e1ff; }
   .collection strong { margin-top:14px; font-size:14px; }
   .collection .reaction-preview {
     display:flex; flex-direction:column; align-items:center; width:100%;
@@ -1012,19 +1104,31 @@
   .activity-heading { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin:24px 0 12px; }
   .activity-heading h3 { margin:0; }
   .activity-controls { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
-  .month-toggle[aria-pressed=true] { border-color:#80ccee66; color:#a9e1ff; background:#80ccee22; }
-  .events { margin-bottom:14px; font-size:14px; }
+  .bulk { display:flex; gap:5px; flex-wrap:wrap; }
+  .event-stack { display:grid; grid-template-columns:minmax(0,1fr); align-items:start; }
+  .events { grid-area:1 / 1; min-width:0; margin-bottom:14px; font-size:14px; }
   .events .event { font-size:inherit; }
   .events .metadata-chip { padding:4px 9px; font-size:12px; }
   @container (min-width: 820px) {
     .people .events { font-size:15px; }
     .events .event-body .metadata-chip { padding:5px 10px; font-size:13px; }
-    .events .day h4 { padding:13px 16px; font-size:15px; }
+    .events .summary-toggle { padding:13px 16px; font-size:15px; }
     .events.log .event { padding:12px 16px; }
     .events .event time, .events .memory-date { font-size:13px; }
   }
   .timeline { width:100%; }
-  .day h4 { position:sticky; top:0; z-index:2; margin:0; padding:10px 12px; font-size:13px; font-weight:600; background:var(--bg-card); color:var(--text-secondary); border-radius:6px; }
+  .day { border:1px solid var(--border-subtle); border-radius:var(--radius-lg); }
+  .day + .day { margin-top:12px; }
+  .day h4 { position:sticky; top:0; z-index:2; margin:0; border-radius:inherit; background:var(--bg-card); }
+  .summary-toggle, .period, .counts, .participants, .faces { display:flex; align-items:center; gap:8px; }
+  .summary-toggle { width:100%; padding:10px 12px; gap:8px 16px; flex-wrap:wrap; color:var(--text-main); border-radius:inherit; font-size:14px; font-weight:600; }
+  .summary-toggle:hover { background:var(--bg-card-hover); }
+  .summary-toggle[aria-expanded=true] .period :global(svg) { transform:rotate(90deg); }
+  .participants, .counts { font-size:var(--type-support); font-weight:500; color:var(--text-secondary); flex-wrap:wrap; }
+  .participants { margin-left:auto; }
+  .faces { gap:0; }
+  .faces :global(.portrait + .portrait) { margin-left:-5px; }
+  .more { margin:8px 12px 14px; }
   .events .event { position:relative; display:grid; width:100%; text-align:left; gap:6px 12px; padding:14px 12px; border-radius:7px; grid-template-columns:minmax(0,1fr) auto; grid-template-areas:'actor time' 'body time' 'date time'; }
   .timeline .day .event:not(:last-child)::after { content:''; position:absolute; top:50px; bottom:-14px; left:29px; width:1px; background:var(--border-medium); }
   .actor, .event-body { display:flex; align-items:center; min-width:0; gap:9px; }

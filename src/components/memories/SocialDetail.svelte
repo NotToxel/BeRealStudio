@@ -188,6 +188,7 @@
   }
   function keys(e: KeyboardEvent) {
     e.stopPropagation();
+    if ((e.target as HTMLElement)?.closest('input, textarea, select, [contenteditable="true"], [role="slider"]')) return;
     if (index >= 0 && e.key === 'Escape') {
       e.preventDefault();
       index = -1;
@@ -195,6 +196,9 @@
     }
     if (index < 0 && !e.altKey && !e.ctrlKey && !e.metaKey && ['ArrowLeft','ArrowRight'].includes(e.key)) {
       e.preventDefault();
+      if (document.documentElement.dataset.focusModality === 'pointer' && document.activeElement?.matches('button')) {
+        dialog.focus({ preventScroll: true });
+      }
       navigate(position + (e.key === 'ArrowLeft' ? -1 : 1));
     }
     if (carousel && index >= 0 && ['ArrowLeft', 'ArrowRight'].includes(e.key)) {

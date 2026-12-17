@@ -39,7 +39,7 @@ try {
   });
   await page.setViewport({ width: 1180, height: 820 });
   await page.goto(`${base}/?demo=1&view=memories`, { waitUntil: 'domcontentloaded' });
-  await page.waitForSelector('[title="Review photo orientation and landscape layouts"]', { timeout: 90000 });
+  await page.waitForSelector('.review-trigger', { timeout: 90000 });
   await page.waitForSelector('[aria-label^="BeReal from"]');
   await page.evaluate(async (photos) => {
     // Vite may append HMR timestamps. Import the exact instances already loaded
@@ -89,6 +89,7 @@ try {
     assert.equal(font.option, font.app, 'Dropdown options use the app font');
     await page.click(`dialog [role="option"][data-value="${value}"]`);
   };
+  await page.click('.review-trigger');
   await page.click('[title="Review photo orientation and landscape layouts"]');
   await page.waitForSelector('dialog[open]');
   // Measure photo swaps after the opening scale has settled.
@@ -374,6 +375,7 @@ try {
   await page.waitForFunction(() => document.querySelectorAll('dialog .memory-row').length === 1 && document.querySelector('dialog .memory-row').textContent.includes('Archive item 10000'));
   await page.click('dialog [aria-label="Close orientation review"]');
   await page.waitForSelector('dialog[open]', {hidden:true});
+  await page.click('.review-trigger');
   await page.click('[title="Review photo orientation and landscape layouts"]');
   await page.waitForSelector('dialog .scan-summary');
   assert.equal(await page.$eval('dialog .scan-button', el => el.textContent.trim()), 'Scan again');

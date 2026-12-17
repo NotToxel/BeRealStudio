@@ -106,8 +106,8 @@
     box-shadow: 0 1px 4px #0009;
   }
   .slider-track-container:has(input:active) .slider-fill { transition: none; }
-  .slider-track-container:has(input:focus-visible) {
-    outline: 2px solid var(--status-info); outline-offset: 5px;
+  .slider-track-container:focus-within {
+    outline: 2px solid var(--accent-yellow); outline-offset: 5px;
   }
 
   .fill-yellow {

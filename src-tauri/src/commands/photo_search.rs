@@ -17,7 +17,7 @@ use std::{
 use tauri::{ipc::Channel, AppHandle, Manager};
 
 use crate::photo_search::{
-    self, Embedding, Palette, PhotoCache, PhotoFile, TextEncoder, VisionEncoder, COLOR_COUNT,
+    self, Embedding, Palette, PhotoCache, PhotoFile, TextEncoder, VisionEncoder,
     GPU_MODEL_FILE, MODEL_FILES, MODEL_VERSION,
 };
 
@@ -72,13 +72,13 @@ pub struct SetupStatus {
 struct IndexedMemory {
     id: String,
     views: [Option<usize>; 2],
-    colors: Palette,
 }
 
 #[derive(Default)]
 struct ArchiveIndex {
     database: PathBuf,
     views: Vec<Embedding>,
+    palettes: Vec<Palette>,
     memories: Vec<IndexedMemory>,
 }
 
@@ -442,7 +442,6 @@ fn build_index(
         device: None,
     });
     let mut known: HashMap<PathBuf, Option<usize>> = HashMap::new();
-    let mut palettes = Vec::new();
     let mut vision = if gpu {
         WARM_GPU.lock().ok().and_then(|mut session| session.take())
     } else {
@@ -534,7 +533,7 @@ fn build_index(
                 for (path, features) in fresh {
                     known.insert(path, Some(data.views.len()));
                     data.views.push(features.embedding);
-                    palettes.push(features.colors);
+                    data.palettes.push(features.colors);
                 }
                 for memory in group {
                     let views = [memory.primary_path, memory.secondary_path]
@@ -542,16 +541,9 @@ fn build_index(
                     if views == [None, None] {
                         continue;
                     }
-                    let mut colors = [0.; COLOR_COUNT];
-                    for view in views.into_iter().flatten() {
-                        for (best, &score) in colors.iter_mut().zip(&palettes[view]) {
-                            *best = f32::max(*best, score);
-                        }
-                    }
                     data.memories.push(IndexedMemory {
                         id: memory.id,
                         views,
-                        colors,
                     });
                 }
                 indexed = data.memories.len();
@@ -652,9 +644,22 @@ pub async fn search_photo_content(
                 .map_err(|_| anyhow::anyhow!("Index unavailable"))?
                 .database
                 .clone();
-            let (candidates, exact) =
-                hybrid::select(&database, &filters.unwrap_or_default(), &query)?;
+            let filters = filters.unwrap_or_default();
+            let camera: Option<usize> = match filters["camera"].as_str() {
+                Some("primary") => Some(0),
+                Some("secondary") => Some(1),
+                _ => None,
+            };
+            let (candidates, exact) = hybrid::select(&database, &filters, &query)?;
             if query.is_empty() || query.starts_with('@') || candidates.is_empty() {
+                if let Some(slot) = camera {
+                    let data = index.read().map_err(|_| anyhow::anyhow!("Photo index unavailable"))?;
+                    let present: std::collections::HashSet<_> = data.memories.iter()
+                        .filter(|memory| memory.views[slot].is_some())
+                        .map(|memory| &memory.id)
+                        .collect();
+                    return Ok(exact.into_iter().filter(|id| present.contains(id)).collect());
+                }
                 return Ok(exact);
             }
             let signal = if let Some(color) = photo_search::color_query(&query) {
@@ -668,10 +673,13 @@ pub async fn search_photo_content(
             let data = index
                 .read()
                 .map_err(|_| anyhow::anyhow!("Photo index unavailable"))?;
-            Ok(hybrid::fuse(
-                exact,
-                rank_filtered(&data, &signal, Some(&candidates)),
-            ))
+            let visual = rank_filtered(&data, &signal, Some(&candidates), camera);
+            // Captions and comments describe the post, not an individual camera.
+            Ok(if camera.is_some() {
+                visual
+            } else {
+                hybrid::fuse(exact, visual)
+            })
         };
         result().map_err(|e| format!("{e:#}"))
     })
@@ -686,13 +694,14 @@ enum SearchSignal {
 
 #[cfg(test)]
 fn rank(index: &ArchiveIndex, signal: &SearchSignal) -> Vec<String> {
-    rank_filtered(index, signal, None)
+    rank_filtered(index, signal, None, None)
 }
 
 fn rank_filtered(
     index: &ArchiveIndex,
     signal: &SearchSignal,
     candidates: Option<&std::collections::HashSet<String>>,
+    camera: Option<usize>,
 ) -> Vec<String> {
     let min_score = match signal {
         SearchSignal::Color(_) => 0.12,
@@ -704,15 +713,18 @@ fn rank_filtered(
         if candidates.is_some_and(|ids| !ids.contains(&memory.id)) {
             continue;
         }
-        let score = match signal {
-            SearchSignal::Color(color) => memory.colors[*color],
-            SearchSignal::Text(text) => memory
-                .views
-                .iter()
-                .flatten()
-                .map(|&view| photo_search::dot(&index.views[view], text))
-                .fold(f32::NEG_INFINITY, f32::max),
+        let views = match camera {
+            Some(slot) => &memory.views[slot..=slot],
+            None => &memory.views[..],
         };
+        let score = views
+            .iter()
+            .flatten()
+            .map(|&view| match signal {
+                SearchSignal::Color(color) => index.palettes[view][*color],
+                SearchSignal::Text(text) => photo_search::dot(&index.views[view], text),
+            })
+            .fold(f32::NEG_INFINITY, f32::max);
         if score >= min_score {
             best = best.max(score);
             scores.push((&memory.id, score));
@@ -729,6 +741,24 @@ fn rank_filtered(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn camera_excludes_the_other_view_and_missing_photos() {
+        let mut index = ArchiveIndex::default();
+        let mut vector = [0.; photo_search::DIMENSIONS];
+        vector[0] = 1.;
+        index.views = vec![vector, [-1.; photo_search::DIMENSIONS]];
+        index.memories.push(IndexedMemory {
+            id: "a".into(),
+            views: [Some(1), Some(0)],
+        });
+        let signal = SearchSignal::Text(Box::new(vector));
+        assert_eq!(rank(&index, &signal), ["a"]);
+        assert!(rank_filtered(&index, &signal, None, Some(0)).is_empty());
+        assert_eq!(rank_filtered(&index, &signal, None, Some(1)), ["a"]);
+        index.memories[0].views[1] = None;
+        assert!(rank_filtered(&index, &signal, None, Some(1)).is_empty());
+    }
 
     #[test]
     #[ignore = "requires the pinned CLIP weights and orientation test photos"]

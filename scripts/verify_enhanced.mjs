@@ -103,7 +103,7 @@ try {
             ...m, timezoneOverride:'Asia/Tokyo', timezone:undefined, location:undefined,
             monthKey:'2023-12', year:2023, month:12, city:'', locationName:'', country:'',
           } : i === 3 ? {...m, timezoneOverride:'Asia/Singapore', timezone:undefined, location:undefined} : {...m}),
-          enhanced: { original: 'original.zip', matched: data.memories.length - 1, added: 1, retained: 0, events: data.memories.map((_, i) => i === 0 ? {...social,comments:[...social.comments,...social.comments]} : i === 1 ? {...social,comments:[]} : i === 2 ? {...social,comments:social.comments.slice(0,1),realmojis:social.realmojis.slice(0,1)} : social), friends: [null, {friendUsername:'friendOnly', friendFullname:'Friend with a very long name that should never push the rest of the directory off screen',createdAt:'2022-01-01T00:00:00Z'}, {friendUsername:'Person1',friendFullname:'Alex Example',createdAt:'invalid'}], folder: 'test', folderStamp: 'snapshot' },
+          enhanced: { original: 'original.zip', matched: data.memories.length - 1, added: 1, retained: 0, events: data.memories.map((_, i) => i === 0 ? {...social,comments:[...social.comments,...social.comments]} : i === 1 ? {...social,comments:[]} : i === 2 ? {...social,comments:social.comments.slice(0,1),realmojis:social.realmojis.slice(0,1)} : social), friends: [null, {friendUsername:'friendOnly', friendFullname:'Friend with a very long name that should never push the rest of the directory off screen',createdAt:'2022-01-01T00:00:00Z'}, {friendUsername:'Person1',friendFullname:'Alex Example',createdAt:'invalid'}], folder: 'phone', folderStamp: 'snapshot' },
         };
       });
       // Keep gallery previews available with remote requests blocked.
@@ -253,7 +253,8 @@ try {
     assert.equal(await page.$('[aria-label="Import metadata"] .btn-primary'), null);
     await page.click('[aria-label="Import metadata"] .btn-secondary');
     await page.waitForSelector('.unchanged', {hidden:true});
-    await page.evaluate(() => [...document.querySelectorAll('.header-right button')].find(b => b.textContent.includes('Travel time zones')).click());
+    await page.click('.review-trigger');
+    await page.evaluate(() => [...document.querySelectorAll('.review-menu button')].find(b => b.textContent.includes('Travel time zones')).click());
     await page.waitForSelector('.saved-trigger');
     const editorHeight = () => page.$eval('.saved-trigger', el => el.closest('.modal-card').offsetHeight);
     const height = await editorHeight();
@@ -293,12 +294,20 @@ try {
     assert.equal(await page.$('.saved-trigger'), null);
     await page.click('[aria-label="Travel time zones"] .btn-modal-close');
     await page.waitForSelector('.saved-trigger', {hidden:true});
+    const gridTop = () => page.$eval('.memories-scroll-viewport', el => el.getBoundingClientRect().top);
+    const beforeSetup = await gridTop();
     await page.click('.visual-toggle');
     await page.waitForSelector('#photo-content-search .setup-row', {visible:true});
+    assert.equal(await gridTop(), beforeSetup, 'Opening AI Search setup must not move the grid');
     assert.equal(await page.$('#photo-content-search .examples'), null);
-    assert(await page.$eval('.search-input', el => document.activeElement === el && getComputedStyle(el).outlineStyle === 'none'));
+    await page.focus('.search-input');
+    assert(await page.$eval('.search-input', el => {
+      const style = getComputedStyle(el);
+      return document.activeElement === el && style.outlineStyle === 'solid' && parseFloat(style.outlineWidth) > 0;
+    }));
     await page.click('.visual-toggle');
     await page.waitForSelector('#photo-content-search', {hidden:true});
+    assert.equal(await gridTop(), beforeSetup, 'Closing AI Search setup must not move the grid');
     await page.waitForSelector('.stack button');
     await page.evaluate(async () => {
       const { memoryHeaderSettings } = await import('/src/lib/memoriesStore.ts');
@@ -310,17 +319,26 @@ try {
       memoryHeaderSettings.update(settings => ({ ...settings, showInteractions: true }));
     });
     await page.waitForSelector('.stack button');
-    const gridTop = () => page.$eval('.memories-scroll-viewport', el => el.getBoundingClientRect().top);
     const beforeFilters = await gridTop();
     await page.click('.advanced-toggle');
     assert.equal(await gridTop(), beforeFilters, 'Advanced filters must not move the grid');
-    const chooseGroup = async (label) =>
-      page.evaluate((name) => {
+    const chooseGroup = async (label) => {
+      await page.evaluate((name) => {
         const group = [...document.querySelectorAll('.custom-select-group')].find(
           (el) => el.querySelector('.custom-select-label').textContent.trim() === name,
         );
         group.querySelector('.custom-select-trigger').click();
       }, label);
+      await page.waitForFunction(name => {
+        const menus = document.querySelectorAll('.custom-popover-menu');
+        if (menus.length !== 1) return false;
+        const menu = menus[0];
+        const style = getComputedStyle(menu);
+        const rect = menu.getBoundingClientRect();
+        return menu.closest('.custom-select-group')?.querySelector('.custom-select-label')?.textContent.trim() === name &&
+          style.visibility === 'visible' && Number(style.opacity) > 0 && rect.width > 0 && rect.height > 0;
+      }, {}, label);
+    };
     await page.setViewport({width:1920,height:900});
     await new Promise(r => setTimeout(r,250));
     await snap('polished-filters');
@@ -414,7 +432,6 @@ try {
       await page.setViewport({ width, height: 900 });
       for (const label of ['Country', 'City', 'Year', 'Month', 'Audience']) {
         await chooseGroup(label);
-        await page.waitForSelector('.custom-popover-menu');
         const box = await page.$eval('.custom-popover-menu', (el) => el.getBoundingClientRect().toJSON());
         const edge = await page.$eval('.filter-bar-container', el => el.getBoundingClientRect().right);
         assert(box.right <= edge, label + ' overflows the filter bar');
@@ -730,6 +747,20 @@ try {
     await page.click('.people nav button:first-child');
     await page.click('.people nav button:nth-child(2)');
     await page.waitForSelector('.timeline .day h4');
+    assert.deepEqual(await page.$$eval('.interval button', buttons => buttons.map(b => b.textContent.trim())),
+      ['Day', 'Week', 'Month', 'Year']);
+    for (const [index, unit] of [[2, 'Week'], [3, 'Month'], [4, 'Year'], [1, 'Day']]) {
+      await page.click(`.interval button:nth-child(${index})`);
+      assert.equal(await page.$eval('.interval button[aria-pressed=true]', b => b.textContent.trim()), unit);
+      assert(await page.$$eval('.timeline .summary-toggle', cards =>
+        cards.length > 0 && cards.every(card => card.getAttribute('aria-expanded') === 'true')));
+    }
+    await page.click('.bulk button:first-child');
+    assert.equal(await page.$('.timeline .event'), null);
+    assert(await page.$('.timeline .summary-toggle[aria-expanded=false]'));
+    await page.click('.bulk button:last-child');
+    assert(await page.$('.timeline .event'));
+    assert.equal(await page.$('.timeline .summary-toggle[aria-expanded=false]'), null);
     await page.click('.activity-heading .modes button:last-child');
     await page.waitForSelector('.events.log .event');
     assert.equal(await page.evaluate(() => localStorage.getItem('studio-person-activity')), 'log');

@@ -48,3 +48,25 @@ test('AI metadata filters leave only the visual or keyword phrase', () => {
   expect(q.weekday).toBe(5);
   expect(q.year).toBe(2024);
 });
+
+test('late phrases filter posts and leave the visual search intact', () => {
+  for (const phrase of ['late', 'posted late', 'late posts', 'is:late']) {
+    const query = parseMemoryQuery('dogs ' + phrase, archive);
+    expect(query).toEqual({ phrase: 'dogs', late: true });
+    const m = memory('London', 2024, 5);
+    expect(matchesMemoryQuery(m, query)).toBe(false);
+    expect(matchesMemoryQuery({ ...m, isLate: true }, query)).toBe(true);
+  }
+  expect(parseMemoryQuery('chocolate', archive)).toEqual({ phrase: 'chocolate' });
+});
+
+test('camera phrases combine with scenes, dates and places', () => {
+  for (const camera of ['camera:front', 'in selfie', 'secondary', 'on the front camera']) {
+    expect(parseMemoryQuery('coffee ' + camera + ' in London', archive))
+      .toEqual({ phrase: 'coffee', camera: 'secondary', place: 'london' });
+  }
+  for (const camera of ['camera:back', 'primary', 'on back camera']) {
+    expect(parseMemoryQuery(camera + ' dogs in 2025', archive))
+      .toEqual({ phrase: 'dogs', camera: 'primary', year: 2025 });
+  }
+});

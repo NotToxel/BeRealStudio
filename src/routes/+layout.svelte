@@ -18,6 +18,14 @@
   }
 
   onMount(() => {
+    const root = document.documentElement;
+    const pointer = () => { root.dataset.focusModality = 'pointer'; };
+    const keyboard = (event: KeyboardEvent) => {
+      if (event.key === 'Tab') root.dataset.focusModality = 'keyboard';
+    };
+    // Capture before dialogs and popovers handle their own keyboard events.
+    window.addEventListener('keydown', keyboard, true);
+    window.addEventListener('pointerdown', pointer, true);
     window.dispatchEvent(new Event('bereal-app-mounted'));
     let cleanup: (() => void) | undefined;
     let mounted = true;
@@ -34,6 +42,9 @@
       });
     });
     return () => {
+      window.removeEventListener('keydown', keyboard, true);
+      window.removeEventListener('pointerdown', pointer, true);
+      delete root.dataset.focusModality;
       mounted = false;
       clearTimeout(scrollIdleTimer);
       cleanup?.();

@@ -70,7 +70,7 @@ export function showMemoryOnMap(memory: ExplorerMemory) {
   activeExplorerView.set('map');
 }
 
-export const explorerFilter = navigation.store<ExplorerFilterState>('explorer-filter', { ...initialFilterState }, false, (previous, next) => {
+export const explorerFilter = navigation.store<ExplorerFilterState & { lateOnly?: boolean }>('explorer-filter', { ...initialFilterState }, false, (previous, next) => {
   const { searchQuery: before, ...previousFilters } = previous;
   const { searchQuery: after, ...nextFilters } = next;
   return before !== after && JSON.stringify(previousFilters) === JSON.stringify(nextFilters) ? 300 : 0;
@@ -524,6 +524,7 @@ const explorerResults = derived([explorerData, explorerFilter, photoContentRanks
   // Preserve the exact posts matching a People insight, including its event-level filters.
   const activityIds = filter.activity && new Set(filter.activity.ids);
   for (const memory of $data?.memories ?? []) {
+    if (filter.lateOnly && !memory.isLate) continue;
     if (activityIds && !activityIds.has(memory.id)) continue;
     const matchesSocial = !$data?.enhanced || matching(memory.social, social);
     if (photoRanks && !photoRanks.has(memory.id)) continue;
@@ -609,6 +610,7 @@ export const citiesByCountry = derived(explorerResults, result => result.cities)
 // Count of currently active filters for clear UI indication
 export const activeFilterCount = derived([explorerFilter, socialFilter], ([$f, social]) => {
   let count = Object.values(social).filter(Boolean).length;
+  if ($f.lateOnly) count++;
   if ($f.activity) count++;
   if ($f.searchQuery.trim()) count++;
   if ($f.selectedYear !== 'all') count++;

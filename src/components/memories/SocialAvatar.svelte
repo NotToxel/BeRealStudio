@@ -2,6 +2,7 @@
   import { cache, type Reaction } from '$lib/morphe';
   import { getSafeImageSrc } from '$lib/memoriesStore';
   export let user: string;
+  export let showReactionMark = true;
   export let reaction: Reaction | undefined = undefined;
   export let size: number | string = 36;
   export let own: string | undefined = undefined;
@@ -40,7 +41,7 @@
 <span class="portrait" style:--size={typeof size === 'number' ? size + 'px' : size} title={user}>
   {#if src && broken !== src}<img {src} loading="lazy" alt={user} on:error={recover} />
   {:else}{reaction?.emoji || user.slice(0, 2).toUpperCase()}{/if}
-  {#if reaction && src && broken !== src}<span class="reaction-mark">{reaction.emoji}</span>{/if}
+  {#if showReactionMark && reaction && src && broken !== src}<span class="reaction-mark">{reaction.emoji}</span>{/if}
 </span>
 
 <style>

@@ -144,77 +144,80 @@ pub(super) fn suggestions(
     index: &ArchiveIndex,
     dir: &Path,
 ) -> Result<Vec<String>> {
+    use super::{rank_filtered, SearchSignal};
+    use serde_json::json;
+
     let mut result = Vec::new();
-    let mut collect = |sql: &str| -> Result<()> {
-        for row in db.prepare(sql)?.query_map([], |r| r.get::<_, String>(0))? {
-            result.push(row?);
-        }
-        Ok(())
-    };
-    collect("SELECT 'city:' || char(34) || city || char(34) FROM memories WHERE length(city)>0 AND instr(city,char(34))=0 GROUP BY city ORDER BY count(*) DESC LIMIT 1")?;
-    collect("SELECT CASE WHEN month BETWEEN 3 AND 5 THEN 'spring ' WHEN month BETWEEN 6 AND 8 THEN 'summer '
-        WHEN month BETWEEN 9 AND 11 THEN 'autumn ' ELSE 'winter ' END || (year-(month<3))
-        FROM memories GROUP BY 1 ORDER BY count(*) DESC LIMIT 1")?;
-    collect("SELECT 'with music' FROM memories WHERE music LIMIT 1")?;
-    collect("SELECT 'bonus posts' FROM memories WHERE is_main=0 LIMIT 1")?;
-    collect("SELECT value FROM memories_fts,json_each('[' || replace(json_quote(handles),' ',char(34)||','||char(34)) || ']')
-        WHERE length(value)>1 GROUP BY value ORDER BY count(*) DESC LIMIT 1")?;
-    let mut themes = Vec::new();
-    if let Ok(mut text) = TEXT_SEARCH.lock() {
-        for theme in ["dogs", "beach", "sunset", "snow", "concert", "coffee"] {
-            if let Ok(vector) = text.embed(dir, theme) {
-                let score = index
-                    .views
-                    .iter()
-                    .map(|v| crate::photo_search::dot(v, &vector))
-                    .fold(0f32, f32::max);
-                if score >= 0.23 {
-                    themes.push((score, theme));
-                }
-            }
-        }
+    let indexed: HashSet<_> = index.memories.iter().map(|m| &m.id).collect();
+    if indexed.is_empty() {
+        return Ok(result);
     }
-    themes.sort_by(|a, b| b.0.total_cmp(&a.0));
-    for (position, (_, theme)) in themes.into_iter().enumerate() {
-        result.insert((2 + position).min(result.len()), theme.to_owned());
-        if result.len() >= 5 {
+    // Seed each scene with the capture year of its strongest indexed match.
+    let mut capture = db.prepare("SELECT year FROM memories WHERE id=?1")?;
+    for (theme, label) in [
+        ("dogs", "Dogs"),
+        ("beach", "Beach"),
+        ("sunset", "Sunset"),
+        ("snow", "Snow"),
+        ("concert", "Concert"),
+        ("coffee", "Coffee"),
+    ] {
+        let Ok(mut text) = TEXT_SEARCH.lock() else { break };
+        let Ok(vector) = text.embed(dir, theme) else { continue };
+        drop(text);
+        let signal = SearchSignal::Text(Box::new(vector));
+        let ranked = rank_filtered(index, &signal, None, None);
+        let Some(id) = ranked.first() else { continue };
+        let year: i32 = capture.query_row([id], |row| row.get(0))?;
+        let (candidates, _) = select(&index.database, &json!({"year": year}), theme)?;
+        if candidates.contains(id) {
+            result.push(format!("{label} in {year}"));
+        }
+        if result.len() == 2 {
             break;
         }
     }
-    for row in db
-        .prepare("SELECT DISTINCT date FROM memories ORDER BY date DESC LIMIT 5")?
-        .query_map([], |r| r.get(0))?
-    {
-        result.push(row?);
-    }
-    for row in db
-        .prepare("SELECT DISTINCT year,weekday,hour FROM memories LIMIT 1")?
-        .query_map([], |r| {
-            Ok((
-                r.get::<_, i32>(0)?,
-                r.get::<_, usize>(1)?,
-                r.get::<_, u8>(2)?,
-            ))
-        })?
-    {
-        let (year, day, hour) = row?;
-        result.push(year.to_string());
-        if let Some(name) = [
-            "Sunday",
-            "Monday",
-            "Tuesday",
-            "Wednesday",
-            "Thursday",
-            "Friday",
-            "Saturday",
-        ]
-        .get(day)
-        {
-            result.push(format!("weekday:{name}"));
+
+    // Build metadata suggestions from real combinations, including winter's
+    // cross-year boundary. Skip buckets containing only unreadable photos.
+    let mut buckets = db.prepare(
+        "SELECT ((month % 12) / 3) AS season, year - (month<3), max(music), max(comments)
+         FROM memories GROUP BY 1,2 ORDER BY count(*) DESC,2 DESC,1 LIMIT 24",
+    )?;
+    let mut rows = buckets.query([])?;
+    while let Some(row) = rows.next()? {
+        let season: usize = row.get(0)?;
+        let year: i32 = row.get(1)?;
+        let (name, months) = [
+            ("Winter", [12, 1, 2]),
+            ("Spring", [3, 4, 5]),
+            ("Summer", [6, 7, 8]),
+            ("Autumn", [9, 10, 11]),
+        ][season];
+        for (key, available) in [
+            ("music", row.get::<_, Option<bool>>(2)?.unwrap_or_default()),
+            ("comments", row.get::<_, Option<bool>>(3)?.unwrap_or_default()),
+            ("", true),
+        ] {
+            if !available {
+                continue;
+            }
+            let mut filters = json!({"months": months, "winter": season == 0, "year": year});
+            let mut label = format!("{name} {year}");
+            if !key.is_empty() {
+                filters[key] = Value::Bool(true);
+                label.push_str(&format!(" with {key}"));
+            }
+            let (_, hits) = select(&index.database, &filters, "")?;
+            if hits.iter().any(|id| indexed.contains(id)) {
+                result.push(label);
+                break;
+            }
         }
-        result.push(format!("hour:{hour}"));
+        if result.len() == 5 {
+            break;
+        }
     }
-    result.truncate(5);
     Ok(result)
 }
 

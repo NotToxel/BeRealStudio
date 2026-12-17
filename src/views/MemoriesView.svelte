@@ -58,6 +58,8 @@
   let mapModuleLoading = false;
   let mapModuleFailed = false;
   let isArchiveMenuOpen = false;
+  let isReviewMenuOpen = false;
+  $: if (!isArchiveMenuOpen) findSource = '';
   let calendarFiltersOpen = false;
   let travelTimezoneOpen = false;
 
@@ -67,7 +69,6 @@
 
   function closeArchiveMenu() {
     isArchiveMenuOpen = false;
-    findSource = "";
   }
 
   async function handlePickNewZip() {
@@ -238,17 +239,24 @@
       memoriesLoadError.set(String(error));
     }
   }
-  function fitArchiveMenu(menu: HTMLElement) {
+  function fitHeaderMenu(menu: HTMLElement) {
     const anchor = menu.parentElement!;
     const view = menu.closest('.memories-view-container')!;
     function fit() {
-      const bottom = Math.min(window.innerHeight, view.getBoundingClientRect().bottom);
-      const space = bottom - anchor.getBoundingClientRect().bottom - 16;
+      const bounds = view.getBoundingClientRect();
+      const button = anchor.getBoundingClientRect();
+      const left = Math.max(0, bounds.left) + 8;
+      const right = Math.min(window.innerWidth, bounds.right) - 8;
+      menu.style.maxWidth = Math.max(0, right - left) + 'px';
+      const edge = Math.min(right, Math.max(button.right, left + menu.offsetWidth));
+      menu.style.right = (button.right - edge) + 'px';
+      const space = Math.min(window.innerHeight, bounds.bottom) - button.bottom - 16;
       menu.style.maxHeight = Math.max(0, Math.min(680, space)) + 'px';
     }
     const observer = new ResizeObserver(fit);
     observer.observe(view);
     observer.observe(anchor);
+    observer.observe(anchor.closest('.view-header-bar')!);
     window.addEventListener('resize', fit);
     fit();
     return { destroy() {
@@ -269,12 +277,12 @@
             {@const label=sourceName(link?.original||link?.folder||path)}
             <div class="source-row" class:current={path===activePath}>
             <button disabled={path===activePath||deleting} class="source-open" title={link?[link.original,link.folder].filter(Boolean).join(' + '):path} on:click={() => {closeArchiveMenu();handleLoadArchive(path)}}>
-              <FolderOpen size={18}/>
+              {#if path===activePath}<CircleCheck size={17}/>{:else}<FolderOpen size={17}/>{/if}
               <span><b>{label}</b>
               <small>{link?.original?'Linked to '+sourceName(link.folder):link?'Morphe metadata':path.toLowerCase().endsWith('.zip')?'ZIP archive':'Folder'}{#if link||record} · {(link?.total||record?.memoriesCount||0).toLocaleString()} memories{/if}</small>
               <small class="source-path">{link?.original||link?.folder||path}</small></span>
+              <span class="opened">{path===activePath ? 'Current' : 'Open'}</span>
             </button>
-            {#if path===activePath}<span class="opened">Open</span>{/if}
             <button class="remove-source" aria-label={'Remove '+label+' from Studio'} disabled={deleting} title="Remove from Studio…" on:click={()=>requestRemove(path)}><Trash size={15}/></button>
             </div>
           {:else}<p>No matching archives</p>{/each}
@@ -306,6 +314,7 @@
  </div>
 </Modal>
 <NavigationState record={false} name="archive-menu" bind:value={isArchiveMenuOpen} initial={false} layer={true} />
+<NavigationState record={false} name="review-menu" bind:value={isReviewMenuOpen} initial={false} layer={true} />
 
 <div class="memories-view-container" inert={!!$activeFeedMemory} class:calendar-active={$activeExplorerView === 'calendar'}>
   {#if removedNotice}
@@ -371,20 +380,44 @@
           >Filters{#if $activeFilterCount} ({$activeFilterCount}){/if}</button>
         {/if}
         {#if $explorerData}
-          <button type="button" class="btn btn-secondary btn-sm" disabled={$isLoadingMemories}
-            on:click={() => (travelTimezoneOpen = true)}>
-            <Clock size={13} /><span>{travelSuggestions.length ? `Travel time zones (${travelSuggestions.length})` : 'Travel time zones'}</span>
-          </button>
-          <button type="button" class="btn btn-secondary btn-sm" on:click={() => { orientationEditor.set(null); orientationReviewOpen.set(true); }} title="Review photo orientation and landscape layouts">
-            <Scan size={13} /><span>Editing</span>
-          </button>
+          <div class="archive-menu-container">
+            <button type="button" class="btn btn-secondary btn-sm review-trigger" class:is-active={isReviewMenuOpen}
+              aria-expanded={isReviewMenuOpen} on:click={() => { closeArchiveMenu(); isReviewMenuOpen = !isReviewMenuOpen; }}>
+              <Scan size={14}/>Review
+              {#if travelSuggestions.length}<span class="review-count">{travelSuggestions.length}</span>{/if}
+              <ChevronDown size={11} class="chevron-icon {isReviewMenuOpen ? 'rotate-180' : ''}" />
+            </button>
+            {#if isReviewMenuOpen}
+              <button type="button" tabindex="-1" class="archive-menu-backdrop" aria-label="Close review menu"
+                on:click={() => isReviewMenuOpen = false}></button>
+              <div class="archive-dropdown-menu review-menu" use:fitHeaderMenu>
+                <button type="button" class="archive-dropdown-item" disabled={$isLoadingMemories}
+                  on:click={() => { isReviewMenuOpen = false; travelTimezoneOpen = true; }}>
+                  <Clock size={15} class="text-sky-400"/>
+                  <span class="item-text">
+                    <span class="item-title">Travel time zones</span>
+                    <span class="item-sub">Check local times on trips</span>
+                  </span>
+                  {#if travelSuggestions.length}<span class="review-count">{travelSuggestions.length}</span>{/if}
+                </button>
+                <button type="button" class="archive-dropdown-item" title="Review photo orientation and landscape layouts"
+                  on:click={() => { isReviewMenuOpen = false; orientationEditor.set(null); orientationReviewOpen.set(true); }}>
+                  <Scan size={15} class="text-sky-400"/>
+                  <span class="item-text">
+                    <span class="item-title">Editing</span>
+                    <span class="item-sub">Review orientation and layouts</span>
+                  </span>
+                </button>
+              </div>
+            {/if}
+          </div>
           <!-- Switch / Manage Archive Dropdown -->
           <div class="archive-menu-container">
             <button
               type="button"
               class="btn btn-secondary btn-sm archive-info-badge"
               class:is-active={isArchiveMenuOpen}
-              on:click={() => (isArchiveMenuOpen = !isArchiveMenuOpen)}
+              on:click={() => { isReviewMenuOpen = false; isArchiveMenuOpen = !isArchiveMenuOpen; }}
               aria-expanded={isArchiveMenuOpen} title="Switch archive or manage the current archive"
             >
               <FolderOpen size={14} />
@@ -397,35 +430,40 @@
               <button
                 type="button"
                 class="archive-menu-backdrop"
+                tabindex="-1"
                 on:click={closeArchiveMenu}
                 aria-label="Close archive menu"
               ></button>
 
-              <div class="archive-dropdown-menu" use:fitArchiveMenu>
+              <div class="archive-dropdown-menu" use:fitHeaderMenu>
                 <div class="archive-dropdown-header">
-                  <span class="dropdown-label">{$explorerData.memories.length.toLocaleString()} memories</span>
-                  {#if library?.original}
-                    <span class="dropdown-path"><b>GDPR archive</b> {library.original}</span>
-                    <span class="dropdown-path"><b>Morphe sidecars</b> {library.folder}</span>
+                  <strong>{$explorerData.memories.length.toLocaleString()} memories</strong>
+                  {#if library?.original || !library}
+                    <span class="dropdown-path" title={library?.original || activePath}><b>GDPR archive</b><span>{library?.original || activePath || 'Demo'}</span></span>
+                  {/if}
+                  {#if library}
+                    <span class="dropdown-path" title={library.folder}><b>Morphe sidecars</b><span>{library.folder}</span></span>
                     {#if library.matched != null && library.retained != null && library.added != null}
                       <div class="merge-counts">
                         <span><b>{library.matched.toLocaleString()}</b>Matched</span>
                         <span><b>{library.retained.toLocaleString()}</b>GDPR only</span>
                         <span><b>{library.added.toLocaleString()}</b>Morphe only</span>
                       </div>
-                      <small>Matched posts appear once, with available GDPR media and Morphe activity.</small>
                     {/if}
-                  {:else}
-                    <span class="dropdown-path">{library ? 'Morphe sidecars · ' + library.folder : activePath}</span>
                   {/if}
                 </div>
 
                 {#if $experimentalMorpheImport}
+                  <div class="archive-dropdown-divider"></div>
+                  <span class="dropdown-label">Metadata &amp; sidecars</span>
                   <EnhancedImport close={closeArchiveMenu} />
                 {/if}
+                {#if sources.length || outputs.length}
+                  <div class="archive-dropdown-divider"></div>
+                  {@render recent()}
+                {/if}
                 <div class="archive-dropdown-divider"></div>
-                {@render recent()}
-                <div class="archive-dropdown-divider"></div>
+                <span class="dropdown-label">Switch or manage</span>
 
                 <button
                   type="button"
@@ -584,7 +622,15 @@
   .source-row,.source-open,.remove-copy footer{display:flex;align-items:center;gap:10px}
   .source-row{padding:9px;border-radius:10px;min-width:0}
   .source-open{flex:1;min-width:0;text-align:left;color:#ecf3ff}
-  .source-open span{min-width:0;flex:1}
+  .source-open span:not(.opened){min-width:0;flex:1}
+  .archive-dropdown-menu .source-library{padding:0;gap:2px;grid-template-columns:minmax(0,1fr)}
+  .archive-dropdown-menu .library-title{padding:6px 10px 4px;font:700 10px var(--font-ui);letter-spacing:.05em;text-transform:uppercase;color:var(--text-muted)}
+  .archive-dropdown-menu .library-title small{font-size:var(--type-caption)}
+  .archive-dropdown-menu .source-row{padding:6px 4px 6px 10px;gap:4px;border-radius:var(--radius-sm)}
+  .source-open:disabled{opacity:1;cursor:default}
+  .source-open .opened{flex:none;width:55px;text-align:center;font-weight:600}
+  .current .opened,.review-count{background:#86caff18;color:var(--status-info);border-radius:20px;padding:3px 6px}
+  .review-count{margin-left:auto;font:600 var(--type-caption) var(--font-ui);font-variant-numeric:tabular-nums}
   .source-open b,.source-open small{display:block;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;line-height:1.6}
   .source-open .source-path{font-size: var(--type-caption);direction:rtl;text-align:left}
   .source-row.current,.source-row:hover{background:#86caff12}
@@ -740,8 +786,10 @@
     display: inline-flex;
   }
 
-  .header-right > .btn, .archive-info-badge { height: 40px; border: 1px solid var(--border-medium); border-radius: var(--radius-sm); white-space: nowrap; }
-  .archive-info-badge.is-active { border-color: var(--border-focus); }
+  .header-right > .btn, .archive-menu-container > .btn { height: 40px; border: 1px solid var(--border-medium); border-radius: var(--radius-sm); white-space: nowrap; }
+  .archive-menu-container > .btn.is-active { border-color: var(--border-focus); }
+  .archive-dropdown-menu.review-menu { width: 308px; scrollbar-gutter:auto; }
+  .review-menu .item-sub,.archive-dropdown-menu .item-title { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
   .archive-dropdown-menu > :global(*) { flex-shrink: 0; }
   :global(.chevron-icon) {
     color: var(--text-muted);
@@ -798,10 +846,6 @@
       width: 100%;
     }
 
-    .archive-menu-container {
-      margin-inline-start: auto;
-    }
-
     .segment-btn {
       padding-inline: 10px;
     }
@@ -850,16 +894,20 @@
     color: var(--text-muted);
   }
 
-  .merge-counts { display:grid; grid-template-columns:repeat(3,1fr); margin:8px 0 4px; background:var(--bg-card); border:1px solid var(--border-medium); border-radius:var(--radius-md); }
-  .merge-counts span { padding:8px 2px; text-align:center; font-size: var(--type-caption); color:var(--text-secondary); }
-  .merge-counts b { display:block; font-size:16px; color:var(--text-main); font-variant-numeric:tabular-nums; }
-  .dropdown-path b { color:var(--status-info); margin-right:4px; }
-  .archive-dropdown-header small { font-size: var(--type-support); line-height:1.5; color:var(--text-secondary); }
+  .archive-dropdown-header strong { font:600 15px var(--font-ui);color:var(--text-main);margin-bottom:5px; }
+  .merge-counts { display:grid; grid-template-columns:repeat(3,1fr); margin-top:8px; background:var(--bg-card); border:1px solid var(--border-medium); border-radius:var(--radius-sm); }
+  .merge-counts span { padding:5px 2px; text-align:center; font-size: var(--type-caption); color:var(--text-secondary); }
+  .merge-counts span + span { border-left:1px solid var(--border-medium); }
+  .merge-counts b { display:block; font-size:14px; color:var(--text-main); font-variant-numeric:tabular-nums; }
+  .dropdown-path b { color:var(--text-secondary); font-weight:600; }
+  .dropdown-path span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
   .dropdown-path {
+    display:grid;
+    grid-template-columns: 108px minmax(0,1fr);
+    gap:6px;
     font-size: var(--type-support);
     font-variant-numeric: tabular-nums;
-    color: var(--text-secondary);
-    overflow-wrap: anywhere;
+    color: var(--text-muted);
   }
 
   .archive-dropdown-divider {
@@ -1003,7 +1051,7 @@
   .source-actions { display: flex; gap: 10px; flex-wrap: wrap; }
   .recent-list { display: grid; gap: 4px; }
   .recent-list:empty { display: none; }
-  .dropdown-label { display: block; padding: 10px 10px 4px; }
+  .dropdown-label { display: block; padding: 6px 10px 4px; }
   .archive-dropdown-item { overflow-wrap: anywhere; flex-shrink: 0; }
 
 </style>

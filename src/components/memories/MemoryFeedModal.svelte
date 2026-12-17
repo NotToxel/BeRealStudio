@@ -161,7 +161,11 @@
   function handleKeydown(e: KeyboardEvent) {
     if (!$activeFeedMemory || $details || $exportModalState.isOpen) return;
     if ((e.target as HTMLElement)?.closest('.top-actions, button') && e.key === ' ') return;
-    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || (e.target as HTMLElement)?.closest('input, textarea, select, [contenteditable="true"]')) return;
+    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || (e.target as HTMLElement)?.closest('input, textarea, select, [contenteditable="true"], [role="slider"]')) return;
+    if (e.key.startsWith('Arrow') && document.documentElement.dataset.focusModality === 'pointer'
+        && document.activeElement?.closest('.feed-modal-shell button')) {
+      scrollContainer?.focus({ preventScroll: true });
+    }
     if (e.key === 'Escape') {
       handleClose();
     } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft' || e.key === 'k') {
@@ -266,6 +270,7 @@
       <!-- High-Performance Windowed Infinite Scroll Viewport -->
       <div
         bind:this={scrollContainer}
+        tabindex="-1"
         bind:clientWidth={feedWidth}
         data-navigation-scroll="memory-feed"
         class="feed-scroll-viewport custom-thick-scrollbar"
@@ -370,7 +375,7 @@
                   rawJson={memory.rawJson}
                   debugInfo={memory.debugInfo}
                 />
-                {#if memory.social?.realmojis.length}<ReactionStack {memory}/>{/if}
+                {#if memory.social?.realmojis.length}<ReactionStack {memory} hideReactionMark />{/if}
               </div>
               {#if memory.social?.comments.length && $memoryHeaderSettings.showInteractions}
                 <div class="interaction-row">
@@ -440,6 +445,7 @@
 
 <style>
   .feed-modal-backdrop, .feed-scroll-viewport { overscroll-behavior: contain; }
+  :global(html[data-focus-modality="pointer"]) .feed-scroll-viewport:focus { outline: none; }
   .feed-modal-backdrop {
     position: fixed;
     top: var(--titlebar-height, 38px);
@@ -721,8 +727,8 @@
   }
 
   .thread { width: 100%; min-width: 0; padding-inline: 8px; font-size: 14px; line-height: 23px; text-align: left; }
-  .interaction-row { width: 100%; display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding-inline: 4px; }
-  .thread-link { margin-left: auto; min-height: 32px; gap: 7px; }
+  .interaction-row { width: 100%; display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-start; gap: 8px; padding-inline: 8px; }
+  .thread-link { min-height: 32px; gap: 7px; }
   .thread button:hover, .thread button:focus-visible { color: var(--text-main); }
   .thread p { display: flex; gap: 5px; margin: 0; }
   .thread p button { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; line-height: inherit; cursor: pointer; }
