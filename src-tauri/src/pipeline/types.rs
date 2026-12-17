@@ -579,6 +579,7 @@ pub struct DownloadProgressEvent {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OfflineGeoDbStatus {
+    pub is_stale: bool,
     pub is_installed: bool,
     pub file_size_bytes: u64,
     pub city_count: usize,

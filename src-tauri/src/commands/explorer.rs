@@ -169,7 +169,7 @@ pub(super) fn load_explorer_memories_inner(
         }
 
         // Keep extracted media reusable when the index schema or location data changes.
-        const INDEX_VERSION: u32 = 3;
+        const INDEX_VERSION: u32 = 4; // Refresh cached region and country labels.
         let geodata = app
             .and_then(|app| geocoder::get_geodata_path(app).ok())
             .and_then(|path| path.metadata().ok())

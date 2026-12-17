@@ -253,6 +253,7 @@ export interface DownloadProgressEvent {
 }
 
 export interface OfflineGeoDbStatus {
+  isStale: boolean;
   isInstalled: boolean;
   fileSizeBytes: number;
   cityCount: number;

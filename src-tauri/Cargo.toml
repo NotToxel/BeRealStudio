@@ -1,6 +1,6 @@
 [package]
 name = "bereal-studio"
-version = "2.17.1"
+version = "2.18.0"
 description = "High-performance native backend for BeReal Studio — process and recap your BeReal GDPR data exports"
 authors = ["BeReal Studio"]
 edition = "2021"
@@ -33,6 +33,7 @@ img-parts = "0.3"
 ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std", "download-binaries"] }
 sha2 = "0.10"
 tempfile = "3"
+semver = "1"
 tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
 
 # Date/time

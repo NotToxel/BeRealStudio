@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { initializeUpdates } from '$lib/updates';
   import ViewRecovery from '$components/ViewRecovery.svelte';
   import { withDeadline } from "$lib/jobCancellation";
   import { normalizeRecapFontSize } from '$lib/recapFontSize';
@@ -88,6 +89,7 @@
   });
 
   onMount(async () => {
+    initializeUpdates();
     window.addEventListener('retry-processing-settings', persistSettingsNow);
     let pendingSnapshot = false;
     // Immediate hydration from fast browser storage

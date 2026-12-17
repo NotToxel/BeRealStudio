@@ -11,6 +11,7 @@
   import { loadMemories, memoriesLoadError, explorerData as socialData, activeExplorerView as socialView, closeFeed as closeSocialFeed, leaveMemoriesLoad as stopLoading } from '$lib/memoriesStore';
   import { lastScannedArchivePath as lastSocialPath } from '$lib/stores';
   import Flask from 'lucide-svelte/icons/flask-conical';
+  import { startupUpdates, setStartupUpdates } from '$lib/updates';
   import Toggle from '$components/Toggle.svelte';
   import { APP_VERSION } from '$lib/version';
   import { isDev } from '$lib/devMode';
@@ -849,6 +850,16 @@
         </div>
       </div>
 
+      <div class="setting-item-box">
+        <h3 class="title-sm">App updates</h3>
+        <Toggle label="Check for updates on startup" icon={RefreshCw} accentColor="cyan"
+          description="Check GitHub once when Studio opens. Review available releases in About."
+          bind:checked={$startupUpdates} onChange={(enabled) => {
+            try { setStartupUpdates(enabled); }
+            catch { startupUpdates.set(!enabled); showToast('Couldn’t save the update preference.', false); }
+          }} />
+      </div>
+
       <div class="dependency-status">
         <div class="dep-icon" class:found={Boolean($ffmpegInfo.path)}>
           {#if $ffmpegInfo.checking && !$ffmpegInfo.checked}
@@ -983,7 +994,7 @@
               <span class="text-xs text-secondary">Villages &amp; Towns (&gt;500 Pop) &bull; 200,000+ Towns &amp; Villages</span>
               <span class="text-xs text-muted tabular-nums">
                 {#if $offlineGeoDbStatus?.isInstalled}
-                  Disk size: {(($offlineGeoDbStatus.fileSizeBytes || 0) / (1024 * 1024)).toFixed(2)} MB &bull; Sub-millisecond lookup &bull; 100% Offline
+                  Disk size: {(($offlineGeoDbStatus.fileSizeBytes || 0) / (1024 * 1024)).toFixed(2)} MB · {$offlineGeoDbStatus.version}{#if $offlineGeoDbStatus.isStale} · Update recommended{/if}
                 {:else}
                   Download: ~12.5 MB (uncompressed TSV index)
                 {/if}

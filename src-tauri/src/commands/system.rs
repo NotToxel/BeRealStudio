@@ -266,3 +266,41 @@ pub async fn check_destination_status(path: String) -> Result<DestinationStatus,
     })
 }
 
+
+fn newer_release(current: &str, tag: &str) -> Option<String> {
+    let current = semver::Version::parse(current).ok()?;
+    let release = semver::Version::parse(tag.strip_prefix('v').unwrap_or(tag)).ok()?;
+    Some(if release.cmp_precedence(&current).is_gt() {
+        release.to_string()
+    } else {
+        String::new()
+    })
+}
+
+#[tauri::command]
+pub async fn check_for_updates(current_version: String) -> Result<String, String> {
+    #[derive(serde::Deserialize)]
+    struct Release {
+        tag_name: String,
+    }
+    let unavailable = |_| "Couldn’t reach GitHub. Try again later.".to_string();
+    let release = reqwest::Client::builder()
+        .user_agent(concat!("BeRealStudio/", env!("CARGO_PKG_VERSION")))
+        .timeout(std::time::Duration::from_secs(8))
+        .redirect(reqwest::redirect::Policy::none())
+        .build().map_err(unavailable)?
+        .get("https://api.github.com/repos/NotToxel/BeRealStudio/releases/latest")
+        .send().await.map_err(unavailable)?
+        .error_for_status().map_err(unavailable)?
+        .json::<Release>().await.map_err(unavailable)?;
+    newer_release(&current_version, &release.tag_name)
+        .ok_or_else(|| "Unrecognized release version.".to_string())
+}
+
+#[test]
+fn compares_release_tags_by_precedence() {
+    assert_eq!(newer_release("2.9.0", "v2.10.0").as_deref(), Some("2.10.0"));
+    assert_eq!(newer_release("2.10.0", "v2.9.0").as_deref(), Some(""));
+    assert_eq!(newer_release("2.10.0", "2.10.0+build").as_deref(), Some(""));
+    assert_eq!(newer_release("2.10.0", "latest"), None);
+}

@@ -74,6 +74,7 @@ pub fn run() {
             commands::settings::save_activity_history,
             commands::settings::clear_activity_history,
             commands::system::check_ffmpeg,
+            commands::system::check_for_updates,
             commands::system::check_exiftool,
             commands::system::list_system_fonts,
             commands::system::list_common_timezones,

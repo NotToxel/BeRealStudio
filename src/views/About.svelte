@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { checkUpdates, checkingUpdates, availableUpdate, updateMessage } from '$lib/updates';
   import { APP_VERSION } from "$lib/version";
   import { openUrl } from "$lib/tauri";
   import Cpu from "lucide-svelte/icons/cpu";
@@ -30,9 +31,18 @@
       <span class="dot"></span>
     </div>
     <h1 class="font-bold">BeReal Studio</h1>
-    <span class="version-tag"
-      >Version {APP_VERSION} &bull; Open source desktop suite</span
-    >
+    <div class="update-row">
+      <span class="version-tag">Version {APP_VERSION}</span>
+      <button type="button" class="btn btn-secondary btn-sm" disabled={$checkingUpdates} on:click={checkUpdates}>
+        {$checkingUpdates ? 'Checking…' : 'Check for updates'}
+      </button>
+      {#if $availableUpdate}
+        <button type="button" class="btn btn-primary btn-sm" on:click={() => openLink('https://github.com/NotToxel/BeRealStudio/releases/latest')}>
+          View v{$availableUpdate} <ExternalLink size={13} />
+        </button>
+      {/if}
+      <span class="version-tag" role="status">{$updateMessage}</span>
+    </div>
     <p class="subtitle text-secondary">
       The all-in-one, privacy-first desktop suite to restore, process,
       composite, and recap your personal BeReal GDPR archives.
@@ -222,6 +232,7 @@
       <ul class="map-credits text-secondary text-body">
         <li><a href="https://www.naturalearthdata.com/about/" target="_blank" rel="noreferrer">Natural Earth</a> — Country outlines for the offline map.</li>
         <li><a href="https://maplibre.org/maplibre-gl-js/docs/" target="_blank" rel="noreferrer">MapLibre GL JS</a> — Renders the interactive Memories map.</li>
+        <li><a href="https://www.geonames.org/" target="_blank" rel="noreferrer">GeoNames</a> — Offline cities and region names, adapted from admin1CodesASCII under <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a>.</li>
         <li><a href="https://www.maptiler.com/" target="_blank" rel="noreferrer">MapTiler</a> — Optional online street maps and place labels.</li>
         <li>
           <a href="https://nominatim.org/" target="_blank" rel="noreferrer">Nominatim</a> uses data from
@@ -463,6 +474,7 @@
     .about-hero h1 { font-size: clamp(30px, 6vw, 44px); }
   }
 
+  .update-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
   .version-tag {
     font-size: 11.5px;
     font-variant-numeric: tabular-nums;

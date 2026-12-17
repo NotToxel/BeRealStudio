@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { availableUpdate } from '$lib/updates';
   import { preloadView } from "$lib/viewLoaders";
   import { processingStageLabel } from '$lib/processingStages';
   import { goBack, goForward, navigationStatus } from '$lib/navigation';
@@ -214,9 +215,10 @@
           on:pointerenter={() => preloadView('about')}
           on:focus={() => preloadView('about')}
           on:click={() => navigate('about')}
-          title="About & Privacy"
+          title={$availableUpdate ? 'Update available · v' + $availableUpdate : 'About & Privacy'}
         >
           <Info size={15} />
+          {#if $availableUpdate}<span class="update-dot" aria-label="Update available" role="img"></span>{/if}
           <span class="aux-label">About</span>
         </button>
       </div>
@@ -225,6 +227,7 @@
 </header>
 
 <style>
+  .update-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--status-info); }
   .app-header {
     flex: none;
     z-index: 100;
