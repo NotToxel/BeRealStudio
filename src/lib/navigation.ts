@@ -16,6 +16,16 @@ type HistoryAdapter = {
 /** One history for routes and nested UI. Entries contain UI state, never commands. */
 export function createNavigation({ now = Date.now }: { now?: () => number } = {}) {
   const status = writable({ canBack: false, canForward: false });
+  // Local disclosures dismiss in opening order, outside all history snapshots.
+  const transient = new Set<() => void>();
+  function trackPopover(close: () => void, open: boolean) {
+    if (open) transient.add(close);
+    else transient.delete(close);
+  }
+  function closePopovers() {
+    for (const close of transient) close();
+    transient.clear();
+  }
   const fields = new Map<string, Field>();
   const defaults = new Map<string, unknown>();
   const fieldGroups = new Map<string, string>();
@@ -108,6 +118,7 @@ export function createNavigation({ now = Date.now }: { now?: () => number } = {}
     if (equal(values[key], value)) return;
     // A top-level destination dismisses overlays, atomically with the view change.
     if ((key === 'view' || key === 'explorer-view') && !restoring) {
+      closePopovers();
       for (const [name, field] of fields) {
         if (field.layer) {
           values[name] = copy(field.initial);
@@ -176,6 +187,7 @@ export function createNavigation({ now = Date.now }: { now?: () => number } = {}
   }
 
   async function restore(target: number) {
+    closePopovers();
     restoring = true;
     index = target;
     values = { ...current().values };
@@ -197,6 +209,12 @@ export function createNavigation({ now = Date.now }: { now?: () => number } = {}
   }
 
   function dismissTop() {
+    const popover = [...transient].pop();
+    if (popover) {
+      transient.delete(popover);
+      popover();
+      return true;
+    }
     const key = [...layers].reverse().find(name => fields.has(name));
     if (!key) return false;
     const field = fields.get(key)!;
@@ -279,7 +297,7 @@ export function createNavigation({ now = Date.now }: { now?: () => number } = {}
     };
   }
 
-  return { status, store, register, change, invalidate, start, back: () => go(-1), forward: () => go(1) };
+  return { status, store, trackPopover, register, change, invalidate, start, back: () => go(-1), forward: () => go(1) };
 }
 
 export const views = ['home', 'toolkit-config', 'recapper-config', 'memories', 'processing', 'complete', 'activity', 'settings', 'about'];

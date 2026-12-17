@@ -398,7 +398,6 @@ input, select, textarea, pre, code {
 
 .btn-primary:hover:not(:disabled) {
   opacity: 0.94;
-  transform: translateY(-1px);
 }
 
 .btn-primary:disabled {
@@ -517,6 +516,9 @@ input, select, textarea, pre, code {
 }
 
 .btn-sm {
+  min-height: 30px;
+  line-height: 1.25;
+  flex-shrink: 0;
   padding: 5px 12px;
   font-size: var(--type-support);
   border-radius: var(--radius-sm);

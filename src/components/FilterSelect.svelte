@@ -12,7 +12,7 @@
   export let options: Array<{ value: string; label: string }> = [];
 </script>
 
-<NavigationState name="select:{label}" bind:value={isOpen} />
+<NavigationState record={false} name="select:{label}" bind:value={isOpen} />
 
 <Select.Root type="single" bind:open={isOpen} bind:value items={options} {disabled} {onValueChange}>
   <Select.Trigger bind:ref={trigger} class="filter-select-trigger" aria-label={label}>

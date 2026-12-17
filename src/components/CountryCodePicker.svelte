@@ -19,7 +19,7 @@
   $: if (!open) searchText = null;
 </script>
 
-<NavigationState name="country-code:{label}" bind:value={open} />
+<NavigationState record={false} name="country-code:{label}" bind:value={open} />
 
 <Combobox.Root
   type="single"

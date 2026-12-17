@@ -131,15 +131,20 @@ export function matching(s: Social | undefined, filter: SocialFilters) {
   const list = (v?:string|string[]) => Array.isArray(v) ? v : v ? [v] : [];
   const people = list(filter.person), activities = list(filter.activity), emojis = list(filter.emoji);
   const posts = list(filter.post), audiences = list(filter.audience);
-  if (!s) return !(people.length || activities.length || emojis.length || posts.length || audiences.length);
+  if (!s) return !people.length && !posts.length && !audiences.length
+    && (!activities.length || activities.includes('none'))
+    && (!emojis.length || emojis.includes('none'));
   if (posts.length && !posts.includes(s.isMain ? 'main' : 'extra')) return false;
   if (audiences.length && !audiences.some(a => s.visibility?.includes(a))) return false;
   const author = (name:string) => !people.length || people.includes(name);
   const reacted = s.realmojis.some(r => author(r.username) && (!emojis.length || emojis.includes(r.emoji)));
-  if (emojis.length && !reacted) return false;
+  const noReactions = !s.realmojis.length;
+  if (emojis.length && !reacted && !(noReactions && emojis.includes('none'))) return false;
   const commented = s.comments.some(c => author(c.username));
   if (people.length && !commented && !reacted) return false;
-  return !activities.length || activities.some(a => a === 'music' ? !!s.music : a === 'comments' ? commented : reacted);
+  return !activities.length || activities.some(a => a === 'none'
+    ? noReactions && !s.comments.length && !s.music
+    : a === 'music' ? !!s.music : a === 'comments' ? commented : reacted);
 }
 export function assets(lib: Library, me?: string) {
   const standard = new Set<string>(),

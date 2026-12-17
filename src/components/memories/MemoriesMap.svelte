@@ -665,7 +665,7 @@
   onDestroy(disposeMap);
 </script>
 
-<NavigationState name="map-settings" bind:value={showTileSettings} initial={false} layer={true} />
+<NavigationState record={false} name="map-settings" bind:value={showTileSettings} initial={false} layer={true} />
 <NavigationState name="map-panel" bind:value={panelOpen} initial={true} layer={false} />
 <NavigationState group="map-panel" name="map-panel-mode" bind:value={panelMode} initial={'nearby'} layer={false} />
 <NavigationState group="map-panel" name="map-group" bind:value={selectedGroup} initial={null} layer={false} />

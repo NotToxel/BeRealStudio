@@ -139,7 +139,7 @@
   }
 </script>
 
-<NavigationState name="location-rules" bind:value={isExpanded} initial={false} layer={true} />
+<NavigationState record={false} name="location-rules" bind:value={isExpanded} initial={false} layer={true} />
 
 <div class="rule-editor card">
   <!-- Collapsible Header -->

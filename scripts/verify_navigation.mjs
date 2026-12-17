@@ -47,7 +47,10 @@ try {
   console.log('PASS main views, keyboard history, and forward branching');
 
   await navigate('Memories Explorer');
-  await page.waitForSelector('.grid-card-wrap');
+  await page.waitForSelector('.grid-card-wrap', {timeout: 60000}).catch(async error => {
+    console.error(await page.evaluate(() => document.body.innerText.slice(0, 700)), errors);
+    throw error;
+  });
   // The bundled demo has a single month. Add a second month to exercise traversal.
   await page.evaluate(async () => {
     const url = performance.getEntriesByType('resource').find(entry => entry.name.includes('/src/lib/memoriesStore.ts')).name;
@@ -64,7 +67,9 @@ try {
   await forward(); assert.equal(await page.$eval('.month-title-text', element => element.textContent), previousMonth);
   await page.click('.month-picker-trigger-btn'); await pause();
   assert(await exists('.month-picker-popover')); await back(); assert(!await exists('.month-picker-popover'));
-  await forward(); assert(await exists('.month-picker-popover'));
+  await forward(); assert(!await exists('.month-picker-popover'));
+  assert.equal(await page.$eval('.month-title-text', el => el.textContent), previousMonth);
+  await page.click('.month-picker-trigger-btn'); await pause();
   await page.keyboard.press('Escape'); await pause(); assert(!await exists('.month-picker-popover'));
   console.log('PASS calendar months and nested picker');
 
@@ -87,7 +92,8 @@ try {
   await page.keyboard.press('Escape'); await pause(); assert(!await exists('.feed-modal-backdrop'));
   await page.click('.archive-info-badge'); await pause(); assert(await exists('.archive-dropdown-menu'));
   await back(); assert(!await exists('.archive-dropdown-menu'));
-  await forward(); assert(await exists('.archive-dropdown-menu'));
+  assert(await exists('.month-title-text'));
+  await forward(); assert(!await exists('.archive-dropdown-menu'));
   await page.keyboard.press('Escape'); await pause();
   console.log('PASS feed and archive menu');
 
@@ -97,7 +103,7 @@ try {
   await back(); assert(!await exists('.modal-backdrop .modal-card'));
   await forward(); assert(await exists('.modal-backdrop .modal-card'));
   await page.keyboard.press('Escape'); await pause();
-  await clickText('.header-right button', 'Orientation');
+  await page.click('[title="Review photo orientation and landscape layouts"]');
   await page.waitForSelector('dialog[open]');
   await back(); assert(!await exists('dialog[open]'));
   await forward(); assert(await exists('dialog[open]'));
@@ -117,9 +123,8 @@ try {
   await back();
   await page.click('[title="Map detail settings"]'); await pause();
   assert(await exists('[aria-label="Close map settings"]'));
-  await back(); assert(!await exists('[aria-label="Close map settings"]'));
-  await forward(); assert(await exists('[aria-label="Close map settings"]'));
-  await page.keyboard.press('Escape'); await pause();
+  await page.keyboard.press('Escape'); await pause(); assert(!await exists('[aria-label="Close map settings"]'));
+
   console.log('PASS map panels and settings');
 
   await navigate('Recap');
@@ -130,7 +135,8 @@ try {
   await page.click('.custom-font-trigger'); await pause();
   assert(await exists('.custom-font-menu'));
   await back(); assert(!await exists('.custom-font-menu'));
-  await forward(); assert(await exists('.custom-font-menu'));
+  assert.equal(new URL(page.url()).searchParams.get('view'), 'memories');
+  await forward(); assert(!await exists('.custom-font-menu'));
   await page.keyboard.press('Escape'); await pause();
   console.log('PASS configuration picker');
 

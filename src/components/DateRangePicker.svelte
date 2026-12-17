@@ -619,10 +619,10 @@
   }
 </script>
 
-<NavigationState name="date-month-menu:{title}" bind:value={showMonthDropdown} initial={false} layer={true} />
-<NavigationState name="date-picker:{title}" bind:value={activeCalendarPicker} initial={null} layer={true} />
-<NavigationState group="date-picker:{title}" name="date-year:{title}" bind:value={calViewYear} initial={2024} layer={false} />
-<NavigationState group="date-picker:{title}" name="date-month:{title}" bind:value={calViewMonth} initial={0} layer={false} />
+<NavigationState record={false} name="date-month-menu:{title}" bind:value={showMonthDropdown} initial={false} layer={true} />
+<NavigationState record={false} name="date-picker:{title}" bind:value={activeCalendarPicker} initial={null} layer={true} />
+<NavigationState record={false} group="date-picker:{title}" name="date-year:{title}" bind:value={calViewYear} initial={2024} layer={false} />
+<NavigationState record={false} group="date-picker:{title}" name="date-month:{title}" bind:value={calViewMonth} initial={0} layer={false} />
 
 <svelte:window
   on:mousemove={handleWindowMouseMove}

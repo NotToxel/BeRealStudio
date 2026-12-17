@@ -155,7 +155,7 @@
   }
 </script>
 
-{#if !anchor}<NavigationState name="timezone:{label}" bind:value={isOpen} initial={false} layer={true} />{/if}
+{#if !anchor}<NavigationState record={false} name="timezone:{label}" bind:value={isOpen} initial={false} layer={true} />{/if}
 
 <svelte:window on:click={handleOutsideClick} on:keydown={handleKeydown} />
 

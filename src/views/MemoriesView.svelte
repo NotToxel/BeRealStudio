@@ -305,9 +305,9 @@
  <footer><button class="btn btn-secondary" disabled={deleting} on:click={()=>removeOpen=false}>Cancel</button><button class="btn btn-danger" disabled={deleting || !!removeBlocked} on:click={removeLocal}>{deleting?'Removing…':'Remove from Studio'}</button></footer>
  </div>
 </Modal>
-<NavigationState name="archive-menu" bind:value={isArchiveMenuOpen} initial={false} layer={true} />
+<NavigationState record={false} name="archive-menu" bind:value={isArchiveMenuOpen} initial={false} layer={true} />
 
-<div class="memories-view-container" class:calendar-active={$activeExplorerView === 'calendar'}>
+<div class="memories-view-container" inert={!!$activeFeedMemory} class:calendar-active={$activeExplorerView === 'calendar'}>
   {#if removedNotice}
     <div class="removed">
       <CircleCheck size={20} />
@@ -595,6 +595,12 @@
   .remove-copy{display:grid;gap:16px;font:14px/1.55 var(--font-ui)}
   .remove-copy footer{justify-content:end}
   .remove-copy p{color:#bdc6d6}
+
+  .memories-view-container[inert] :global([data-navigation-scroll]),
+  .memories-view-container[inert] :global(.people) {
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
 
   .memories-view-container {
     display: flex;

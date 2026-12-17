@@ -25,6 +25,7 @@
   import { handleQuickDownload } from '$lib/downloadMemory';
   import { details, libraryOwner, profile } from '$lib/morphe';
   import MusicLine from './MusicLine.svelte';
+  import FeedDisplay from './FeedDisplay.svelte';
   import ReactionStack from './ReactionStack.svelte';
   import DualCameraFrame from './DualCameraFrame.svelte';
   import MemoryActionMenu from './MemoryActionMenu.svelte';
@@ -159,6 +160,7 @@
 
   function handleKeydown(e: KeyboardEvent) {
     if (!$activeFeedMemory || $details || $exportModalState.isOpen) return;
+    if ((e.target as HTMLElement)?.closest('.top-actions, button') && e.key === ' ') return;
     if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || (e.target as HTMLElement)?.closest('input, textarea, select, [contenteditable="true"]')) return;
     if (e.key === 'Escape') {
       handleClose();
@@ -257,16 +259,7 @@
 
         <div class="top-actions">
           <PerspectiveSwitcher variant="toolbar" perspective={$perspective ?? $globalPerspective} onChange={perspective.set} />
-          <button
-            type="button"
-            class="quick-download-btn"
-            on:click={() => handleQuickDownload(currentMemory, forExport(currentMemory.primaryPath))}
-            title="Export / Download this memory"
-            aria-label="Download memory"
-          >
-            <Download size={14} />
-          </button>
-          <MemoryActionMenu memory={currentMemory} />
+          <FeedDisplay />
         </div>
       </div>
 
@@ -377,19 +370,15 @@
                   rawJson={memory.rawJson}
                   debugInfo={memory.debugInfo}
                 />
+                {#if memory.social?.realmojis.length}<ReactionStack {memory}/>{/if}
               </div>
-              {#if memory.social && $memoryHeaderSettings.showInteractions && (memory.social.realmojis.length || memory.social.comments.length)}
+              {#if memory.social?.comments.length && $memoryHeaderSettings.showInteractions}
                 <div class="interaction-row">
-                  <ReactionStack {memory}/>
-                  {#if memory.social.comments.length}
                   <button type="button" class="thread-link btn btn-secondary btn-sm" on:click={() => details.set({memory, tab: 'comments'})}>
                     <MessageSquare size={16} fill="currentColor" aria-hidden="true" />
                     {#if memory.social.comments.length === 1}View comment{:else}View all {memory.social.comments.length} comments{/if}
                   </button>
-                  {/if}
                 </div>
-              {/if}
-              {#if memory.social?.comments.length && $memoryHeaderSettings.showInteractions}
                 <div class="thread">
                   {#each [...memory.social.comments].sort((a,b)=>Date.parse(a.postedAt)-Date.parse(b.postedAt)).slice(-3) as c}
                     <p>
@@ -450,6 +439,7 @@
 {/if}
 
 <style>
+  .feed-modal-backdrop, .feed-scroll-viewport { overscroll-behavior: contain; }
   .feed-modal-backdrop {
     position: fixed;
     top: var(--titlebar-height, 38px);

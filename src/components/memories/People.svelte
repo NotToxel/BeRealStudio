@@ -997,7 +997,7 @@
     background: #83d6f8;
     min-width: 0;
   }
-  .browse { display:flex; gap:10px; flex-wrap:wrap; margin:14px 0; }
+  .browse { padding-block: 2px; align-items: center; display:flex; gap:10px; flex-wrap:wrap; margin:14px 0; }
   .timing { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,175px),1fr)); gap:8px 20px; color:var(--text-secondary); font-size:13px; }
   .timing b { float:right; color:var(--text-main); }
   .coverageLine { flex-wrap:wrap; margin-bottom:12px; }

@@ -240,7 +240,7 @@
   }
 </script>
 
-<NavigationState name="memory-menu:{memory.id}" bind:value={isOpen} initial={false} layer={true} />
+<NavigationState record={false} name="memory-menu:{memory.id}" bind:value={isOpen} initial={false} layer={true} />
 
 <div class="action-menu-wrap">
   <button

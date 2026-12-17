@@ -445,7 +445,7 @@ export function updateMemoriesTimezone(ids: Set<string>, timezone: string) {
 }
 
 export interface ExplorerFilterCounts {
-  socialCandidates: NonNullable<ExplorerMemory["social"]>[];
+  socialCandidates: ExplorerMemory["social"][];
   byWeekday: Map<number, number>;
   byHour: Map<number, number>;
   byYear: Map<number, number>;
@@ -561,7 +561,7 @@ const explorerResults = derived([explorerData, explorerFilter, photoContentRanks
     if (!matchesQuickFilter(locationFilter, hasLocation) || !matchesQuickFilter(btsFilter, hasBts)
       || !matchesQuickFilter(captionFilter, hasCaption) || !matchesQuickFilter(mediaFilter, hasVideo)) continue;
 
-    if (!excludedBy && memory.social) counts.socialCandidates.push(memory.social);
+    if (!excludedBy && $data?.enhanced) counts.socialCandidates.push(memory.social);
     if (!matchesSocial) continue;
     if (excludedBy === 0) memories.push(memory);
     if (excludedBy === 0 || excludedBy === WEEKDAY) increment(counts.byWeekday, weekday);

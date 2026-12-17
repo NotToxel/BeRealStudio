@@ -121,7 +121,7 @@
   });
 </script>
 
-<NavigationState name="font:{label}" bind:value={isOpen} initial={false} layer={true} />
+<NavigationState record={false} name="font:{label}" bind:value={isOpen} initial={false} layer={true} />
 
 <svelte:window on:click={handleOutsideClick} />
 

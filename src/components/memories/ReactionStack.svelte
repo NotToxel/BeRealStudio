@@ -2,6 +2,7 @@
   import { memoryHeaderSettings } from '$lib/memoriesStore';
   import { details } from '$lib/morphe';
   import type { ExplorerMemory } from '$lib/types';
+  import MessageCircle from 'lucide-svelte/icons/message-circle';
   import SocialAvatar from './SocialAvatar.svelte';
   export let memory: ExplorerMemory;
   export let compact = false;
@@ -31,7 +32,7 @@
       <button
         class="bubble"
         aria-label={s.comments.length === 1 ? "View comment" : "View all " + s.comments.length + " comments"}
-        on:click|stopPropagation={() => details.set({ memory, tab: 'comments' })}>💬 {s.comments.length}</button
+        on:click|stopPropagation={() => details.set({ memory, tab: 'comments' })}><MessageCircle size={14} fill="currentColor" aria-hidden="true" /> {s.comments.length}</button
       >
     {/if}
   </div>
@@ -49,7 +50,7 @@
     color: white;
     text-shadow: 0 1px 4px black;
   }
-  .stack:not(.compact) { position: static; }
+  .stack:not(.compact) { right: auto; }
   .compact {
     inset: auto 9px 36px;
     font-size: 12px;
@@ -78,6 +79,7 @@
     border-radius: 50%;
   }
   .bubble {
+    gap: 5px;
     margin-left: auto;
     background: #101015bd;
     padding: 4px 8px;

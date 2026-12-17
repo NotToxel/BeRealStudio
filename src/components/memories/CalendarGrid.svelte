@@ -444,9 +444,9 @@
   }
 </script>
 
-<NavigationState name="calendar-picker" bind:value={isPickerOpen} initial={false} layer={true} />
-<NavigationState group="calendar-picker" name="calendar-picker-year" bind:value={pickerYear} initial={2024} layer={false} />
-<NavigationState name="calendar-selection-menu" bind:value={isSelectionMenuOpen} />
+<NavigationState record={false} name="calendar-picker" bind:value={isPickerOpen} initial={false} layer={true} />
+<NavigationState record={false} group="calendar-picker" name="calendar-picker-year" bind:value={pickerYear} initial={2024} layer={false} />
+<NavigationState record={false} name="calendar-selection-menu" bind:value={isSelectionMenuOpen} />
 
 <svelte:window
   on:keydown={handleKeydown}

@@ -88,14 +88,14 @@
   type Group = { key: keyof SocialFilters; label: string; all: string; options: string[][] };
   // Only evaluate the open facet. Substitute one option at a time so the other
   // filters still apply, including person-specific emoji and activity matches.
-  function countOptions(events: Social[], filter: SocialFilters, group?: Group) {
+  function countOptions(events: (Social | undefined)[], filter: SocialFilters, group?: Group) {
     const totals = new Map<string, number>();
     if (!group) return totals;
     const key = group.key;
     const values = group.options.map(([value]) => value);
     for (const event of events) {
-      const options = key === 'person' ? new Set([...event.comments, ...event.realmojis].map(item => item.username))
-        : key === 'emoji' ? new Set(event.realmojis.map(item => item.emoji))
+      const options = key === 'person' ? new Set([...(event?.comments ?? []), ...(event?.realmojis ?? [])].map(item => item.username))
+        : key === 'emoji' ? new Set(event?.realmojis.length ? event.realmojis.map(item => item.emoji) : ['none'])
         : values;
       for (const value of options) {
         if (matching(event, { ...filter, [key]: value })) totals.set(value, (totals.get(value) ?? 0) + 1);
@@ -105,8 +105,8 @@
   }
   $: groups = [
     { key: 'person', label: 'People', all: 'All people', options: people.map(user => [user, '@' + user]) },
-    { key: 'activity', label: 'Activity', all: 'Any activity', options: [['comments','With comments'], ['reactions','With RealMojis'], ['music','With music']] },
-    { key: 'emoji', label: 'RealMojis', all: 'Any reaction', options: emojis.map(e => [e, e + ' reactions']) },
+    { key: 'activity', label: 'Activity', all: 'Any activity', options: [['none', 'No activity'], ['comments','With comments'], ['reactions','With RealMojis'], ['music','With music']] },
+    { key: 'emoji', label: 'RealMojis', all: 'Any reaction', options: [['none', 'No RealMojis'], ...emojis.map(e => [e, e + ' reactions'])] },
     { key: 'post', label: 'Post type', all: 'All posts', options: [['main','Main posts'], ['extra','Bonus posts']] },
     { key: 'audience', label: 'Audience', all: 'All audiences', options: Array.from(audiences) },
   ] satisfies Group[];
@@ -228,8 +228,8 @@
   $: socialCounts = countOptions(counts.socialCandidates, $socialFilter, groups.find(g => g.key === activeOpenDropdown));
 </script>
 
-<NavigationState name="filter-menu" bind:value={activeOpenDropdown} initial={null} layer={true} />
-<NavigationState name="advanced-filters" bind:value={showAdvanced} initial={false} layer={true} />
+<NavigationState record={false} name="filter-menu" bind:value={activeOpenDropdown} initial={null} layer={true} />
+<NavigationState record={false} name="advanced-filters" bind:value={showAdvanced} initial={false} layer={true} />
 
 <svelte:window on:click={closeDropdowns} on:pointerdown|capture={dismissOutside} />
 
