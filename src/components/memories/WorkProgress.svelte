@@ -4,28 +4,36 @@
   export let total: number;
   export let stage: string;
   export let unit = 'left';
+  export let fresh: { uncachedDone: number; uncachedTotal: number; freshBatches: number } | undefined = undefined;
   let previous = '';
   let count = 0;
-  let time = 0;
-  let rate = 0;
-  function estimate(key: string, value: number, max: number) {
+  let start = 0;
+  let samples = 0;
+  let initial = 0;
+
+  function estimate(key: string, value: number, max: number, batches?: number) {
     const now = performance.now();
-    if (previous !== key || value < count) {
+    if (previous !== key || value < count || !value) {
       previous = key;
-      count = value;
-      time = now;
-      rate = 0;
-    } else if (value > count && now - time >= 300) {
-      const sample = (value - count) * 1000 / (now - time);
-      rate = rate ? rate * 0.75 + sample * 0.25 : sample;
-      time = now;
-      count = value;
+      start = now;
+      initial = value;
+      samples = 0;
+    } else if (value > count) {
+      samples++;
     }
-    if (!rate || value >= max) return '';
-    const seconds = Math.ceil((max - value) / rate);
-    return seconds < 60 ? ' · ~' + seconds + 's' : ' · ~' + Math.ceil(seconds / 60) + ' min';
+    count = value;
+    if (value >= max) return '';
+    const elapsed = (now - start) / 1000;
+    if ((batches ?? samples) < 3 || value <= initial || elapsed <= 0) {
+      return ' · Calculating time remaining…';
+    }
+    const freshRate = (value - initial) / elapsed;
+    const seconds = Math.ceil((max - value) / freshRate);
+    const minutes = Math.floor(seconds / 60);
+    const rest = seconds % 60;
+    return ' · ~' + [minutes && minutes + 'm', rest && rest + 's'].filter(Boolean).join(' ');
   }
-  $: eta = estimate(stage, done, total);
+  $: eta = estimate(stage, fresh?.uncachedDone ?? done, fresh?.uncachedTotal ?? total, fresh?.freshBatches);
   $: percent = total ? Math.min(100, done * 100 / total) : 0;
 </script>
 

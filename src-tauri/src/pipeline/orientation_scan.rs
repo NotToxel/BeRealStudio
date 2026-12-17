@@ -33,6 +33,9 @@ pub struct ScanProgress {
     pub completed: usize,
     pub total: usize,
     pub cached: usize,
+    pub uncached_done: usize,
+    pub uncached_total: usize,
+    pub fresh_batches: usize,
     pub results: Vec<PhotoInspection>,
 }
 
@@ -98,7 +101,6 @@ fn save_cached(cache: &Path, key: &str, result: &PhotoInspection) {
 }
 
 enum Prepared {
-    Cached(PhotoInspection),
     Image {
         key: String,
         inspection: PhotoInspection,
@@ -107,17 +109,14 @@ enum Prepared {
     Failed(PhotoInspection),
 }
 
-fn prepare(source: PhotoInspection, cache: &Path) -> Prepared {
+fn prepare(source: PhotoInspection) -> Prepared {
     if source.error.is_some() {
         return Prepared::Failed(source);
     }
     let mut inspection = source;
-    let result = (|| -> Result<(String, Option<PhotoInspection>, Option<image::RgbImage>)> {
+    let result = (|| -> Result<(String, image::RgbImage)> {
         let bytes = fs::read(&inspection.path)?;
         let key = cache_key(&bytes);
-        if let Some(cached) = read_cached(cache, &key, &inspection) {
-            return Ok((key, Some(cached), None));
-        }
         // Read/decode the same buffer, avoiding another filesystem open and
         // keeping the fingerprint tied to the exact pixels being classified.
         let mut decoder = ImageReader::new(Cursor::new(bytes))
@@ -126,15 +125,10 @@ fn prepare(source: PhotoInspection, cache: &Path) -> Prepared {
         let orientation = decoder.orientation()?;
         let mut image = DynamicImage::from_decoder(decoder)?;
         image.apply_orientation(orientation);
-        Ok((
-            key,
-            None,
-            Some(orientation_detector::prepare_thumbnail(&image)),
-        ))
+        Ok((key, orientation_detector::prepare_thumbnail(&image)))
     })();
     match result {
-        Ok((_, Some(cached), _)) => Prepared::Cached(cached),
-        Ok((key, _, Some(thumbnail))) => Prepared::Image {
+        Ok((key, thumbnail)) => Prepared::Image {
             key,
             inspection,
             thumbnail,
@@ -143,7 +137,6 @@ fn prepare(source: PhotoInspection, cache: &Path) -> Prepared {
             inspection.content_error = Some(format!("{error:#}"));
             Prepared::Failed(inspection)
         }
-        _ => unreachable!(),
     }
 }
 
@@ -162,13 +155,24 @@ pub fn run_scan(
         .collect();
     let total = paths.len();
     let mut inspections = Vec::with_capacity(total);
+    let check_cache = model.is_some() && cache.is_dir();
     for chunk in paths.chunks(64) {
         if cancel.load(Ordering::Acquire) {
             break;
         }
         let results: Vec<_> = chunk
             .par_iter()
-            .map(|path| photo_edits::inspect(path))
+            .map(|path| {
+                let photo = photo_edits::inspect(path);
+                if check_cache && photo.error.is_none() {
+                    if let Ok(bytes) = fs::read(path) {
+                        if let Some(hit) = read_cached(cache, &cache_key(&bytes), &photo) {
+                            return hit;
+                        }
+                    }
+                }
+                photo
+            })
             .collect();
         inspections.extend(results.iter().cloned());
         report(ScanProgress {
@@ -176,18 +180,45 @@ pub fn run_scan(
             completed: inspections.len(),
             total,
             cached: 0,
+            uncached_done: inspections.len(),
+            uncached_total: total,
+            fresh_batches: inspections.len().div_ceil(64),
             results,
         })?;
     }
     let mut summary = ScanSummary::default();
     if let Some(model) = model.filter(|_| !cancel.load(Ordering::Acquire)) {
-        report(ScanProgress {
-            phase: "content",
-            completed: 0,
-            total,
-            cached: 0,
-            results: Vec::new(),
-        })?;
+        // Resolve cache hits before starting the inference clock.
+        let (hits, inspections): (Vec<_>, Vec<_>) =
+            inspections.into_iter().partition(|p| p.content.is_some());
+        let uncached_total = inspections.len();
+        let mut fresh_batches = 0;
+        for chunk in hits.chunks(64) {
+            summary.cached += chunk.len();
+            summary.completed += chunk.len();
+            report(ScanProgress {
+                phase: "content",
+                completed: summary.completed,
+                total,
+                cached: summary.cached,
+                uncached_done: 0,
+                uncached_total,
+                fresh_batches,
+                results: chunk.to_vec(),
+            })?;
+        }
+        if hits.is_empty() {
+            report(ScanProgress {
+                phase: "content",
+                completed: 0,
+                total,
+                cached: 0,
+                uncached_done: 0,
+                uncached_total,
+                fresh_batches,
+                results: Vec::new(),
+            })?;
+        }
         std::thread::scope(|scope| -> Result<()> {
             let (sender, receiver) = mpsc::sync_channel(8);
             scope.spawn(move || {
@@ -199,7 +230,7 @@ pub fn run_scan(
                     }
                     let prepared: Vec<_> = chunk
                         .par_iter()
-                        .map(|inspection| prepare(inspection.clone(), cache))
+                        .map(|inspection| prepare(inspection.clone()))
                         .collect();
                     for item in prepared {
                         if cancel.load(Ordering::Acquire) || sender.send(item).is_err() {
@@ -208,8 +239,6 @@ pub fn run_scan(
                     }
                 }
             });
-            let mut pending = Vec::new();
-            let mut emitted = Instant::now();
             let mut loaded = false;
             let mut images = receiver.iter();
             loop {
@@ -225,8 +254,7 @@ pub fn run_scan(
                 let mut keys = Vec::new();
                 for item in group {
                     match item {
-                        Prepared::Cached(photo) => results.push((photo, true)),
-                        Prepared::Failed(photo) => results.push((photo, false)),
+                        Prepared::Failed(photo) => results.push(photo),
                         Prepared::Image {
                             key,
                             inspection,
@@ -234,7 +262,7 @@ pub fn run_scan(
                         } => {
                             keys.push((results.len(), key));
                             thumbnails.push(thumbnail);
-                            results.push((inspection, false));
+                            results.push(inspection);
                         }
                     }
                 }
@@ -247,45 +275,31 @@ pub fn run_scan(
                     match orientation_detector::inspect_batch(model, thumbnails) {
                         Ok(predictions) => {
                             for ((i, key), prediction) in keys.into_iter().zip(predictions) {
-                                results[i].0.content = Some(prediction);
-                                save_cached(cache, &key, &results[i].0);
+                                results[i].content = Some(prediction);
+                                save_cached(cache, &key, &results[i]);
                             }
                         }
                         Err(error) => {
                             for (i, _) in keys {
-                                results[i].0.content_error = Some(format!("{error:#}"));
+                                results[i].content_error = Some(format!("{error:#}"));
                             }
                         }
                     }
                 }
-                for (result, cached) in results {
-                    summary.cached += usize::from(cached);
-                    summary.completed += 1;
-                    pending.push(result);
-                    if pending.len() >= 16 || emitted.elapsed().as_millis() >= 150 {
-                        report(ScanProgress {
-                            phase: "content",
-                            completed: summary.completed,
-                            total,
-                            cached: summary.cached,
-                            results: std::mem::take(&mut pending),
-                        })?;
-                        emitted = Instant::now();
-                    }
-                }
-            }
-            // Drop the receiver before joining the bounded producer, including
-            // on cancellation/error, so it cannot remain blocked in send().
-            drop(receiver);
-            if !pending.is_empty() {
+                summary.completed += results.len();
+                fresh_batches += 1;
                 report(ScanProgress {
                     phase: "content",
                     completed: summary.completed,
                     total,
                     cached: summary.cached,
-                    results: pending,
+                    uncached_total,
+                    uncached_done: summary.completed - summary.cached,
+                    fresh_batches,
+                    results,
                 })?;
             }
+            drop(receiver);
             Ok(())
         })?;
     } else {
@@ -442,6 +456,23 @@ mod tests {
         .unwrap();
         assert!(summary.stopped);
         assert_eq!(updates, 1);
+    }
+
+    #[test]
+    fn reports_finished_content_batches() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let paths = (0..19)
+            .map(|n| root.join(n.to_string()).display().to_string())
+            .collect();
+        let mut batches = Vec::new();
+        run_scan(paths, Some(&root), &root, &AtomicBool::new(false), |p| {
+            if p.phase == "content" {
+                batches.push((p.fresh_batches, p.uncached_done, p.uncached_total));
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(batches, [(0, 0, 19), (1, 8, 19), (2, 16, 19), (3, 19, 19)]);
     }
 
     #[test]

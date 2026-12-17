@@ -5,7 +5,7 @@ import type { ExplorerMemory } from './types';
 
 export type SearchProgress =
   | { stage: 'downloading'; completed: number; total: number }
-  | { stage: 'indexing'; completed: number; total: number; indexed: number; device?: 'gpu' | 'cpu' | null };
+  | { stage: 'indexing'; cached: number; uncachedDone: number; uncachedTotal: number; freshBatches: number; completed: number; total: number; indexed: number; device?: 'gpu' | 'cpu' | null };
 
 export interface SetupStatus {
   downloaded: number;

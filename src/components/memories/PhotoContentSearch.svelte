@@ -3,12 +3,21 @@
   import { slide } from "svelte/transition";
   import { prefersReducedMotion } from "svelte/motion";
   import { onDestroy, tick } from 'svelte';
+  import Loader from 'lucide-svelte/icons/loader-circle';
   import Download from 'lucide-svelte/icons/download';
   import Lock from 'lucide-svelte/icons/lock';
   import { explorerFilter, visualQuery, photoSearchMatches } from '$lib/memoriesStore';
   import { getPhotoSearchStatus, pausePhotoSearch, photoSearchSetup, startPhotoSearch, type SetupStatus } from '$lib/photoSearchSetup';
   import { safeInvoke } from '$lib/tauri';
   import type { ExplorerMemory } from '$lib/types';
+
+  function searchMessage(error: string) {
+    if (/database is (?:locked|busy)/i.test(error)) return 'Photo search is busy updating. Try again in a moment.';
+    if (/prepare photo search/i.test(error)) return 'Set up photo search for this archive before searching.';
+    if (/model setup failed|download|network/i.test(error)) return 'Couldn’t set up the search model. Check your connection and try again.';
+    if (/disk full|no space/i.test(error)) return 'Free up some disk space and try again.';
+    return 'Photo search couldn’t finish. Try again or reopen this archive.';
+  }
 
   export let archiveKey: string;
   export let memories: ExplorerMemory[];
@@ -231,10 +240,10 @@
               {#if phase === 'pausing'}Pausing setup…
               {:else if progress?.stage === 'downloading'}Downloading model · {mb(progress.completed)} of {mb(progress.total)} MB
               {:else if progress?.stage === 'indexing'}Indexing photos · {progress.completed.toLocaleString()} of {progress.total.toLocaleString()} memories{progress.device ? " · " + progress.device.toUpperCase() : ""}
-              {:else}Preparing photo search…{/if}
+              {:else}<span class="preparing"><Loader size={16} /> Preparing photo search…</span>{/if}
             </p>
             {#if progress}
-              <WorkProgress label="Photo search setup progress" stage={progress.stage} done={progress.completed} total={progress.total} unit={progress.stage === 'downloading' ? 'bytes left' : 'memories left'} />
+              <WorkProgress label="Photo search setup progress" stage={progress.stage} fresh={progress.stage === 'indexing' ? progress : undefined} done={progress.completed} total={progress.total} unit={progress.stage === 'downloading' ? 'bytes left' : 'memories left'} />
             {/if}
           </div>
           <button type="button" class="btn btn-secondary btn-sm" disabled={phase === 'pausing' || !setup}
@@ -255,7 +264,7 @@
         </p>
       {/if}
       {#if setup?.error || searchError}
-        <p class="error" role="alert">{setup?.error || searchError}</p>
+        <p class="error" role="alert">{searchMessage(setup?.error || searchError)}</p>
       {/if}
     </section>
 {/if}
@@ -293,6 +302,12 @@
   .examples button:hover { background: var(--bg-card-hover); }
   .status, .hint, .progress-label, .error { font-size: 0.75rem; }
   .status, .hint { color: var(--text-secondary); }
+  .preparing { display: inline-flex; align-items: center; gap: 9px; font-weight: 600; }
+  .preparing :global(svg) { color: var(--status-info); }
+  @media (prefers-reduced-motion: no-preference) {
+    .preparing :global(svg) { animation: spin 900ms linear infinite; }
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
   .progress-label { color: var(--text-main); }
   .index-progress { padding: 12px; background: var(--bg-card); border-radius: var(--radius-md); gap: 16px; }
   .index-progress > div { flex: 1 1 260px; }

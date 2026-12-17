@@ -12,7 +12,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex, RwLock,
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 use tauri::{ipc::Channel, AppHandle, Manager};
 
@@ -38,7 +38,12 @@ pub enum SearchProgress {
         completed: u64,
         total: u64,
     },
+    #[serde(rename_all = "camelCase")]
     Indexing {
+        cached: usize,
+        uncached_done: usize,
+        uncached_total: usize,
+        fresh_batches: usize,
         completed: usize,
         total: usize,
         indexed: usize,
@@ -384,11 +389,17 @@ fn build_index(
     let total = memories.len();
     let mut completed = 0;
     let mut indexed = 0;
-    let mut last_progress = Instant::now();
+    let mut cached = 0;
+    let mut fresh_batches = 0;
+    let mut uncached_done = 0;
     let _ = progress.send(SearchProgress::Indexing {
         completed,
         total,
         indexed,
+        cached,
+        uncached_done,
+        uncached_total: 0,
+        fresh_batches,
         device: None,
     });
     fs::create_dir_all(cache_file.parent().expect("archive cache directory"))?;
@@ -398,7 +409,38 @@ fn build_index(
             return Err(error.into());
         }
     }
-    let cache = Mutex::new(PhotoCache::open(cache_file, dir.join("index"))?);
+    let mut cache = PhotoCache::open(cache_file, dir.join("index"))?;
+    // Count unique camera files independently of the memory progress bar.
+    let mut planned = HashMap::new();
+    let mut uncached_total = 0;
+    for memory in &memories {
+        if job.canceled.load(Ordering::Relaxed) {
+            break;
+        }
+        for path in [&memory.primary_path, &memory.secondary_path]
+            .into_iter()
+            .flatten()
+        {
+            if !still_photo(path) || planned.contains_key(path) {
+                continue;
+            }
+            if let Some(file) = PhotoFile::open(path.clone()) {
+                let hit = cache.reuse(&file)?;
+                uncached_total += usize::from(hit.is_none());
+                planned.insert(path.clone(), (file, hit.map(Box::new)));
+            }
+        }
+    }
+    let _ = progress.send(SearchProgress::Indexing {
+        completed,
+        total,
+        indexed,
+        cached,
+        uncached_done,
+        uncached_total,
+        fresh_batches,
+        device: None,
+    });
     let mut known: HashMap<PathBuf, Option<usize>> = HashMap::new();
     let mut palettes = Vec::new();
     let mut vision = if gpu {
@@ -413,9 +455,7 @@ fn build_index(
         .build()?;
     std::thread::scope(|scope| -> Result<()> {
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        let cache_ref = &cache;
         let producer = scope.spawn(move || -> Result<()> {
-            let mut seen = std::collections::HashSet::new();
             let mut memories = memories.into_iter();
             loop {
                 let mut group = Vec::new();
@@ -432,14 +472,11 @@ fn build_index(
                         .into_iter()
                         .flatten()
                     {
-                        if !still_photo(path) || !seen.insert(path.clone()) {
-                            continue;
-                        }
-                        let Some(file) = PhotoFile::open(path.clone()) else {
+                        let Some((file, hit)) = planned.remove(path) else {
                             continue;
                         };
-                        if let Some(features) = cache_ref.lock().unwrap().reuse(&file)? {
-                            fresh.push((path.clone(), features));
+                        if let Some(features) = hit {
+                            fresh.push((path.clone(), *features));
                         } else {
                             photos.push((path.clone(), file));
                         }
@@ -461,6 +498,9 @@ fn build_index(
             if job.canceled.load(Ordering::Relaxed) {
                 break;
             }
+            cached += fresh.len();
+            uncached_done += photos.len();
+            fresh_batches += usize::from(!photos.is_empty());
             let inputs: Vec<_> = decoded.iter().flatten().collect();
             if !inputs.is_empty() {
                 if vision.is_none() {
@@ -477,16 +517,15 @@ fn build_index(
                     .zip(output)
                 {
                     if file.unchanged() {
-                        cache.lock().unwrap().append(file, &features)?;
+                        cache.append(file, &features)?;
                         fresh.push(((*path).clone(), features));
                     }
                 }
             }
-            cache.lock().unwrap().checkpoint()?;
+            cache.checkpoint()?;
             if job.canceled.load(Ordering::Relaxed) {
                 break;
             }
-            let first_group = group.len();
             completed += group.len();
             {
                 let mut data = index
@@ -517,18 +556,16 @@ fn build_index(
                 }
                 indexed = data.memories.len();
             }
-            if completed == first_group
-                || completed == total
-                || last_progress.elapsed() >= Duration::from_millis(220)
-            {
-                let _ = progress.send(SearchProgress::Indexing {
-                    completed,
-                    total,
-                    indexed,
-                    device: vision.as_ref().map(VisionEncoder::device),
-                });
-                last_progress = Instant::now();
-            }
+            let _ = progress.send(SearchProgress::Indexing {
+                completed,
+                total,
+                indexed,
+                cached,
+                uncached_done,
+                uncached_total,
+                fresh_batches,
+                device: vision.as_ref().map(VisionEncoder::device),
+            });
         }
         drop(rx);
         producer

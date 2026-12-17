@@ -1,6 +1,6 @@
 [package]
 name = "bereal-studio"
-version = "2.17.0"
+version = "2.17.1"
 description = "High-performance native backend for BeReal Studio — process and recap your BeReal GDPR data exports"
 authors = ["BeReal Studio"]
 edition = "2021"
@@ -91,4 +91,6 @@ opt-level = 3
 [profile.dev.package.sha2]
 opt-level = 3
 [profile.dev.package.fast_image_resize]
+opt-level = 3
+[profile.dev.package.image-webp]
 opt-level = 3

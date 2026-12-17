@@ -70,6 +70,7 @@
   let badgeTimer: ReturnType<typeof setTimeout>;
   let scanning = false;
   let completed = 0;
+  let fresh: { uncachedDone: number; uncachedTotal: number; freshBatches: number } | undefined;
   let total = 0;
   let scanRun = 0;
   let nativeScanId = '';
@@ -452,7 +453,7 @@
   }
   async function scan() {
     const run = ++scanRun; scanningArchive.set($activePhotoArchive);
-    scanning = true; stopping = false; scanned = false; scanError = ''; completed = 0; cachedResults = 0; scanSeconds = 0; scanPhase = 'metadata';
+    fresh = undefined; scanning = true; stopping = false; scanned = false; scanError = ''; completed = 0; cachedResults = 0; scanSeconds = 0; scanPhase = 'metadata';
     const allPaths = [...new Set(photos.flatMap(m => [m.primaryPath, m.secondaryPath].filter((p): p is string => !!p)))];
     const content = useContent && modelState === 'ready';
     const previous = $orientationScan;
@@ -473,7 +474,7 @@
         nativeScanId = crypto.randomUUID();
         const result = await scanPhotoOrientations(paths, content, nativeScanId, progress => {
           if (run !== scanRun || !alive) return;
-          scanPhase = progress.phase; completed = progress.completed; total = progress.total; cachedResults = progress.cached;
+          fresh = progress; scanPhase = progress.phase; completed = progress.completed; total = progress.total; cachedResults = progress.cached;
           // Publish one batch without cloning every earlier inspection, and
           // keep the selected draft independent of incoming scan results.
           if (progress.results.length) publish(progress.results, !content || progress.phase === 'content');
@@ -541,7 +542,7 @@
         <p>Check both cameras for sideways, upside-down or landscape photos.</p>
         <button type="button" class="scan-button" disabled={scanning || !photos.length || modelState === 'checking' || modelState === 'downloading'} on:click={scan}><Scan size={16} /> {scanning ? scanPhase === 'waiting' ? 'Stopping previous scan…' : scanPhase === 'metadata' ? 'Checking metadata…' : 'Checking photo content…' : scanned ? 'Scan again' : $orientationScan && $orientationScan.content === (useContent && modelState === 'ready') ? 'Resume scan' : 'Scan photos'}</button>
         {#if scanning}
-          <WorkProgress label="Scan progress" stage={scanPhase} {total} done={completed} />
+          <WorkProgress label="Scan progress" {fresh} stage={scanPhase} {total} done={completed} />
           <small>Close Editing to continue in the background.</small>
           <div class="scan-progress"><span>{completed.toLocaleString()} / {total.toLocaleString()} camera images</span><button type="button" class="text-button" disabled={stopping} on:click={stopScan}>{stopping ? 'Stopping…' : 'Stop'}</button></div>
         {:else if scanned}<p class="scan-summary" role="status">{candidates.length} possible matches{failed ? ` · ${failed} unreadable` : ''}</p>

@@ -9,3 +9,4 @@ pub mod toolkit;
 
 pub mod photos;
 pub mod photo_search;
+mod sqlite;

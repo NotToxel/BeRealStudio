@@ -1,11 +1,12 @@
 //! Experimental libraries. Original files remain owned by the source directories.
+use crate::commands::sqlite::open_sqlite;
 use crate::pipeline::{
     parser,
     types::{BeRealPost, MediaAsset},
 };
 use anyhow::{ensure, Context, Result};
 use rayon::prelude::*;
-use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value as V};
 use sha2::{Digest, Sha256};
 use std::{
@@ -87,10 +88,7 @@ pub fn index(dir: &Path) -> Option<PathBuf> {
 }
 fn open(dir: &Path) -> Result<Connection> {
     check(dir)?;
-    Ok(Connection::open_with_flags(
-        dir.join(DB),
-        OpenFlags::SQLITE_OPEN_READ_ONLY,
-    )?)
+    Ok(open_sqlite(dir.join(DB), false)?)
 }
 fn meta(db: &Connection) -> Result<V> {
     Ok(serde_json::from_str(&db.query_row(
@@ -460,7 +458,7 @@ fn scan_progress(
 
 fn persist(dir: &Path, s: &Scan) -> Result<()> {
     fs::create_dir_all(dir)?;
-    let mut db = Connection::open(dir.join(DB))?;
+    let mut db = open_sqlite(dir.join(DB), true)?;
     let tx = db.transaction()?;
     tx.execute_batch("PRAGMA user_version=1; CREATE TABLE IF NOT EXISTS records(post TEXT NOT NULL, activity TEXT NOT NULL); CREATE TABLE IF NOT EXISTS info(data TEXT NOT NULL); DELETE FROM records; DELETE FROM info;")?;
     tx.execute("INSERT INTO info VALUES (?)", [s.info.to_string()])?;
@@ -746,10 +744,7 @@ fn saved_libraries() -> Result<Vec<V>> {
         }
         // Check references even when Morphe is hidden, so clearing a ZIP
         // cannot strand a library that still needs the extracted media.
-        let info = meta(&Connection::open_with_flags(
-            dir.join(DB),
-            OpenFlags::SQLITE_OPEN_READ_ONLY,
-        )?)?;
+        let info = meta(&open_sqlite(dir.join(DB), false)?)?;
         list.push(json!({"path":dir,"folder":info["folder"],"original":info["original"],"base":info["base"],"total":info["total"],"modified":dir.join(DB).metadata()?.modified()?.duration_since(std::time::UNIX_EPOCH)?.as_millis()}));
     }
     list.sort_by_key(|v| std::cmp::Reverse(v["modified"].as_u64()));
@@ -853,7 +848,7 @@ fn cache() -> Result<(PathBuf, Connection)> {
     enabled()?;
     let d = root()?.join("images");
     fs::create_dir_all(&d)?;
-    let db = Connection::open(d.join("cache.sqlite"))?;
+    let db = open_sqlite(d.join("cache.sqlite"), true)?;
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS assets(key TEXT PRIMARY KEY, file TEXT NOT NULL); CREATE TABLE IF NOT EXISTS portraits(key TEXT, file TEXT, seen INTEGER, PRIMARY KEY(key,file)); CREATE TABLE IF NOT EXISTS validators(key TEXT PRIMARY KEY, url_hash TEXT, file TEXT, etag TEXT)",
     )?;

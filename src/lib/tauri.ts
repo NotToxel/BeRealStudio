@@ -161,6 +161,9 @@ export interface OrientationScanProgress {
   completed: number;
   total: number;
   cached: number;
+  uncachedDone: number;
+  uncachedTotal: number;
+  freshBatches: number;
   results: PhotoInspection[];
 }
 export interface OrientationScanSummary { completed: number; cached: number; stopped: boolean; elapsedMs: number }
@@ -177,7 +180,7 @@ export async function scanPhotoOrientations(paths: string[], includeContent: boo
       if (Date.now() >= deadline) throw new Error('The previous scan is taking longer to stop. Try scanning again shortly.');
       if (!waiting) {
         waiting = true;
-        onProgress({ phase: 'waiting', completed: 0, total: paths.length, cached: 0, results: [] });
+        onProgress({ phase: 'waiting', completed: 0, total: paths.length, cached: 0, uncachedDone: 0, uncachedTotal: 0, freshBatches: 0, results: [] });
       }
       await new Promise(resolve => setTimeout(resolve, 125));
     }

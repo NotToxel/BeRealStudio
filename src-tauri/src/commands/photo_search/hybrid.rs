@@ -1,15 +1,19 @@
+use crate::commands::sqlite::open_sqlite;
 use super::{ArchiveIndex, SearchMemory, TEXT_SEARCH};
 use anyhow::Result;
-use rusqlite::{params, Connection, OpenFlags};
+use rusqlite::{params, Connection};
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
     path::Path,
 };
 
+static REBUILD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub(super) fn rebuild(path: &Path, rows: &[SearchMemory]) -> Result<Connection> {
+    let _guard = REBUILD.lock().unwrap_or_else(|e| e.into_inner());
     std::fs::create_dir_all(path.parent().unwrap())?;
-    let mut db = Connection::open(path)?;
+    let mut db = open_sqlite(path, true)?;
     let tx = db.transaction()?;
     tx.execute_batch(
         "DROP TABLE IF EXISTS memories_fts;
@@ -57,7 +61,11 @@ pub(super) fn select(
     filters: &Value,
     query: &str,
 ) -> Result<(HashSet<String>, Vec<String>)> {
-    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    // Pin the same snapshot for candidate IDs and subsequent FTS lookups.
+    let guard = REBUILD.lock().unwrap_or_else(|e| e.into_inner());
+    let db = open_sqlite(path, false)?;
+    db.execute_batch("BEGIN; SELECT 1 FROM memories LIMIT 1;")?;
+    drop(guard);
     let mut sql = String::from(
         "CREATE TEMP TABLE candidates AS SELECT rowid AS rid,id FROM memories WHERE 1",
     );
@@ -222,7 +230,19 @@ mod tests {
             secondary_path: None,
             metadata: serde_json::json!({"title":"Café","handles":"@friend","music":true,"hour":9,"year":2025,"month":1}),
         };
-        drop(rebuild(&path, &[row])?);
+        drop(rebuild(&path, std::slice::from_ref(&row))?);
+        std::thread::scope(|scope| -> Result<()> {
+            let writer = scope.spawn(|| -> Result<()> {
+                for _ in 0..5 {
+                    drop(rebuild(&path, std::slice::from_ref(&row))?);
+                }
+                Ok(())
+            });
+            for _ in 0..10 {
+                assert_eq!(select(&path, &Value::Null, "cafe")?.1, ["a"]);
+            }
+            writer.join().unwrap()
+        })?;
         let filters = serde_json::json!({"year":2024,"winter":true,"music":true,"hour":9});
         assert_eq!(select(&path, &filters, "cafe @friend")?.1, ["a"]);
         assert!(select(&path, &serde_json::json!({"hour":10}), "cafe")?
