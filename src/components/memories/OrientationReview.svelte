@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { fade, scale } from 'svelte/transition';
+  import { prefersReducedMotion } from 'svelte/motion';
   import WorkProgress from "./WorkProgress.svelte";
   import NavigationState from '$components/NavigationState.svelte';
   import Toggle from '$components/Toggle.svelte';
@@ -142,10 +144,7 @@
   }
 
 
-  $: if (dialog) {
-    if ($orientationReviewOpen && !dialog.open) dialog.showModal();
-    if (!$orientationReviewOpen && dialog.open) dialog.close();
-  }
+  $: if (dialog && $orientationReviewOpen && !dialog.open) dialog.showModal();
 
   onMount(async () => {
 
@@ -157,7 +156,7 @@
     // Selecting the initial preview is part of opening the dialog.
     if (!memory && photos[0]) select(visible[0] || photos[0], false);
     await tick();
-    dialog.querySelector<HTMLElement>('.preview-pane')?.focus();
+    dialog?.querySelector<HTMLElement>('.preview-pane')?.focus();
     const initial = $orientationEditor;
     await refreshDetector();
     if (initial && alive && memory?.id === initial.id) await checkSelected(initial);
@@ -256,7 +255,7 @@
   }
   async function focusPreview() {
     await tick();
-    if (alive) dialog.querySelector<HTMLElement>('.preview-pane')?.focus();
+    if (alive) dialog?.querySelector<HTMLElement>('.preview-pane')?.focus();
   }
   function toggleGallery() {
     expanded = !expanded;
@@ -507,7 +506,12 @@
 
 <NavigationState name="orientation-expanded" bind:value={expanded} initial={false} layer={false} />
 <NavigationState name="orientation-review-mode" bind:value={reviewMode} initial={false} layer={false} />
-<dialog bind:this={dialog} class="orientation-dialog" class:expanded class:hide-sidebar={expanded && !showSidebar} class:hide-controls={expanded && !showControls} class:review-mode={reviewMode} on:cancel={close} on:keydown|stopPropagation={keyboard} aria-labelledby="orientation-title">
+{#if $orientationReviewOpen}
+<dialog bind:this={dialog} class="review-backdrop" aria-labelledby="orientation-title"
+  on:cancel|preventDefault={close} on:keydown|stopPropagation={keyboard}
+  on:outroend={() => { if (!$orientationReviewOpen) dialog?.close(); }}
+  transition:fade|global={{ duration: prefersReducedMotion.current ? 0 : 160 }}>
+  <div transition:scale|global={{ duration: prefersReducedMotion.current ? 0 : 180, start: 0.975 }} class="orientation-dialog" class:expanded class:hide-sidebar={expanded && !showSidebar} class:hide-controls={expanded && !showControls} class:review-mode={reviewMode}>
   <header class="dialog-header">
     {#if expanded}
       <button type="button" aria-expanded={showSidebar} on:click={() => showSidebar = !showSidebar}><PanelLeft size={15}/>{showSidebar ? 'Hide sidebar' : 'Show sidebar'}</button>
@@ -689,12 +693,20 @@
       {:else}<div class="no-photo"><h3>No photos to review</h3><p>Import a BeReal archive to adjust its photo exports.</p></div>{/if}
     </section>
   </div>
+  </div>
 </dialog>
+{/if}
 
 <style>
   .orientation-dialog { width: min(1480px, calc(100vw - 40px)); max-width: none; height: min(1020px, calc(100dvh - 24px)); max-height: none; margin: auto; padding: 0; border: 1px solid var(--border-medium); border-radius: var(--radius-lg); background: var(--bg-main); color: var(--text-main); overflow: hidden; }
-  .orientation-dialog[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
-  .orientation-dialog::backdrop { background: var(--bg-overlay); }
+  .review-backdrop {
+    position: fixed; inset: 0; padding: 0; margin: 0; border: 0;
+    width: 100%; height: 100%; max-width: none; max-height: none;
+    background: rgba(0,0,0,0.72); backdrop-filter: blur(8px); overflow: hidden;
+  }
+  .review-backdrop[open] { display: grid; place-items: center; }
+  .review-backdrop::backdrop { background: transparent; }
+  .orientation-dialog { display: grid; grid-template-rows: auto minmax(0, 1fr); }
   .dialog-header { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 12px 20px; border-bottom: 1px solid var(--border-subtle); }
   h2 { font-size: 21px; font-weight: 650; letter-spacing: -.02em; margin: 0; } h3 { font-size: 13px; font-weight: 600; margin: 0; }
   p { color: var(--text-secondary); font-size: 12px; line-height: 1.6; margin: 5px 0 0; }

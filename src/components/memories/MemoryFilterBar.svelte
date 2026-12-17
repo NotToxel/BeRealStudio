@@ -1,6 +1,8 @@
 <script lang="ts">
   import { audiences } from "$lib/morphe";
   import ActivityIcon from "./ActivityIcon.svelte";
+  import { fade, slide } from 'svelte/transition';
+  import { prefersReducedMotion } from 'svelte/motion';
   import NavigationState from '$components/NavigationState.svelte';
   import {
     explorerFilter,
@@ -324,7 +326,7 @@
             {#if counts.locationWithCount > 0}
               <span class="chip-count-badge">{counts.locationWithCount}</span>
             {/if}
-            <ChevronDown size={10} class="chip-caret" />
+            <ChevronDown size={10} class={'chip-caret chevron-arrow' + (activeOpenDropdown === 'location' ? ' rotated' : '')} />
           {:else if $explorerFilter.locationFilter === 'include'}
             <span>With location</span>
             <span class="chip-count-badge">{counts.locationWithCount}</span>
@@ -355,7 +357,7 @@
         </button>
 
         {#if activeOpenDropdown === 'location'}
-          <div use:fitMenu class="popover-menu" role="dialog" aria-label="Location Filter" tabindex="-1" on:click|stopPropagation on:keydown|stopPropagation>
+          <div use:fitMenu transition:fade={{ duration: prefersReducedMotion.current ? 0 : 115 }} class="popover-menu" role="dialog" aria-label="Location Filter" tabindex="-1" on:click|stopPropagation on:keydown|stopPropagation>
             <button
               type="button"
               class="popover-item"
@@ -403,7 +405,7 @@
           <Clapperboard size={12} />
           {#if $explorerFilter.mediaFilter === 'all'}
             <span>Media</span>
-            <ChevronDown size={10} class="chip-caret" />
+            <ChevronDown size={10} class={'chip-caret chevron-arrow' + (activeOpenDropdown === 'media' ? ' rotated' : '')} />
           {:else if $explorerFilter.mediaFilter === 'include'}
             <span>Videos</span>
             <span class="chip-count-badge">{counts.videoCount}</span>
@@ -434,7 +436,7 @@
         </button>
 
         {#if activeOpenDropdown === 'media'}
-          <div use:fitMenu class="popover-menu" role="dialog" aria-label="Media Filter" tabindex="-1" on:click|stopPropagation on:keydown|stopPropagation>
+          <div use:fitMenu transition:fade={{ duration: prefersReducedMotion.current ? 0 : 115 }} class="popover-menu" role="dialog" aria-label="Media Filter" tabindex="-1" on:click|stopPropagation on:keydown|stopPropagation>
             <button
               type="button"
               class="popover-item"
@@ -485,7 +487,7 @@
             {#if counts.btsWithCount > 0}
               <span class="chip-count-badge">{counts.btsWithCount}</span>
             {/if}
-            <ChevronDown size={10} class="chip-caret" />
+            <ChevronDown size={10} class={'chip-caret chevron-arrow' + (activeOpenDropdown === 'bts' ? ' rotated' : '')} />
           {:else if $explorerFilter.btsFilter === 'include'}
             <span>With BTS</span>
             <span class="chip-count-badge">{counts.btsWithCount}</span>
@@ -516,7 +518,7 @@
         </button>
 
         {#if activeOpenDropdown === 'bts'}
-          <div use:fitMenu class="popover-menu" role="dialog" aria-label="Behind the Scenes Filter" tabindex="-1" on:click|stopPropagation on:keydown|stopPropagation>
+          <div use:fitMenu transition:fade={{ duration: prefersReducedMotion.current ? 0 : 115 }} class="popover-menu" role="dialog" aria-label="Behind the Scenes Filter" tabindex="-1" on:click|stopPropagation on:keydown|stopPropagation>
             <button
               type="button"
               class="popover-item"
@@ -567,7 +569,7 @@
             {#if counts.captionWithCount > 0}
               <span class="chip-count-badge">{counts.captionWithCount}</span>
             {/if}
-            <ChevronDown size={10} class="chip-caret" />
+            <ChevronDown size={10} class={'chip-caret chevron-arrow' + (activeOpenDropdown === 'caption' ? ' rotated' : '')} />
           {:else if $explorerFilter.captionFilter === 'include'}
             <span>With caption</span>
             <span class="chip-count-badge">{counts.captionWithCount}</span>
@@ -598,7 +600,7 @@
         </button>
 
         {#if activeOpenDropdown === 'caption'}
-          <div use:fitMenu class="popover-menu" role="dialog" aria-label="Caption Filter" tabindex="-1" on:click|stopPropagation on:keydown|stopPropagation>
+          <div use:fitMenu transition:fade={{ duration: prefersReducedMotion.current ? 0 : 115 }} class="popover-menu" role="dialog" aria-label="Caption Filter" tabindex="-1" on:click|stopPropagation on:keydown|stopPropagation>
             <button
               type="button"
               class="popover-item"
@@ -682,7 +684,7 @@
 
   <!-- Advanced Custom Dropdowns (Country with flags, Grouped Cities, Suburbs, Years, Months) -->
   {#if showAdvanced && $explorerData}
-    <div class="advanced-filter-drawer" role="presentation" on:click|stopPropagation>
+    <div transition:slide={{ duration: prefersReducedMotion.current ? 0 : 145 }} class="advanced-filter-drawer" role="presentation" on:click|stopPropagation>
       <div class="place-date-row">
       <!-- Country Dropdown -->
       {#if $explorerData.uniqueCountries.length > 0}
@@ -705,11 +707,11 @@
                 <span class="trigger-label-text text-secondary">All countries</span>
               {/if}
             </div>
-            <ChevronDown size={13} class="chevron-arrow" />
+            <ChevronDown size={13} class={'chevron-arrow' + (activeOpenDropdown === 'country' ? ' rotated' : '')} />
           </button>
 
           {#if activeOpenDropdown === 'country'}
-            <div use:fitMenu class="custom-popover-menu">
+            <div use:fitMenu transition:fade={{ duration: prefersReducedMotion.current ? 0 : 115 }} class="custom-popover-menu">
               {@render findOption('country', 'Search countries')}
               <button
                 type="button"
@@ -770,11 +772,11 @@
                 <span class="trigger-label-text text-secondary">All cities</span>
               {/if}
             </div>
-            <ChevronDown size={13} class="chevron-arrow" />
+            <ChevronDown size={13} class={'chevron-arrow' + (activeOpenDropdown === 'city' ? ' rotated' : '')} />
           </button>
 
           {#if activeOpenDropdown === 'city'}
-            <div use:fitMenu class="custom-popover-menu">
+            <div use:fitMenu transition:fade={{ duration: prefersReducedMotion.current ? 0 : 115 }} class="custom-popover-menu">
               {@render findOption('city', 'Search cities')}
               <button
                 type="button"
@@ -840,11 +842,11 @@
                 <span class="trigger-label-text text-secondary">All areas</span>
               {/if}
             </div>
-            <ChevronDown size={13} class="chevron-arrow" />
+            <ChevronDown size={13} class={'chevron-arrow' + (activeOpenDropdown === 'suburb' ? ' rotated' : '')} />
           </button>
 
           {#if activeOpenDropdown === 'suburb'}
-            <div use:fitMenu class="custom-popover-menu">
+            <div use:fitMenu transition:fade={{ duration: prefersReducedMotion.current ? 0 : 115 }} class="custom-popover-menu">
               {@render findOption('suburb', 'Search suburbs')}
               <button
                 type="button"
@@ -900,11 +902,11 @@
                 {$explorerFilter.selectedYear !== 'all' ? labelFor($explorerFilter.selectedYear) : 'All years'}
               </span>
             </div>
-            <ChevronDown size={13} class="chevron-arrow" />
+            <ChevronDown size={13} class={'chevron-arrow' + (activeOpenDropdown === 'year' ? ' rotated' : '')} />
           </button>
 
           {#if activeOpenDropdown === 'year'}
-            <div use:fitMenu class="custom-popover-menu">
+            <div use:fitMenu transition:fade={{ duration: prefersReducedMotion.current ? 0 : 115 }} class="custom-popover-menu">
               <button
                 type="button"
                 class="popover-item"
@@ -964,11 +966,11 @@
                 {/if}
               </span>
             </div>
-            <ChevronDown size={13} class="chevron-arrow" />
+            <ChevronDown size={13} class={'chevron-arrow' + (activeOpenDropdown === 'month' ? ' rotated' : '')} />
           </button>
 
           {#if activeOpenDropdown === 'month'}
-            <div use:fitMenu class="custom-popover-menu">
+            <div use:fitMenu transition:fade={{ duration: prefersReducedMotion.current ? 0 : 115 }} class="custom-popover-menu">
               <button
                 type="button"
                 class="popover-item"
@@ -1018,10 +1020,10 @@
               <svelte:component this={facet.key === 'selectedHour' ? Clock : Calendar} size={13} class={selected.length ? 'text-amber-400' : 'text-secondary'} />
               <span class="trigger-label-text">{selected.length > 1 ? labelFor(selected) : selected.length ? facet.format(selected[0]) : all}</span>
             </div>
-            <ChevronDown size={13} class="chevron-arrow" />
+            <ChevronDown size={13} class={'chevron-arrow' + (activeOpenDropdown === facet.key ? ' rotated' : '')} />
           </button>
           {#if activeOpenDropdown === facet.key}
-            <div use:fitMenu class="custom-popover-menu">
+            <div use:fitMenu transition:fade={{ duration: prefersReducedMotion.current ? 0 : 115 }} class="custom-popover-menu">
               <button type="button" class="popover-item" class:active={!selected.length} on:click={() => selectTime(facet.key, 'all')}>{all}</button>
               <div class="popover-divider"></div>
               {#each facet.options.filter(option => counts[facet.counts].has(option) || selected.includes(option)) as option}
@@ -1049,10 +1051,10 @@
               <button type="button" class="custom-select-trigger" class:is-selected={!!selected.length}
                 aria-expanded={activeOpenDropdown === group.key} on:click={(e) => toggleDropdown(group.key, e)}>
                 <span class="trigger-label-text">{selected.length > 1 ? labelFor(selected) : group.options.find(([value]) => value === selected[0])?.[1] ?? group.all}</span>
-                <ChevronDown size={14} />
+                <ChevronDown size={14} class={'chevron-arrow' + (activeOpenDropdown === group.key ? ' rotated' : '')} />
               </button>
               {#if activeOpenDropdown === group.key}
-                <div use:fitMenu class="custom-popover-menu">
+                <div use:fitMenu transition:fade={{ duration: prefersReducedMotion.current ? 0 : 115 }} class="custom-popover-menu">
                   {#if group.key !== 'post' && group.key !== 'audience'}
                     {@render findOption(group.key, group.key === 'person' ? 'Search people' : '')}
                   {/if}
@@ -1318,7 +1320,6 @@
     border: 1px solid var(--border-medium);
     border-radius: var(--radius-lg);
     box-shadow: 0 12px 28px #0008;
-    animation: drawerFade 0.15s ease-out;
   }
   .place-date-row, .social-row {
     display: flex;
@@ -1345,16 +1346,6 @@
     }
   }
 
-  @keyframes drawerFade {
-    from {
-      opacity: 0;
-      transform: translateY(-4px);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0);
-    }
-  }
 
   .custom-select-group {
     position: relative;
@@ -1418,6 +1409,7 @@
     text-overflow: ellipsis;
   }
 
+  .filter-bar-container :global(.chevron-arrow.rotated) { transform: rotate(180deg); }
   :global(.chevron-arrow) {
     color: var(--text-muted);
     flex-shrink: 0;
@@ -1439,7 +1431,6 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
-    animation: popoverFadeIn 0.14s cubic-bezier(0.16, 1, 0.3, 1);
   }
 
   .custom-popover-menu, .popover-menu {
@@ -1494,16 +1485,6 @@
     font-size: var(--type-control);
   }
 
-  @keyframes popoverFadeIn {
-    from {
-      opacity: 0;
-      transform: translateY(-4px) scale(0.98);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0) scale(1);
-    }
-  }
 
   .popover-item {
     display: flex;

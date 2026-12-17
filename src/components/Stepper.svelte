@@ -1,7 +1,9 @@
 <script lang="ts">
+  import Slider from './Slider.svelte';
   import Minus from 'lucide-svelte/icons/minus';
   import Plus from 'lucide-svelte/icons/plus';
 
+  export let showSlider = false;
   export let label: string;
   export let value: number;
   export let min: number = 0;
@@ -88,6 +90,9 @@
       </button>
     </div>
   </div>
+  {#if showSlider}
+    <Slider compact {label} bind:value {min} {max} {step} {unit} {accentColor} disabled={max <= min} />
+  {/if}
   {#if help}<p class="stepper-help">{help}</p>{/if}
 </div>
 

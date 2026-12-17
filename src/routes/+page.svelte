@@ -279,6 +279,18 @@
 {/if}
 
 <style>
+  /* Animate incoming roots without retaining two sets of navigation handlers. */
+  @media (prefers-reduced-motion: no-preference) {
+    :global(.main-content:not(.is-memories-view) > :not(.retained-view-stage, .modal-backdrop)),
+    .retained-view-stage.is-active {
+      animation: view-enter 175ms ease-out;
+    }
+  }
+  @keyframes view-enter {
+    from { opacity: 0; translate: 0 4px; }
+    to { opacity: 1; translate: 0 0; }
+  }
+
   .retained-view-stage {
     width: 100%;
     height: 100%;

@@ -15,6 +15,8 @@
 </script>
 
 <script lang="ts">
+  import { fade, slide } from 'svelte/transition';
+  import { prefersReducedMotion } from 'svelte/motion';
   import { listenWithDeadline, withDeadline } from '$lib/jobCancellation';
   import { onDestroy, onMount } from 'svelte';
   import { normalizeRecapFontSize } from '$lib/recapFontSize';
@@ -699,7 +701,7 @@
         </div>
 
         {#if $recapPhotos.length}
-          <div class="memory-source">
+          <div class="memory-source" in:fade={{ duration: prefersReducedMotion.current ? 0 : 150 }}>
             <div class="memory-source-heading">
               <div class="folder-status-icon" aria-hidden="true"><Images size={17} /></div>
               <div class="memory-source-label">
@@ -983,7 +985,7 @@
             bind:value={$recapperConfig.fontSize}
           />
 
-          <Stepper
+          <Stepper showSlider
             label="Shadow offset"
             bind:value={$recapperConfig.shadowStrength}
             min={0}
@@ -1004,7 +1006,7 @@
             <CaptionColorPicker label="Outline color" defaultValue={defaultRecapperConfig.outlineColor} bind:value={$recapperConfig.outlineColor} />
           </div>
 
-          <Stepper
+          <Stepper showSlider
             label="Outline width"
             bind:value={$recapperConfig.outlineWidth}
             min={0}
@@ -1034,7 +1036,7 @@
           />
 
           {#if $recapperConfig.dateEnabled}
-            <div class="sub-options-box">
+            <div class="sub-options-box" transition:slide={{ duration: prefersReducedMotion.current ? 0 : 180 }}>
               <div class="overlay-options-grid date-options-grid">
                 <div class="date-format-fields">
                   <!-- Format Presets -->
@@ -1145,7 +1147,7 @@
           />
 
           {#if $recapperConfig.locationEnabled}
-            <div class="sub-options-box">
+            <div class="sub-options-box" transition:slide={{ duration: prefersReducedMotion.current ? 0 : 180 }}>
               <div class="overlay-options-grid location-options-grid">
                 <!-- Visual Geocoding Engine Selector -->
                 <div class="field-group">
@@ -1342,7 +1344,7 @@
               <div class="mode-head">
                 <span class="mode-name">{m.name}</span>
                 {#if $recapperConfig.speedMode === m.id}
-                  <span class="active-dot"></span>
+                  <span class="active-dot" transition:fade={{ duration: prefersReducedMotion.current ? 0 : 140 }}></span>
                 {/if}
               </div>
               <span class="mode-desc text-secondary">{m.desc}</span>
@@ -1366,7 +1368,7 @@
 
         <div class="pacing-controls">
           <div class="pacing-fields">
-            <Stepper
+            <Stepper showSlider
               label="Start hold duration"
               bind:value={$recapperConfig.startPadding}
               min={0}
@@ -1382,7 +1384,7 @@
               accentColor="cyan"
             />
 
-            <Stepper
+            <Stepper showSlider
               label="End hold duration"
               bind:value={$recapperConfig.endPadding}
               min={0}
@@ -1400,7 +1402,7 @@
           </div>
 
           <div class="pacing-fields">
-            <Stepper
+            <Stepper showSlider
               label="Minimum video length"
               bind:value={$recapperConfig.minDurationSecs}
               min={0}
@@ -1416,7 +1418,7 @@
               accentColor="violet"
             />
 
-            <Stepper
+            <Stepper showSlider
               label="Maximum video length"
               bind:value={$recapperConfig.maxDurationSecs}
               min={0}
@@ -1470,8 +1472,10 @@
           <div class="mockup-screen" aria-busy={previewPending}>
             <div class="simulated-photo">
               {#if visiblePhotoPreview}
-                <img class="recap-source-preview" class:fit-landscape={visiblePhotoPreview.fitLandscape}
+                {#key visiblePhotoPreview.url}
+                <img in:fade={{ duration: prefersReducedMotion.current ? 0 : 160 }} class="recap-source-preview" class:fit-landscape={visiblePhotoPreview.fitLandscape}
                   src={visiblePhotoPreview.url} alt="Recap sample" />
+                {/key}
               {:else if !previewPending}
               <!-- Primary Background Camera Badge (dynamically positioned to avoid text overlay clipping) -->
               <div
@@ -1976,6 +1980,8 @@
     transition: all var(--transition-fast);
   }
 
+  .preset-pill:active { transform: scale(0.97); }
+  .bereal-preview-frame { transition: aspect-ratio 200ms ease-out; }
   .preset-pill:hover {
     color: var(--text-main);
     background: #1e1e26;

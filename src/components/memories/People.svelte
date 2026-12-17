@@ -43,14 +43,17 @@
     layout = value;
     try { localStorage.setItem('studio-person-activity', value); } catch {}
   }
-  function byDay(items: Interaction[]) {
-    const days: { date: string; rows: Interaction[] }[] = [];
+  let byMonthYear = false;
+  function groupedActivity(items: Interaction[], monthly: boolean) {
+    const groups = new Map<string, Interaction[]>();
     for (const item of items) {
-      const date = eventDate(item, false);
-      if (days.at(-1)?.date !== date) days.push({ date, rows: [] });
-      days.at(-1)!.rows.push(item);
+      const label = monthly ? new Date(item.event.postedAt).toLocaleDateString(undefined, {
+        month: 'long', year: 'numeric', timeZone: item.memory.timezoneOverride || item.memory.timezone || undefined,
+      }) : eventDate(item, false);
+      if (!groups.has(label)) groups.set(label, []);
+      groups.get(label)!.push(item);
     }
-    return days;
+    return Array.from(groups);
   }
   const all = timeline(data.memories);
   const accounts = data.enhanced ? assets(data.enhanced).people : new Map<string,string>();
@@ -540,9 +543,13 @@
       {/if}
       <div class="activity-heading">
         <h3>Activity <small>{filtered.length.toLocaleString()} interactions</small></h3>
+        <div class="activity-controls">
+          <button type="button" class="btn btn-secondary btn-sm month-toggle" aria-pressed={byMonthYear}
+            on:click={() => byMonthYear = !byMonthYear}>Month &amp; Year</button>
         <div class="modes" role="group" aria-label="Activity layout">
           <button aria-pressed={layout === 'timeline'} on:click={() => setLayout('timeline')}>Timeline</button>
           <button aria-pressed={layout === 'log'} on:click={() => setLayout('log')}>Log</button>
+        </div>
         </div>
       </div>
       {#snippet interaction(row: Interaction)}
@@ -559,18 +566,18 @@
           </span>
           <span class="memory-date">{row.memory.dateFormatted}</span>
           <time datetime={row.event.postedAt} title={stamp(row.event.postedAt, row.memory)}>
-            {layout === 'log' ? eventDate(row, false) + ' · ' : ''}{eventDate(row, true)}
+            {layout === 'log' || byMonthYear ? eventDate(row, false) + ' · ' : ''}{eventDate(row, true)}
             <small>{elapsed}</small>
           </time>
         </button>
       {/snippet}
       <div class="events" class:timeline={layout === 'timeline'} class:log={layout === 'log'} class:card={layout === 'log'}>
         {#if !filtered.length}<p class="empty">No activity in this selection.</p>
-        {:else if layout === 'timeline'}
-          {#each byDay(filtered.slice(0, limit)) as day}
+        {:else if layout === 'timeline' || byMonthYear}
+          {#each groupedActivity(filtered.slice(0, limit), byMonthYear) as [label, rows]}
             <section class="day">
-              <h4>{day.date}</h4>
-              {#each day.rows as row}{@render interaction(row)}{/each}
+              <h4>{label}</h4>
+              {#each rows as row}{@render interaction(row)}{/each}
             </section>
           {/each}
         {:else}
@@ -1004,11 +1011,22 @@
   .date-count { margin-top:12px; color:var(--text-secondary); font:500 14px var(--font-ui); }
   .activity-heading { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin:24px 0 12px; }
   .activity-heading h3 { margin:0; }
-  .events { margin-bottom:14px; font-size:13px; }
-  .timeline { max-width:820px; }
-  .day h4 { position:sticky; top:0; z-index:2; margin:0; padding:9px 12px; font-size:12px; font-weight:600; background:var(--bg-card); color:var(--text-secondary); border-radius:6px; }
+  .activity-controls { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+  .month-toggle[aria-pressed=true] { border-color:#80ccee66; color:#a9e1ff; background:#80ccee22; }
+  .events { margin-bottom:14px; font-size:14px; }
+  .events .event { font-size:inherit; }
+  .events .metadata-chip { padding:4px 9px; font-size:12px; }
+  @container (min-width: 820px) {
+    .people .events { font-size:15px; }
+    .events .event-body .metadata-chip { padding:5px 10px; font-size:13px; }
+    .events .day h4 { padding:13px 16px; font-size:15px; }
+    .events.log .event { padding:12px 16px; }
+    .events .event time, .events .memory-date { font-size:13px; }
+  }
+  .timeline { width:100%; }
+  .day h4 { position:sticky; top:0; z-index:2; margin:0; padding:10px 12px; font-size:13px; font-weight:600; background:var(--bg-card); color:var(--text-secondary); border-radius:6px; }
   .events .event { position:relative; display:grid; width:100%; text-align:left; gap:6px 12px; padding:14px 12px; border-radius:7px; grid-template-columns:minmax(0,1fr) auto; grid-template-areas:'actor time' 'body time' 'date time'; }
-  .day .event:not(:last-child)::after { content:''; position:absolute; top:50px; bottom:-14px; left:29px; width:1px; background:var(--border-medium); }
+  .timeline .day .event:not(:last-child)::after { content:''; position:absolute; top:50px; bottom:-14px; left:29px; width:1px; background:var(--border-medium); }
   .actor, .event-body { display:flex; align-items:center; min-width:0; gap:9px; }
   .actor { grid-area:actor; }
   .actor strong, .log .message, .memory-date { min-width:0; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }

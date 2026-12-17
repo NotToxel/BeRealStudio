@@ -75,7 +75,7 @@ try {
     await page.waitForSelector(`dialog [role="option"][data-value="${value}"]`);
     await page.waitForFunction(() => {
       const menu = document.querySelector('dialog .filter-select-menu');
-      const dialog = document.querySelector('dialog');
+      const dialog = document.querySelector('.orientation-dialog');
       if (!menu || !dialog) return false;
       const bounds = menu.getBoundingClientRect(), outer = dialog.getBoundingClientRect();
       return bounds.top >= outer.top && bounds.bottom <= outer.bottom && bounds.left >= outer.left && bounds.right <= outer.right;
@@ -91,6 +91,10 @@ try {
   };
   await page.click('[title="Review photo orientation and landscape layouts"]');
   await page.waitForSelector('dialog[open]');
+  // Measure photo swaps after the opening scale has settled.
+  await page.$eval('.orientation-dialog', async card => {
+    await Promise.all(card.getAnimations().map(animation => animation.finished));
+  });
   await page.waitForFunction(() => document.querySelector('dialog .photo-preview')?.getAttribute('aria-busy') === 'false' && document.querySelector('dialog .photo-preview img')?.complete);
   if (process.env.ORIENTATION_UI_SCREENSHOT) await page.screenshot({ path: process.env.ORIENTATION_UI_SCREENSHOT });
   await click('Got it');
@@ -148,7 +152,7 @@ try {
   await page.click('dialog .memory-row:first-child');
   await page.focus('dialog .preview-pane');
   await page.keyboard.press('g');
-  await page.waitForFunction(() => document.querySelector('dialog').classList.contains('expanded'));
+  await page.waitForFunction(() => document.querySelector('.orientation-dialog').classList.contains('expanded'));
   assert.equal(await page.$eval('dialog h2', element => element.textContent), 'Editing gallery');
   await click('Show controls');
   assert.notEqual(await page.$eval('dialog .edit-controls', el => getComputedStyle(el).display), 'none');
@@ -280,14 +284,14 @@ try {
   await click('Back to editor');
   await click('Single preview');
   await click('Review suggestions');
-  await page.waitForFunction(() => document.querySelector('dialog').classList.contains('review-mode'));
+  await page.waitForFunction(() => document.querySelector('.orientation-dialog').classList.contains('review-mode'));
   const reviewing = await page.$eval('dialog .photo-title h3', element => element.textContent);
   const returnToReviewed = async () => {
     const current = await page.$eval('dialog .photo-title h3', el => el.textContent);
     if (current !== reviewing) {
       await page.keyboard.press('z');
       assert.equal(await page.$eval('dialog .photo-title h3', el => el.textContent), current, 'Undo never changes photos');
-      if (!await page.$('dialog .workbench:not(.hidden)') || await page.$('dialog.hide-sidebar')) await click('Show sidebar');
+      if (!await page.$('dialog .workbench:not(.hidden)') || await page.$('.orientation-dialog.hide-sidebar')) await click('Show sidebar');
       await choose('Review status', 'all');
       await page.evaluate(name => [...document.querySelectorAll('dialog .memory-row')].find(el => el.textContent.includes(name)).click(), reviewing);
     }
@@ -301,7 +305,7 @@ try {
   await returnToReviewed();
   await click('Undo decision');
   assert.equal(await page.$eval('dialog .photo-title h3', element => element.textContent), reviewing, 'Rejections can also be undone');
-  if (await page.$('dialog.hide-sidebar')) await click('Show sidebar');
+  if (await page.$('.orientation-dialog.hide-sidebar')) await click('Show sidebar');
   await page.focus('dialog input[type="search"]');
   await page.type('dialog input[type="search"]', 'r');
   assert.equal(await page.$eval('dialog .photo-title h3', element => element.textContent), reviewing, 'Typing in search must not reject a photo');
@@ -329,7 +333,7 @@ try {
   await page.setViewport({ width: 980, height: 780 });
   if (process.env.ORIENTATION_UI_SCREENSHOT) await page.screenshot({ path: process.env.ORIENTATION_UI_SCREENSHOT.replace('.png', '-minimum.png') });
   const layout = await page.evaluate(() => {
-    const dialog = document.querySelector('dialog');
+    const dialog = document.querySelector('.orientation-dialog');
     const footer = dialog.querySelector('footer');
     const controls = dialog.querySelector('.edit-controls');
     return { overflow: dialog.scrollWidth > dialog.clientWidth, footerVisible: footer.getBoundingClientRect().bottom <= dialog.getBoundingClientRect().bottom, controlsVisible: controls.scrollHeight <= controls.clientHeight };

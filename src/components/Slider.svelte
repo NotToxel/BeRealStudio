@@ -1,4 +1,5 @@
 <script lang="ts">
+  export let compact = false;
   export let label: string;
   export let value: number;
   export let min: number = 0;
@@ -11,19 +12,21 @@
   $: percent = max <= min ? 0 : Math.min(Math.max(((value - min) / (max - min)) * 100, 0), 100);
 </script>
 
-<div class="slider-group" class:disabled>
+<div class="slider-group" class:disabled class:compact>
+  {#if !compact}
   <div class="header">
     <span class="label">{label}</span>
     <span class="value-badge badge-{accentColor}">{value}{unit}</span>
   </div>
 
+  {/if}
   <div class="slider-track-container">
     <div
       class="slider-fill fill-{accentColor}"
       style="width: {percent}%;"
     ></div>
     <input
-      aria-label={label}
+      aria-label={compact ? label + ' slider' : label}
       aria-valuetext={unit ? value + unit : undefined}
       type="range"
       class="range-input input-{accentColor}"
@@ -92,7 +95,19 @@
     height: 100%;
     border-radius: var(--radius-full);
     pointer-events: none;
-    transition: width 0.1s cubic-bezier(0.16, 1, 0.3, 1);
+    transition: width 190ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  .compact { padding: 8px 7px; }
+  .compact .slider-track-container { height: 6px; }
+  .slider-fill::after {
+    content: ''; position: absolute; right: 0; top: 50%; transform: translate(50%, -50%);
+    width: 13px; height: 13px; border-radius: 50%; background: var(--text-main);
+    box-shadow: 0 1px 4px #0009;
+  }
+  .slider-track-container:has(input:active) .slider-fill { transition: none; }
+  .slider-track-container:has(input:focus-visible) {
+    outline: 2px solid var(--status-info); outline-offset: 5px;
   }
 
   .fill-yellow {
@@ -114,8 +129,9 @@
 
   .range-input {
     position: absolute;
-    width: 100%;
-    height: 100%;
+    left: -7px;
+    width: calc(100% + 14px);
+    height: 22px;
     opacity: 0;
     cursor: pointer;
     margin: 0;

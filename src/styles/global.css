@@ -694,11 +694,6 @@ details[open] > .studio-disclosure::before { transform: rotate(45deg); }
   to { opacity: 1; }
 }
 
-.main-content:not(.is-memories-view) > :not(.retained-view-stage, .modal-backdrop),
-.main-content > .retained-view-stage.is-active {
-  animation: studio-enter var(--transition-normal);
-}
-
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
