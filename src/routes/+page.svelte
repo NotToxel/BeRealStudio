@@ -1,4 +1,5 @@
 <script lang="ts">
+  import UpdatePrompt from '$components/UpdatePrompt.svelte';
   import { initializeUpdates } from '$lib/updates';
   import ViewRecovery from '$components/ViewRecovery.svelte';
   import { withDeadline } from "$lib/jobCancellation";
@@ -277,6 +278,8 @@
     </svelte:boundary>
   {/key}
 {/if}
+
+<UpdatePrompt />
 
 <style>
   /* Animate incoming roots without retaining two sets of navigation handlers. */

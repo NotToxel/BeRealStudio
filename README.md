@@ -89,6 +89,8 @@ BeReal Studio is engineered with native Rust algorithms to minimize dependencies
 
 - See memories with saved locations as photo pins, nearby groups, and a density view. Open a place to browse its photos.
 - Start from a location label on a memory to jump to its spot on the map.
+- Studio checks GitHub for stable releases at startup by default, waiting 24 hours after a successful check. No archive data is sent. In **Settings → App updates**, you can disable checks or opt into background downloads. Manual checks remain available in About.
+- Windows installer, macOS app and Linux AppImage releases support signed updates. Installation always requires approval. Debian packages and standalone binaries use GitHub downloads. See the [release signing guide](docs/updater.md) for maintainer setup.
 - The world map works offline. Detailed street tiles are optional with your own MapTiler key; MapTiler receives the viewed area and your IP address, while your photos stay on your device.
 
 ---
@@ -189,9 +191,9 @@ npm run tauri build
 ```
 
 ### Build Artifact Locations:
-- **Windows:** `src-tauri/target/release/bundle/nsis/BeReal Studio_2.23.1_x64-setup.exe` or `src-tauri/target/release/bereal-studio.exe`
-- **macOS Universal:** Build with `bun run tauri build --target universal-apple-darwin`. The outputs are `src-tauri/target/universal-apple-darwin/release/bundle/dmg/BeReal Studio_2.23.1_universal.dmg` and `src-tauri/target/universal-apple-darwin/release/bundle/macos/BeReal Studio.app`.
-- **Linux:** `src-tauri/target/release/bundle/deb/BeReal Studio_2.23.1_amd64.deb` or `appimage/BeReal Studio_2.23.1_amd64.AppImage`
+- **Windows:** `src-tauri/target/release/bundle/nsis/BeReal Studio_2.24.0_x64-setup.exe` or `src-tauri/target/release/bereal-studio.exe`
+- **macOS Universal:** Build with `bun run tauri build --target universal-apple-darwin`. The outputs are `src-tauri/target/universal-apple-darwin/release/bundle/dmg/BeReal Studio_2.24.0_universal.dmg` and `src-tauri/target/universal-apple-darwin/release/bundle/macos/BeReal Studio.app`.
+- **Linux:** `src-tauri/target/release/bundle/deb/BeReal Studio_2.24.0_amd64.deb` or `appimage/BeReal Studio_2.24.0_amd64.AppImage`
 
 ---
 

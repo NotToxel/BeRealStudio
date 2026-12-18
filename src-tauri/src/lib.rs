@@ -2,6 +2,7 @@ pub mod commands;
 pub mod pipeline;
 pub mod recapper;
 pub mod state;
+mod updates;
 mod job_output;
 mod ort_session;
 mod photo_search;
@@ -31,6 +32,8 @@ pub fn run() {
                 let _ = window.set_focus();
             }
         }))
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updates::PendingUpdate::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
@@ -84,7 +87,10 @@ pub fn run() {
             commands::settings::save_activity_history,
             commands::settings::clear_activity_history,
             commands::system::check_ffmpeg,
-            commands::system::check_for_updates,
+            updates::check_for_updates,
+            updates::download_update,
+            updates::install_update,
+            updates::discard_update,
             commands::system::check_exiftool,
             commands::system::list_system_fonts,
             commands::system::list_common_timezones,

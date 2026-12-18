@@ -1,3 +1,4 @@
+import { get, writable } from 'svelte/store';
 import { recordActivity } from './stores';
 import { invoke, convertFileSrc, Channel } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
@@ -33,6 +34,9 @@ import type {
   TimezoneOption,
 } from './types';
 
+export const nativeOperations = writable(0);
+export const installingUpdate = writable(false);
+
 export function isTauri(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
@@ -41,7 +45,18 @@ export async function safeInvoke<T>(cmd: string, args?: Record<string, unknown>)
   if (!isTauri()) {
     throw new Error(`[Tauri Mock] Command '${cmd}' called outside Tauri runtime.`);
   }
-  return await invoke<T>(cmd, args);
+  if (cmd === 'install_update' || cmd === 'discard_update' || cmd === 'download_update' || cmd === 'check_for_updates') {
+    return invoke<T>(cmd, args);
+  }
+  // Lock both sides of the restart boundary, including imports and indexing
+  // that have no entry in the processing queue.
+  if (get(installingUpdate)) throw new Error('Studio is restarting for an update.');
+  nativeOperations.update(n => n + 1);
+  try {
+    return await invoke<T>(cmd, args);
+  } finally {
+    nativeOperations.update(n => n - 1);
+  }
 }
 
 // Archive & Scanning

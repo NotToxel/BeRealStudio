@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "BeReal Studio",
-  "version": "2.23.1",
+  "version": "2.24.0",
   "identifier": "com.nottoxel.berealstudio",
   "build": {
     "beforeDevCommand": "bun run dev",
@@ -67,6 +67,10 @@
     }
   },
   "plugins": {
+    "updater": {
+      "pubkey": "",
+      "endpoints": ["https://github.com/NotToxel/BeRealStudio/releases/latest/download/latest.json"]
+    },
     "shell": {
       "open": true
     }

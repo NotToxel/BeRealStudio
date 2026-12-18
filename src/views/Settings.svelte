@@ -11,7 +11,8 @@
   import { loadMemories, memoriesLoadError, explorerData as socialData, activeExplorerView as socialView, closeFeed as closeSocialFeed, leaveMemoriesLoad as stopLoading } from '$lib/memoriesStore';
   import { lastScannedArchivePath as lastSocialPath } from '$lib/stores';
   import Flask from 'lucide-svelte/icons/flask-conical';
-  import { startupUpdates, setStartupUpdates } from '$lib/updates';
+  import UpdateControls from '$components/UpdateControls.svelte';
+  import { startupUpdates, setStartupUpdates, autoDownload, setAutoDownload } from '$lib/updates';
   import Toggle from '$components/Toggle.svelte';
   import { APP_VERSION } from '$lib/version';
   import { isDev } from '$lib/devMode';
@@ -874,11 +875,19 @@
       <div class="setting-item-box">
         <h3 class="title-sm">App updates</h3>
         <Toggle label="Check for updates on startup" icon={RefreshCw} accentColor="cyan"
-          description="Check GitHub once when Studio opens. Review available releases in About."
+          description="Check GitHub at most once every 24 hours after a successful check. Manual checks are always available."
           bind:checked={$startupUpdates} onChange={(enabled) => {
             try { setStartupUpdates(enabled); }
             catch { startupUpdates.set(!enabled); showToast('Couldn’t save the update preference.', false); }
           }} />
+        <Toggle label="Download updates automatically" icon={RefreshCw} accentColor="cyan"
+          description="Download and verify supported updates in the background. Studio asks before installing."
+          disabled={!$startupUpdates} disabledReason="Enable startup checks first."
+          bind:checked={$autoDownload} onChange={(enabled) => {
+            try { setAutoDownload(enabled); }
+            catch { autoDownload.set(!enabled); showToast('Couldn’t save the download preference.', false); }
+          }} />
+        <UpdateControls showHistory />
       </div>
 
       <div class="dependency-status">

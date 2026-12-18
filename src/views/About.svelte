@@ -1,6 +1,5 @@
 <script lang="ts">
-  import { checkUpdates, checkingUpdates, availableUpdate, updateMessage } from '$lib/updates';
-  import { APP_VERSION } from "$lib/version";
+  import UpdateControls from '$components/UpdateControls.svelte';
   import { openUrl } from "$lib/tauri";
   import Cpu from "lucide-svelte/icons/cpu";
   import Layers from "lucide-svelte/icons/layers";
@@ -31,18 +30,6 @@
       <span class="dot"></span>
     </div>
     <h1 class="font-bold">BeReal Studio</h1>
-    <div class="update-row">
-      <span class="version-tag">Version {APP_VERSION}</span>
-      <button type="button" class="btn btn-secondary btn-sm" disabled={$checkingUpdates} on:click={checkUpdates}>
-        {$checkingUpdates ? 'Checking…' : 'Check for updates'}
-      </button>
-      {#if $availableUpdate}
-        <button type="button" class="btn btn-primary btn-sm" on:click={() => openLink('https://github.com/NotToxel/BeRealStudio/releases/latest')}>
-          View v{$availableUpdate} <ExternalLink size={13} />
-        </button>
-      {/if}
-      <span class="version-tag" role="status">{$updateMessage}</span>
-    </div>
     <p class="subtitle text-secondary">
       The all-in-one, privacy-first desktop suite to restore, process,
       composite, and recap your personal BeReal GDPR archives.
@@ -265,10 +252,8 @@
               <strong class="text-white text-sm font-bold"
                 >NotToxel / BeRealStudio</strong
               >
-              <span class="badge badge-yellow text-xs tabular-nums"
-                >v{APP_VERSION}</span
-              >
             </div>
+            <UpdateControls />
             <p class="text-secondary text-xs author-subline">
               Authored &amp; maintained by <button
                 type="button"
@@ -441,7 +426,6 @@
   }
 
   .about-hero .subtitle { color: #d6cdb9; }
-  .about-hero .version-tag { color: #d1c18c; }
 
   .logo-circle {
     position: absolute;
@@ -472,13 +456,6 @@
     .about-view { gap: 14px; }
     .about-hero { min-height: 180px; padding: 20px; }
     .about-hero h1 { font-size: clamp(30px, 6vw, 44px); }
-  }
-
-  .update-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-  .version-tag {
-    font-size: 11.5px;
-    font-variant-numeric: tabular-nums;
-    color: var(--text-muted);
   }
 
   .subtitle {

@@ -1,6 +1,6 @@
 [package]
 name = "bereal-studio"
-version = "2.23.1"
+version = "2.24.0"
 description = "High-performance native backend for BeReal Studio — process and recap your BeReal GDPR data exports"
 authors = ["BeReal Studio"]
 edition = "2021"
@@ -67,6 +67,9 @@ uuid = { version = "1", features = ["v4"] }
 base64 = "0.22"
 thiserror = "2"
 anyhow = "1"
+tauri-plugin-updater = "2"
+minisign-verify = "0.2"
+tokio = { version = "1", features = ["macros", "sync"] }
 
 [target.'cfg(windows)'.dependencies]
 ort = { version = "=2.0.0-rc.10", default-features = false, features = ["directml"] }
