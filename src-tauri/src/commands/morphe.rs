@@ -390,6 +390,7 @@ fn scan_progress(
                 p.secondary_placeholder = g.secondary_placeholder.clone();
                 p.date = g.date.clone();
                 p.notification_at = g.notification_at.clone();
+                p.is_late = p.is_late.or(g.is_late);
                 p.late_in_seconds = g.late_in_seconds;
                 p.retake_counter = g.retake_counter;
                 p.caption = p.caption.or(g.caption.clone());

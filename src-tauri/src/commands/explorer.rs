@@ -251,9 +251,20 @@ pub(super) fn load_explorer_memories_inner(
 
             // Use the BeReal moment cycle date (from post.date) if available to anchor the BeReal to its true calendar day
             let cycle_dt = post.date.as_deref()
-                .and_then(parse_taken_at)
-                .map(|cycle_utc| timezone::localize_post_time(&cycle_utc, post.location.as_ref(), true).datetime)
-                .unwrap_or(capture_local_dt);
+                .and_then(|date| {
+                    // Midnight UTC encodes the calendar label, not a capture instant.
+                    chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok().or_else(|| {
+                        parse_taken_at(date)
+                            .filter(|dt| dt.time() == chrono::NaiveTime::MIN)
+                            .map(|dt| dt.date_naive())
+                    })
+                })
+                .or_else(|| {
+                    post.date.as_deref().and_then(parse_taken_at)
+                        .or_else(|| post.notification_at.as_deref().and_then(parse_taken_at))
+                        .map(|dt| timezone::localize_post_time(&dt, post.location.as_ref(), true).datetime.date_naive())
+                })
+                .unwrap_or_else(|| capture_local_dt.date_naive());
 
             let year = cycle_dt.year();
             let month = cycle_dt.month();
@@ -348,8 +359,8 @@ pub(super) fn load_explorer_memories_inner(
             };
 
             let (late_duration, late_exact, late_seconds) = if is_late {
-                let late_sec = moment_diff_sec
-                    .or(post.late_in_seconds)
+                let late_sec = post.late_in_seconds.filter(|s| *s > 0)
+                    .or(moment_diff_sec)
                     .unwrap_or(0)
                     .max(0);
 
@@ -380,7 +391,7 @@ pub(super) fn load_explorer_memories_inner(
 
                     (Some(dur_str), Some(exact_str), Some(late_sec))
                 } else {
-                    (Some("Late".to_string()), Some("Posted after BeReal moment".to_string()), Some(0))
+                    (Some("Late".to_string()), Some("Late (duration unknown)".to_string()), None)
                 }
             } else {
                 (None, None, None)
@@ -409,7 +420,7 @@ pub(super) fn load_explorer_memories_inner(
                 is_late,
                 late_duration,
                 late_exact,
-                late_in_seconds: late_seconds.or(post.late_in_seconds),
+                late_in_seconds: late_seconds,
                 retake_counter,
                 caption: post.caption.clone(),
                 location: post.location.clone(),

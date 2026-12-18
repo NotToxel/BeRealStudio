@@ -1,3 +1,4 @@
+import { mainPost, resolveMemoryDays } from './memoryDays';
 import { DEFAULT_IMAGE_QUALITY } from './exportDefaults';
 import { clearExportLayouts, exportLayout } from './viewerLayout';
 import { countryLabel } from './countryFlags';
@@ -695,6 +696,7 @@ export async function loadMemories(path?: string, recordImport = false): Promise
       void readCache().catch(()=>{});
       for (const m of data.memories) m.social=data.enhanced.events[m.index] || undefined;
     }
+    resolveMemoryDays(data);
     const original=data.enhanced?.original;
     const savedTimezones = captureTimezonesForArchive(targetPath);
     if(original){
@@ -1097,17 +1099,7 @@ export function isFirstBeRealOfDay(memory: ExplorerMemory): boolean {
   if (!memory) return false;
   const dateStr = `${memory.year}-${String(memory.month).padStart(2, '0')}-${String(memory.day).padStart(2, '0')}`;
   const posts = get(rawMemoriesByDate).get(dateStr);
-  if (!posts?.length) return true;
-  let first = posts[0];
-  let earliest = Infinity;
-  for (const post of posts) {
-    const capturedAt = Date.parse(post.takenAt);
-    if (capturedAt < earliest) {
-      first = post;
-      earliest = capturedAt;
-    }
-  }
-  return first.id === memory.id;
+  return posts?.length ? mainPost(posts)?.id === memory.id : memory.social?.isMain !== false;
 }
 
 export function isLateBeReal(memory: ExplorerMemory): boolean {

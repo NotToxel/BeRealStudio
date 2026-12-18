@@ -1271,7 +1271,10 @@ pub fn merge_posts_and_memories(
         } else {
             // Post exists in posts.json but missing in memories.json: derive its BeReal moment from registry
             if let Some(post_dt) = parse_taken_at(&post.taken_at) {
-                let matched_moment = moments.iter().rev().find(|m| m.0 <= post_dt);
+                // Never carry a stale notification across gaps in the export.
+                let matched_moment = moments.iter().rev().find(|m| m.0 <= post_dt)
+                    .filter(|m| post_dt - m.0 < chrono::Duration::days(1))
+                    .filter(|_| post.notification_at.is_none() && post.date.is_none());
                 if let Some((m_dt, m_str, m_date)) = matched_moment {
                     let diff_sec = (post_dt - *m_dt).num_seconds();
                     if post.notification_at.is_none() {
