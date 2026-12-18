@@ -8,7 +8,7 @@
   import { explorerFilter, visualQuery, photoSearchMatches, photoSearchMode } from '$lib/memoriesStore';
   import { getPhotoSearchStatus, pausePhotoSearch, photoSearchSetup, startPhotoSearch, type SetupStatus } from '$lib/photoSearchSetup';
   import { safeInvoke } from '$lib/tauri';
-  import type { ExplorerMemory } from '$lib/types';
+  import type { ExplorerData } from '$lib/types';
 
   function searchMessage(error: string) {
     if (/database is (?:locked|busy)/i.test(error)) return 'Photo search is busy updating. Try again in a moment.';
@@ -18,8 +18,8 @@
     return 'Photo search couldn’t finish. Try again or reopen this archive.';
   }
 
-  export let archiveKey: string;
-  export let memories: ExplorerMemory[];
+  export let archive: ExplorerData;
+  $: archiveKey = archive.mediaBasePath;
 
   export let preview = '';
   let cycle = 0;
@@ -48,7 +48,6 @@
   let querying = false;
   let queued = false;
   let searchError = '';
-  export let input: HTMLInputElement | undefined;
   let timer: ReturnType<typeof setTimeout>;
   let target: Query | undefined;
   let lastSent: Query | undefined;
@@ -91,7 +90,7 @@
         enable();
       } else if (restore && open && !otherBusy && next.completedIndex && next.baseReady
           && $photoSearchSetup?.archiveKey !== archiveKey) {
-        startPhotoSearch(archiveKey, memories, false);
+        startPhotoSearch(archive, false);
       }
     } catch {
       // Setup can still verify and install the model if the status read fails.
@@ -104,13 +103,9 @@
     if (ready) {
       panel = false;
       photoSearchMode.update(value => !value);
-      input?.focus({ preventScroll: true });
       return;
     }
     panel = !panel;
-    if (panel && document.documentElement.dataset.focusModality !== 'keyboard') {
-      input?.focus({ preventScroll: true });
-    }
     if (panel && !busy && status?.baseReady && !otherBusy && !resumable) {
       enable();
     }
@@ -118,7 +113,7 @@
 
   function enable() {
     photoSearchMode.set(true);
-    startPhotoSearch(archiveKey, memories, !status?.baseReady);
+    startPhotoSearch(archive, !status?.baseReady);
   }
 
   export function submit() {

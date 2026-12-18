@@ -1,5 +1,5 @@
-use crate::commands::sqlite::open_sqlite;
 use super::{ArchiveIndex, SearchMemory, TEXT_SEARCH};
+use crate::commands::sqlite::open_sqlite;
 use anyhow::Result;
 use rusqlite::{params, Connection};
 use serde_json::Value;
@@ -21,7 +21,7 @@ pub(super) fn rebuild(path: &Path, rows: &[SearchMemory]) -> Result<Connection> 
         CREATE TABLE memories(id TEXT PRIMARY KEY, date TEXT, year INTEGER, month INTEGER,
         weekday INTEGER, hour INTEGER, is_main INTEGER, is_late INTEGER, location INTEGER,
         city TEXT, suburb TEXT, country TEXT, music INTEGER, reactions INTEGER, comments INTEGER,
-        realmojis INTEGER, bts INTEGER, caption INTEGER, video INTEGER);
+        realmojis INTEGER, bts INTEGER, caption INTEGER, video INTEGER, retakes INTEGER);
         CREATE VIRTUAL TABLE memories_fts USING fts5(caption,comments,handles,music,locations,
         tokenize='unicode61 remove_diacritics 2');",
     )?;
@@ -33,7 +33,7 @@ pub(super) fn rebuild(path: &Path, rows: &[SearchMemory]) -> Result<Connection> 
         json_extract(?2,'$.late'),json_extract(?2,'$.location'),json_extract(?2,'$.city'),
         json_extract(?2,'$.suburb'),json_extract(?2,'$.country'),json_extract(?2,'$.music'),
         json_extract(?2,'$.reactions'),json_extract(?2,'$.comments'),json_extract(?2,'$.realmojis'),
-        json_extract(?2,'$.bts'),json_extract(?2,'$.caption'),json_extract(?2,'$.video')",
+        json_extract(?2,'$.bts'),json_extract(?2,'$.caption'),json_extract(?2,'$.video'),json_extract(?2,'$.retakes')",
         )?;
         let mut fts = tx.prepare(
             "INSERT INTO memories_fts(rowid,caption,comments,handles,music,locations)
@@ -87,6 +87,12 @@ pub(super) fn select(
             sql.push_str(&format!(" AND {column}=json_extract(?1,'$.{key}')"));
         }
     }
+    if !filters["minRetakes"].is_null() {
+        sql.push_str(" AND retakes >= json_extract(?1,'$.minRetakes')");
+    }
+    if !filters["maxRetakes"].is_null() {
+        sql.push_str(" AND retakes <= json_extract(?1,'$.maxRetakes')");
+    }
     sql.push_str(" AND (json_extract(?1,'$.year') IS NULL OR
         year - CASE WHEN json_extract(?1,'$.winter') AND month<3 THEN 1 ELSE 0 END=json_extract(?1,'$.year'))
         AND (json_extract(?1,'$.months') IS NULL OR month IN (SELECT value FROM json_each(?1,'$.months')))
@@ -128,10 +134,14 @@ pub(super) fn select(
 }
 
 pub(super) fn fuse(exact: Vec<String>, visual: Vec<String>) -> Vec<String> {
-    let mut scores = HashMap::new();
-    for list in [exact, visual] {
-        for (rank, id) in list.into_iter().enumerate() {
-            *scores.entry(id).or_insert(0f64) += 1. / (61 + rank) as f64;
+    // A mention in a comment or song can reinforce a visual match, but
+    // cannot establish that the subject is present in the photo.
+    let mut scores: HashMap<_, _> = visual.into_iter().enumerate()
+        .map(|(rank, id)| (id, 1. / (61 + rank) as f64))
+        .collect();
+    for (rank, id) in exact.into_iter().enumerate() {
+        if let Some(score) = scores.get_mut(&id) {
+            *score += 1. / (61 + rank) as f64;
         }
     }
     let mut rows: Vec<_> = scores.into_iter().collect();
@@ -139,86 +149,171 @@ pub(super) fn fuse(exact: Vec<String>, visual: Vec<String>) -> Vec<String> {
     rows.into_iter().map(|x| x.0).collect()
 }
 
-pub(super) fn suggestions(
-    db: &Connection,
-    index: &ArchiveIndex,
-    dir: &Path,
-) -> Result<Vec<String>> {
+// A witness ties each example to a readable post. The frontend can add
+// filters from that post using the same parser that handles the accepted text.
+#[derive(serde::Serialize)]
+pub struct SuggestionSeed {
+    id: String,
+    topic: Option<String>,
+}
+
+pub(super) fn suggestions(index: &ArchiveIndex, dir: &Path) -> Result<Vec<SuggestionSeed>> {
     use super::{rank_filtered, SearchSignal};
-    use serde_json::json;
-
-    let mut result = Vec::new();
-    let indexed: HashSet<_> = index.memories.iter().map(|m| &m.id).collect();
-    if indexed.is_empty() {
-        return Ok(result);
+    use crate::photo_search::color_query;
+    if index.memories.is_empty() {
+        return Ok(Vec::new());
     }
-    // Seed each scene with the capture year of its strongest indexed match.
-    let mut capture = db.prepare("SELECT year FROM memories WHERE id=?1")?;
-    for (theme, label) in [
-        ("dogs", "Dogs"),
-        ("beach", "Beach"),
-        ("sunset", "Sunset"),
-        ("snow", "Snow"),
-        ("concert", "Concert"),
-        ("coffee", "Coffee"),
-    ] {
-        let Ok(mut text) = TEXT_SEARCH.lock() else { break };
-        let Ok(vector) = text.embed(dir, theme) else { continue };
+    let (_, ids) = select(&index.database, &Value::Null, "")?;
+    let candidates: HashSet<_> = ids.into_iter().collect();
+    let mut seeds = Vec::new();
+    let mut add = |topic: &str, signal: SearchSignal, camera: Option<usize>| {
+        let ranked = rank_filtered(index, &signal, Some(&candidates), camera);
+        if let Some(id) = ranked.into_iter().next() {
+            let suffix = match camera {
+                Some(0) => " on back camera",
+                Some(1) => " in selfie",
+                _ => "",
+            };
+            seeds.push(SuggestionSeed {
+                id,
+                topic: Some(format!("{topic}{suffix}")),
+            });
+        }
+    };
+
+    // Rotate one phrase per subject area instead of encoding the whole
+    // vocabulary on every setup. Reuse the interactive text encoder cache.
+    const THEMES: &[&[&str]] = &[
+        &["Dogs", "Cats", "Horses", "Birds", "Puppies", "Wildlife"],
+        &[
+            "Snow",
+            "Rain",
+            "Fog",
+            "Rainbows",
+            "Storm clouds",
+            "Sunshine",
+        ],
+        &[
+            "Pizza",
+            "Sushi",
+            "Breakfast",
+            "Ice cream",
+            "Pasta",
+            "Street food",
+        ],
+        &[
+            "Concerts",
+            "Festivals",
+            "Live music",
+            "Dancing",
+            "Guitars",
+            "Cinema",
+        ],
+        &[
+            "Beach",
+            "Waterfalls",
+            "Mountains",
+            "Forests",
+            "Lakes",
+            "Flowers",
+        ],
+        &[
+            "Trains",
+            "Airports",
+            "Road trips",
+            "Bicycles",
+            "Boats",
+            "Buses",
+        ],
+        &[
+            "Coffee",
+            "Bubble tea",
+            "Cocktails",
+            "Cafes",
+            "Picnics",
+            "Restaurants",
+        ],
+        &[
+            "Football",
+            "Swimming",
+            "Hiking",
+            "Basketball",
+            "Gym",
+            "Skiing",
+        ],
+        &[
+            "Sunsets",
+            "City lights",
+            "Sunrise",
+            "Neon signs",
+            "Stars",
+            "Fireworks",
+        ],
+        &[
+            "Birthdays",
+            "Weddings",
+            "Parties",
+            "Graduation",
+            "Halloween",
+            "Christmas",
+        ],
+        &[
+            "Books",
+            "Video games",
+            "Painting",
+            "Cooking",
+            "Laptops",
+            "Board games",
+        ],
+        &[
+            "Skyscrapers",
+            "Bridges",
+            "Museums",
+            "Castles",
+            "Gardens",
+            "Street art",
+        ],
+    ];
+    let random = uuid::Uuid::new_v4();
+    for i in 0..THEMES.len() {
+        let themes = THEMES[(i + random.as_bytes()[13] as usize) % THEMES.len()];
+        let topic = themes[random.as_bytes()[i] as usize % themes.len()];
+        let Ok(mut text) = TEXT_SEARCH.lock() else {
+            break;
+        };
+        let Ok(vector) = text.embed(dir, &topic.to_lowercase()) else {
+            break;
+        };
         drop(text);
-        let signal = SearchSignal::Text(Box::new(vector));
-        let ranked = rank_filtered(index, &signal, None, None);
-        let Some(id) = ranked.first() else { continue };
-        let year: i32 = capture.query_row([id], |row| row.get(0))?;
-        let (candidates, _) = select(&index.database, &json!({"year": year}), theme)?;
-        if candidates.contains(id) {
-            result.push(format!("{label} in {year}"));
-        }
-        if result.len() == 2 {
-            break;
+        let camera = match (i + random.as_bytes()[15] as usize) % 4 {
+            0 => Some(0),
+            1 => Some(1),
+            _ => None,
+        };
+        add(topic, SearchSignal::Text(Box::new(vector)), camera);
+    }
+    let mut colors = [
+        "Red", "Orange", "Yellow", "Green", "Teal", "Blue", "Purple", "Pink", "Brown", "Black",
+        "Grey", "White",
+    ];
+    colors.rotate_left(random.as_bytes()[14] as usize % 12);
+    for color in colors {
+        if let Some(slot) = color_query(color) {
+            add(color, SearchSignal::Color(slot), None);
         }
     }
 
-    // Build metadata suggestions from real combinations, including winter's
-    // cross-year boundary. Skip buckets containing only unreadable photos.
-    let mut buckets = db.prepare(
-        "SELECT ((month % 12) / 3) AS season, year - (month<3), max(music), max(comments)
-         FROM memories GROUP BY 1,2 ORDER BY count(*) DESC,2 DESC,1 LIMIT 24",
-    )?;
-    let mut rows = buckets.query([])?;
-    while let Some(row) = rows.next()? {
-        let season: usize = row.get(0)?;
-        let year: i32 = row.get(1)?;
-        let (name, months) = [
-            ("Winter", [12, 1, 2]),
-            ("Spring", [3, 4, 5]),
-            ("Summer", [6, 7, 8]),
-            ("Autumn", [9, 10, 11]),
-        ][season];
-        for (key, available) in [
-            ("music", row.get::<_, Option<bool>>(2)?.unwrap_or_default()),
-            ("comments", row.get::<_, Option<bool>>(3)?.unwrap_or_default()),
-            ("", true),
-        ] {
-            if !available {
-                continue;
-            }
-            let mut filters = json!({"months": months, "winter": season == 0, "year": year});
-            let mut label = format!("{name} {year}");
-            if !key.is_empty() {
-                filters[key] = Value::Bool(true);
-                label.push_str(&format!(" with {key}"));
-            }
-            let (_, hits) = select(&index.database, &filters, "")?;
-            if hits.iter().any(|id| indexed.contains(id)) {
-                result.push(label);
-                break;
-            }
-        }
-        if result.len() == 5 {
-            break;
-        }
-    }
-    Ok(result)
+    // Bound IPC size even on multi-year archives. HashSet iteration gives a
+    // fresh sample across the archive instead of taking the newest year.
+    let indexed: HashSet<_> = index.memories.iter().map(|m| &m.id).collect();
+    seeds.extend(
+        candidates
+            .into_iter()
+            .filter(|id| indexed.contains(id))
+            .take(256)
+            .map(|id| SuggestionSeed { id, topic: None }),
+    );
+    Ok(seeds)
 }
 
 #[cfg(test)]
@@ -231,7 +326,7 @@ mod tests {
             id: "a".into(),
             primary_path: None,
             secondary_path: None,
-            metadata: serde_json::json!({"title":"Café","handles":"@friend","music":true,"hour":9,"year":2025,"month":1}),
+            metadata: serde_json::json!({"title":"Café","handles":"@friend","music":true,"retakes":0,"hour":9,"year":2025,"month":1}),
         };
         drop(rebuild(&path, std::slice::from_ref(&row))?);
         std::thread::scope(|scope| -> Result<()> {
@@ -246,12 +341,20 @@ mod tests {
             }
             writer.join().unwrap()
         })?;
+        let zero = serde_json::json!({"minRetakes":0,"maxRetakes":0});
+        assert_eq!(select(&path, &zero, "")?.1, ["a"]);
+        let positive = serde_json::json!({"minRetakes":1});
+        assert!(select(&path, &positive, "cafe")?.1.is_empty());
         let filters = serde_json::json!({"year":2024,"winter":true,"music":true,"hour":9});
         assert_eq!(select(&path, &filters, "cafe @friend")?.1, ["a"]);
         assert!(select(&path, &serde_json::json!({"hour":10}), "cafe")?
             .1
             .is_empty());
-        assert_eq!(fuse(vec!["a".into(), "b".into()], vec!["b".into()])[0], "b");
+        assert_eq!(
+            fuse(vec!["a".into(), "b".into()], vec!["c".into(), "b".into()]),
+            ["b", "c"]
+        );
+        assert!(fuse(vec!["a".into()], vec![]).is_empty());
         std::fs::remove_file(path)?;
         Ok(())
     }

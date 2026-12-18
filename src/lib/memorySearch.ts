@@ -34,6 +34,8 @@ export interface MemoryQuery {
   weekday?: number;
   hour?: number;
   main?: boolean;
+  minRetakes?: number;
+  maxRetakes?: number;
   late?: boolean;
   camera?: 'primary' | 'secondary';
   music?: boolean;
@@ -51,8 +53,20 @@ const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export function parseMemoryQuery(query: string, archive: ExplorerData | null, now = new Date()): MemoryQuery {
   let phrase = query.trim().toLowerCase().replace(/\s+/g, ' ');
   const result: MemoryQuery = { phrase: '' };
-  const time = parseCaptureTime(phrase);
-  phrase = time.phrase;
+  const time = parseCaptureTime(phrase
+    .replace(/\bon (sunday|monday|tuesday|wednesday|thursday|friday|saturday)s?\b/g, 'weekday:$1')
+    .replace(/\bat ([01]?\d|2[0-3]):00\b/g, 'hour:$1'));
+  phrase = time.phrase.replace(/\b(?:with |after )?(?:(at least|at most|more than|less than|fewer than|exactly) )?(no|zero|one|two|three|four|five|\d+)(\+)? retakes?\b|\bretakes?:(\d+)\b|\b(without|with) retakes\b/g,
+    (_, comparison, count, plus, explicit, presence) => {
+      const word = ['zero', 'one', 'two', 'three', 'four', 'five'].indexOf(count);
+      const n = presence === 'with' ? 1 : presence || count === 'no' ? 0 : word >= 0 ? word : Number(explicit ?? count);
+      if (comparison === 'more than') result.minRetakes = n + 1;
+      else if (comparison === 'less than' || comparison === 'fewer than') result.maxRetakes = n - 1;
+      else if (comparison === 'at most') result.maxRetakes = n;
+      else if (comparison === 'at least' || plus || presence === 'with') result.minRetakes = n;
+      else result.minRetakes = result.maxRetakes = n;
+      return '';
+    });
   if (time.weekday !== undefined) result.weekday = time.weekday;
   if (time.hour !== undefined) result.hour = time.hour;
   phrase = phrase.replace(/\b(?:is:late|posted late|late(?: posts?)?)\b/g, () => {
@@ -128,6 +142,8 @@ export function parseMemoryQuery(query: string, archive: ExplorerData | null, no
 }
 
 export function matchesMemoryQuery(memory: ExplorerMemory, query: MemoryQuery): boolean {
+  if (query.minRetakes !== undefined && (memory.retakeCounter == null || memory.retakeCounter < query.minRetakes)) return false;
+  if (query.maxRetakes !== undefined && (memory.retakeCounter == null || memory.retakeCounter > query.maxRetakes)) return false;
   if (query.main !== undefined && query.main !== memory.social?.isMain) return false;
   if (query.late && !memory.isLate || query.music && !memory.social?.music ||
       query.comments && !memory.social?.comments.length || (query.realmojis || query.reactions) && !memory.social?.realmojis.length ||

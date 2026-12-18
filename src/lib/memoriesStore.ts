@@ -19,6 +19,7 @@ export const initialFilterState: ExplorerFilterState = {
   selectedYear: 'all',
   selectedMonth: 'all',
   selectedWeekday: 'all',
+  selectedRetakes: 'all',
   selectedHour: 'all',
   selectedCountry: 'all',
   selectedCity: 'all',
@@ -448,6 +449,7 @@ export function updateMemoriesTimezone(ids: Set<string>, timezone: string) {
 export interface ExplorerFilterCounts {
   socialCandidates: ExplorerMemory["social"][];
   byWeekday: Map<number, number>;
+  byRetakes: Map<number, number>;
   byHour: Map<number, number>;
   byYear: Map<number, number>;
   byMonth: Map<string, number>;
@@ -479,6 +481,7 @@ const CITY = 8;
 const SUBURB = 16;
 const WEEKDAY = 32;
 const HOUR = 64;
+const RETAKES = 128;
 
 function increment<Key>(counts: Map<Key, number>, key: Key) {
   counts.set(key, (counts.get(key) ?? 0) + 1);
@@ -498,6 +501,7 @@ const explorerResults = derived([explorerData, explorerFilter, photoContentRanks
   const counts: ExplorerFilterCounts = {
     socialCandidates: [],
     byWeekday: new Map(),
+    byRetakes: new Map(),
     byHour: new Map(),
     byYear: new Map(),
     byMonth: new Map(),
@@ -540,6 +544,7 @@ const explorerResults = derived([explorerData, explorerFilter, photoContentRanks
     const hour = Number(memory.timeFormatted.split(':', 1)[0]);
     if ((searchDay !== undefined && weekday !== searchDay) || (searchHour !== undefined && hour !== searchHour)) continue;
     if (!accepts(filter.selectedWeekday ?? 'all', weekday)) excludedBy |= WEEKDAY;
+    if (!accepts(filter.selectedRetakes ?? 'all', memory.retakeCounter ?? undefined)) excludedBy |= RETAKES;
     if (!accepts(filter.selectedHour ?? 'all', hour)) excludedBy |= HOUR;
     const country = countryLabel(memory.country);
     if (!accepts(filter.selectedCountry, country)) excludedBy |= COUNTRY;
@@ -567,6 +572,9 @@ const explorerResults = derived([explorerData, explorerFilter, photoContentRanks
     if (!matchesSocial) continue;
     if (excludedBy === 0) memories.push(memory);
     if (excludedBy === 0 || excludedBy === WEEKDAY) increment(counts.byWeekday, weekday);
+    if (memory.retakeCounter != null && (excludedBy === 0 || excludedBy === RETAKES)) {
+      increment(counts.byRetakes, memory.retakeCounter);
+    }
     if (excludedBy === 0 || excludedBy === HOUR) increment(counts.byHour, hour);
     if (excludedBy === 0 || excludedBy === YEAR) increment(counts.byYear, memory.year);
     if (excludedBy === 0 || excludedBy === MONTH) increment(counts.byMonth, memory.monthKey);
@@ -616,6 +624,7 @@ export const activeFilterCount = derived([explorerFilter, socialFilter], ([$f, s
   if ($f.searchQuery.trim()) count++;
   if ($f.selectedYear !== 'all') count++;
   if (($f.selectedWeekday ?? 'all') !== 'all') count++;
+  if (($f.selectedRetakes ?? 'all') !== 'all') count++;
   if (($f.selectedHour ?? 'all') !== 'all') count++;
   if ($f.selectedMonth !== 'all') count++;
   if ($f.selectedCountry !== 'all') count++;

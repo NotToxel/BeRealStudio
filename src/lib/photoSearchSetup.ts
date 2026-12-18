@@ -1,7 +1,8 @@
 import { Channel } from '@tauri-apps/api/core';
 import { get, writable } from 'svelte/store';
 import { safeInvoke } from './tauri';
-import type { ExplorerMemory } from './types';
+import type { ExplorerData } from './types';
+import { searchSuggestions, type SuggestionSeed } from './searchSuggestions';
 
 export type SearchProgress =
   | { stage: 'downloading'; completed: number; total: number }
@@ -58,7 +59,8 @@ export function pausePhotoSearch(id: string) {
   }
 }
 
-export function startPhotoSearch(archiveKey: string, memories: ExplorerMemory[], allowGpuDownload = true) {
+export function startPhotoSearch(archive: ExplorerData, allowGpuDownload = true) {
+  const { mediaBasePath: archiveKey, memories } = archive;
   const previous = active;
   if (previous) {
     if (get(photoSearchSetup)?.archiveKey === archiveKey) return;
@@ -80,7 +82,7 @@ export function startPhotoSearch(archiveKey: string, memories: ExplorerMemory[],
       onProgress.onmessage = progress => update(id, { progress });
       task.started = true;
       update(id, { phase: 'running' });
-      const summary = await safeInvoke<Summary>('prepare_photo_search', {
+      const result = await safeInvoke<Omit<Summary, 'suggestions'> & { suggestions: SuggestionSeed[] }>('prepare_photo_search', {
         id, archiveKey, onProgress, allowGpuDownload,
         memories: memories.map(m => {
           const comments = m.social?.comments ?? [];
@@ -88,7 +90,7 @@ export function startPhotoSearch(archiveKey: string, memories: ExplorerMemory[],
           return { id: m.id, primaryPath: m.primaryPath, secondaryPath: m.secondaryPath, metadata: {
             date: m.monthKey + '-' + String(m.day).padStart(2, '0'), year: m.year, month: m.month,
             weekday: new Date(Date.UTC(m.year, m.month - 1, m.day)).getUTCDay(),
-            hour: Number(m.timeFormatted.split(':')[0]), main: m.social?.isMain, late: m.isLate,
+            hour: Number(m.timeFormatted.split(':')[0]), main: m.social?.isMain, late: m.isLate, retakes: m.retakeCounter,
             city: m.city?.toLowerCase(), suburb: m.suburb?.toLowerCase(), country: m.country?.toLowerCase(),
             location: !!m.location, music: !!m.social?.music, reactions: !!reactions.length,
             realmojis: !!reactions.length, comments: !!comments.length, bts: !!m.btsPath,
@@ -99,6 +101,7 @@ export function startPhotoSearch(archiveKey: string, memories: ExplorerMemory[],
           }};
         }),
       });
+      const summary = { ...result, suggestions: searchSuggestions(archive, result.suggestions) };
       update(id, { phase: summary.canceled ? 'paused' : 'done', summary, error: undefined });
     } catch (error) {
       update(id, { phase: 'error', error: String(error) });

@@ -28,6 +28,9 @@
   import Film from 'lucide-svelte/icons/film';
   import Clapperboard from 'lucide-svelte/icons/clapperboard';
   import MessageSquare from 'lucide-svelte/icons/message-square';
+  import Music from 'lucide-svelte/icons/music';
+  import Smile from 'lucide-svelte/icons/smile';
+  import CircleMinus from 'lucide-svelte/icons/circle-minus';
   import Filter from 'lucide-svelte/icons/filter';
   import RotateCcw from 'lucide-svelte/icons/rotate-ccw';
   import ChevronDown from 'lucide-svelte/icons/chevron-down';
@@ -54,6 +57,7 @@
     }
   }
   let preview = '';
+  let acceptedSuggestion = false;
   let aiLabel = 'AI Search';
   let aiReady = false;
   let aiPanel = false;
@@ -68,10 +72,9 @@
   }
   $: placeholder = $photoSearchMode ? preview || 'Search scenes, places and dates…'
     : library ? 'Search captions, @people, places or dates…' : 'Search captions, places or dates…';
-  let searchInput: HTMLInputElement;
   import { assets, libraryOwner, matching, socialFilter, type Social, type SocialFilters } from '$lib/morphe';
 
-  type Dropdown = keyof SocialFilters | 'country' | 'city' | 'suburb' | 'year' | 'month' | 'selectedHour' | 'selectedWeekday' | 'location' | 'media' | 'bts' | 'caption';
+  type Dropdown = keyof SocialFilters | 'country' | 'city' | 'suburb' | 'year' | 'month' | 'selectedRetakes' | 'selectedHour' | 'selectedWeekday' | 'location' | 'media' | 'bts' | 'caption';
   let activeOpenDropdown: Dropdown | null = null;
   let term = '';
   let byFrequency: Partial<Record<Dropdown, boolean>> = {};
@@ -128,7 +131,7 @@
     { key: 'audience', label: 'Audience', all: 'All audiences', options: Array.from(audiences) },
   ] satisfies Group[];
   $: advancedCount = Number(!!$explorerFilter.lateOnly) + Object.values($socialFilter).filter(Boolean).length +
-    [$explorerFilter.selectedWeekday ?? 'all', $explorerFilter.selectedHour ?? 'all', $explorerFilter.selectedYear, $explorerFilter.selectedMonth, $explorerFilter.selectedCountry,
+    [$explorerFilter.selectedRetakes ?? 'all', $explorerFilter.selectedWeekday ?? 'all', $explorerFilter.selectedHour ?? 'all', $explorerFilter.selectedYear, $explorerFilter.selectedMonth, $explorerFilter.selectedCountry,
       $explorerFilter.selectedCity, $explorerFilter.selectedSuburb].filter(value => value !== 'all').length;
 
   function fitMenu(menu: HTMLElement) {
@@ -158,7 +161,6 @@
     const observer = new ResizeObserver(fit);
     observer.observe(menu.parentElement!);
     fit();
-    menu.querySelector('input')?.focus({ preventScroll: true });
     window.addEventListener('resize', fit);
     return { destroy: () => { observer.disconnect(); window.removeEventListener('keydown', dismiss, true); window.removeEventListener('resize', fit); } };
   }
@@ -212,13 +214,16 @@
     $explorerFilter.selectedSuburb = toggle($explorerFilter.selectedSuburb, value);
     if (value === 'all') closeDropdowns();
   }
-  const timeFilters = [
+  $: numericFilters = [
+    { key: 'selectedRetakes', label: 'Retakes', counts: 'byRetakes',
+      options: [...new Set([...counts.byRetakes.keys(), ...values<number>($explorerFilter.selectedRetakes)])].sort((a,b) => a - b),
+      format: (n: number) => n + (n === 1 ? ' retake' : ' retakes') },
     { key: 'selectedWeekday', label: 'Weekday', counts: 'byWeekday', options: [1, 2, 3, 4, 5, 6, 0],
       format: (day: number) => weekdays[day] },
     { key: 'selectedHour', label: 'Hour', counts: 'byHour', options: Array.from({ length: 24 }, (_, hour) => hour),
       format: (hour: number) => String(hour).padStart(2, '0') + ':00' },
   ] as const;
-  function selectTime(key: typeof timeFilters[number]['key'], value: number | 'all') {
+  function selectNumber(key: typeof numericFilters[number]['key'], value: number | 'all') {
     $explorerFilter[key] = toggle<number>($explorerFilter[key] ?? 'all', value);
     if (value === 'all') closeDropdowns();
   }
@@ -287,15 +292,17 @@
       <div class="search-field">
         <Search size={15} class="search-icon text-muted" />
         <input
-          bind:this={searchInput}
           type="text"
           class="search-input"
+          class:autofilled={acceptedSuggestion}
+          on:blur={() => acceptedSuggestion = false}
           aria-label="Search memories"
           title="Filter by capture time with weekday:Friday or hour:18, alone or alongside search terms."
           on:keydown={event => {
             if (event.key === 'Enter' && $photoSearchMode) aiSearch?.submit();
             if (preview && event.key === 'Tab' && !event.shiftKey) {
               event.preventDefault();
+              acceptedSuggestion = true;
               $explorerFilter.searchQuery = preview;
             }
           }}
@@ -327,11 +334,12 @@
             aria-pressed={$photoSearchMode} aria-expanded={aiReady ? undefined : aiPanel}
             title="Search photo contents with places and dates"
             on:click={() => { closeDropdowns(); aiSearch.toggle(); }}>
-            <ScanSearch size={14} /> <span>{aiLabel}</span>
+            {#if aiReady && $photoSearchMode}<Check size={14} />{:else}<ScanSearch size={14} />{/if}
+            <span>{aiLabel}</span>
           </button>
           {#key $explorerData.mediaBasePath}
             <PhotoContentSearch bind:this={aiSearch} bind:preview bind:label={aiLabel} bind:ready={aiReady}
-              bind:panel={aiPanel} {fitMenu} input={searchInput} archiveKey={$explorerData.mediaBasePath} memories={$explorerData.memories} />
+              bind:panel={aiPanel} {fitMenu} archive={$explorerData} />
           {/key}
         </div>
       {/if}
@@ -1033,29 +1041,29 @@
           {/if}
         </div>
       {/if}
-      {#each timeFilters as facet}
+      {#each numericFilters as facet}
         {@const selected = values<number>($explorerFilter[facet.key])}
-        {@const all = 'All ' + facet.label.toLowerCase() + 's'}
+        {@const all = facet.key === 'selectedRetakes' ? 'Any count' : 'All ' + facet.label.toLowerCase() + 's'}
         <div class="custom-select-group">
           <span class="custom-select-label">{facet.label}</span>
-          {#if selected.length}<button class="clear-one" aria-label={'Clear ' + facet.label + ' filter'} on:click={() => selectTime(facet.key, 'all')}><X size={13}/>Clear</button>{/if}
+          {#if selected.length}<button class="clear-one" aria-label={'Clear ' + facet.label + ' filter'} on:click={() => selectNumber(facet.key, 'all')}><X size={13}/>Clear</button>{/if}
           <button type="button" class="custom-select-trigger" class:is-selected={selected.length > 0}
             aria-expanded={activeOpenDropdown === facet.key} on:click={e => toggleDropdown(facet.key, e)}>
             <div class="trigger-left-content">
-              <svelte:component this={facet.key === 'selectedHour' ? Clock : Calendar} size={13} class={selected.length ? 'text-amber-400' : 'text-secondary'} />
+              <svelte:component this={facet.key === 'selectedRetakes' ? RotateCcw : facet.key === 'selectedHour' ? Clock : Calendar} size={13} class={selected.length ? 'text-amber-400' : 'text-secondary'} />
               <span class="trigger-label-text">{selected.length > 1 ? labelFor(selected) : selected.length ? facet.format(selected[0]) : all}</span>
             </div>
             <ChevronDown size={13} class={'chevron-arrow' + (activeOpenDropdown === facet.key ? ' rotated' : '')} />
           </button>
           {#if activeOpenDropdown === facet.key}
             <div use:fitMenu transition:fade={{ duration: prefersReducedMotion.current ? 0 : 115 }} class="custom-popover-menu">
-              <button type="button" class="popover-item" class:active={!selected.length} on:click={() => selectTime(facet.key, 'all')}>{all}</button>
+              <button type="button" class="popover-item" class:active={!selected.length} on:click={() => selectNumber(facet.key, 'all')}>{all}</button>
               <div class="popover-divider"></div>
               {#each facet.options.filter(option => counts[facet.counts].has(option) || selected.includes(option)) as option}
-                <button type="button" class="popover-item" class:active={selected.includes(option)} aria-pressed={selected.includes(option)} on:click={() => selectTime(facet.key, option)}>
+                <button type="button" class="popover-item" class:active={selected.includes(option)} aria-pressed={selected.includes(option)} on:click={() => selectNumber(facet.key, option)}>
                   <div class="popover-item-left">
                     {@render mark(selected.includes(option))}
-                    <svelte:component this={facet.key === 'selectedHour' ? Clock : CalendarDays} size={13} opacity={0.75}/>
+                    <svelte:component this={facet.key === 'selectedRetakes' ? RotateCcw : facet.key === 'selectedHour' ? Clock : CalendarDays} size={13} opacity={0.75}/>
                     <span class="popover-item-title">{facet.format(option)}</span>
                   </div>
                   <span class="item-count-badge">{counts[facet.counts].get(option) ?? 0}</span>
@@ -1103,6 +1111,8 @@
                       <div class="popover-item-left">
                         {@render mark(selected.includes(value))}
                         {#if group.key === 'audience'}<ActivityIcon {label} />
+                        {:else if group.key === 'activity'}
+                          <svelte:component this={value === 'none' ? CircleMinus : value === 'comments' ? MessageSquare : value === 'music' ? Music : Smile} size={16} aria-hidden="true" />
                         {:else if group.key === 'post'}<svelte:component this={value === 'main' ? Star : Plus} size={13} opacity={0.75}/>{/if}
                         <span class="popover-item-title">{label}</span>
                       </div>
@@ -1158,6 +1168,21 @@
     align-items: center;
     grid-area: search;
     min-width: 0;
+    height: 40px;
+    padding-right: 4px;
+    background: var(--bg-input);
+    border: 1px solid var(--border-medium);
+    border-radius: var(--radius-md);
+    transition: border-color 180ms ease;
+  }
+
+  .search-input-wrap:has(.search-input:focus) {
+    border-color: #8ac9ee99;
+  }
+
+  :global(html[data-focus-modality="keyboard"]) .search-input-wrap:has(.search-input:focus-visible:not(.autofilled)) {
+    outline: 2px solid var(--accent-yellow);
+    outline-offset: 2px;
   }
 
   .search-field { position:relative; display:flex; align-items:center; flex:1; min-width:0; }
@@ -1179,19 +1204,17 @@
   .search-input {
     min-width: 0;
     width: 100%;
-    height: 40px;
+    height: 38px;
     padding: 0 34px 0 34px;
-    background: var(--bg-input);
-    border: 1px solid var(--border-medium);
+    background: transparent;
+    border: none;
     border-radius: var(--radius-md);
     color: var(--text-main);
     font-size: var(--type-control);
-    transition: border-color 180ms ease, box-shadow 180ms ease;
   }
 
-  .search-input:focus {
-    border-color: #8ac9ee99;
-    box-shadow: 0 0 0 3px #8ac9ee16;
+  .search-input-wrap .search-field .search-input:focus {
+    outline: none;
   }
 
   .clear-search-btn {
@@ -1209,8 +1232,14 @@
     cursor: pointer;
   }
 
-  .visual-toggle { flex: 0 0 auto; white-space: nowrap; margin-left: 6px; }
-  .late-filter.active, .visual-toggle.active {
+  .search-input-wrap .visual-toggle {
+    height: 30px;
+    padding: 0 9px;
+    white-space: nowrap;
+    font-size: 12px;
+    border-radius: calc(var(--radius-md) - 4px);
+  }
+  .late-filter.active, .search-input-wrap .visual-toggle:is(:hover, [aria-expanded="true"]) {
     background: color-mix(in srgb, var(--accent-yellow) 13%, var(--bg-input));
     border-color: color-mix(in srgb, var(--accent-yellow) 45%, var(--border-medium));
     color: var(--accent-yellow);
@@ -1250,6 +1279,13 @@
   .filter-chip.active {
     font-weight: 700;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+  }
+
+  .search-input-wrap .visual-toggle.active {
+    background: var(--accent-yellow);
+    border-color: var(--accent-yellow);
+    color: #09090b;
+    box-shadow: none;
   }
 
   .filter-chip.chip-location.active {

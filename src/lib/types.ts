@@ -462,6 +462,7 @@ export interface ExplorerFilterState {
   activity?: { label: string; ids: string[] };
   searchQuery: string;
   selectedYear: number | number[] | 'all';
+  selectedRetakes?: number | number[] | 'all';
   selectedHour: number | number[] | 'all';
   selectedWeekday: number | number[] | 'all';
   selectedMonth: string | string[] | 'all'; // "YYYY-MM" or "all"

@@ -53,7 +53,7 @@ pub enum SearchProgress {
 
 #[derive(Serialize)]
 pub struct IndexSummary {
-    suggestions: Vec<String>,
+    suggestions: Vec<hybrid::SuggestionSeed>,
     indexed: usize,
     skipped: usize,
     canceled: bool,
@@ -350,13 +350,13 @@ pub async fn prepare_photo_search(
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = guard;
         (|| -> Result<IndexSummary> {
-            let db = hybrid::rebuild(&database, &memories)?;
+            hybrid::rebuild(&database, &memories)?;
             let mut summary = build_index(&dir, &cache, memories, &on_progress, &job, &index, gpu)?;
             if !summary.canceled {
                 let data = index
                     .read()
                     .map_err(|_| anyhow::anyhow!("Index unavailable"))?;
-                summary.suggestions = hybrid::suggestions(&db, &data, &dir)?;
+                summary.suggestions = hybrid::suggestions(&data, &dir)?;
             }
             Ok(summary)
         })()
@@ -703,16 +703,8 @@ fn rank_filtered(
     candidates: Option<&std::collections::HashSet<String>>,
     camera: Option<usize>,
 ) -> Vec<String> {
-    let min_score = match signal {
-        SearchSignal::Color(_) => 0.12,
-        SearchSignal::Text(_) => 0.20,
-    };
-    let mut best = min_score;
     let mut scores = Vec::new();
     for memory in &index.memories {
-        if candidates.is_some_and(|ids| !ids.contains(&memory.id)) {
-            continue;
-        }
         let views = match camera {
             Some(slot) => &memory.views[slot..=slot],
             None => &memory.views[..],
@@ -725,22 +717,77 @@ fn rank_filtered(
                 SearchSignal::Text(text) => photo_search::dot(&index.views[view], text),
             })
             .fold(f32::NEG_INFINITY, f32::max);
-        if score >= min_score {
-            best = best.max(score);
+        if score.is_finite() {
             scores.push((&memory.id, score));
         }
     }
-    if matches!(signal, SearchSignal::Text(_)) {
-        scores.retain(|(_, score)| *score >= best - 0.075);
-    }
+    // Calibrate against the whole camera selection. A date or place filter
+    // must not promote a weak match just because stronger photos are hidden.
+    let cutoff = match signal {
+        SearchSignal::Color(_) => 0.12,
+        SearchSignal::Text(_) => visual_cutoff(&scores),
+    };
+    scores.retain(|(id, score)| {
+        *score >= cutoff && candidates.is_none_or(|ids| ids.contains(*id))
+    });
     // Stable sorting preserves archive order for equally strong matches.
     scores.sort_by(|a, b| b.1.total_cmp(&a.1));
     scores.into_iter().map(|(id, _)| id.clone()).collect()
 }
 
+fn visual_cutoff(scores: &[(&String, f32)]) -> f32 {
+    // CLIP cosines are not probabilities. Even unrelated photos can cluster
+    // above 0.20. Require a strong absolute score close to the best match.
+    let best = scores.iter().map(|s| s.1).fold(0.0, f32::max);
+    // Small collections have fewer chances for a high-scoring example.
+    // Keep a tight window around the leader without requiring a large-library peak.
+    if scores.len() < 100 {
+        return 0.22_f32.max(best - 0.020);
+    }
+    let minimum = 0.245_f32.max(best - 0.030);
+    // Reject the background for high-baseline phrases. Bound this adjustment
+    // so a common subject (e.g. screens) can still return multiple matches.
+    let n = scores.len() as f32;
+    let mean = scores.iter().map(|s| s.1).sum::<f32>() / n;
+    let variance = scores.iter().map(|s| (s.1 - mean).powi(2)).sum::<f32>() / n;
+    minimum.max((mean + 3.0 * variance.sqrt()).min(0.270))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn visual_search_rejects_the_background_even_with_a_narrow_filter() {
+        let mut index = ArchiveIndex::default();
+        let mut query = [0.; photo_search::DIMENSIONS];
+        query[0] = 1.;
+        for i in 0..200 {
+            let mut view = query;
+            view[0] = match i {
+                0 => 0.290,
+                1 => 0.282,
+                2 => 0.261,
+                _ if i % 2 == 0 => 0.230,
+                _ => 0.255,
+            };
+            index.views.push(view);
+            index.memories.push(IndexedMemory {
+                id: i.to_string(),
+                views: [Some(i), None],
+            });
+        }
+        let signal = SearchSignal::Text(Box::new(query));
+        assert_eq!(rank(&index, &signal), ["0", "1"]);
+        let subset = ["2".to_owned()].into_iter().collect();
+        assert!(rank_filtered(&index, &signal, Some(&subset), None).is_empty());
+        index.memories.truncate(3);
+        index.views[2][0] = 0.255;
+        assert_eq!(rank(&index, &signal), ["0", "1"]);
+        index.memories.drain(..2);
+        index.views[2][0] = 0.210;
+        assert!(rank(&index, &signal).is_empty());
+    }
 
     #[test]
     fn camera_excludes_the_other_view_and_missing_photos() {
@@ -756,6 +803,12 @@ mod tests {
         assert_eq!(rank(&index, &signal), ["a"]);
         assert!(rank_filtered(&index, &signal, None, Some(0)).is_empty());
         assert_eq!(rank_filtered(&index, &signal, None, Some(1)), ["a"]);
+        let mut blue = Palette::default();
+        blue[photo_search::color_query("blue").unwrap()] = 1.;
+        index.palettes = vec![blue, Palette::default()];
+        let color = SearchSignal::Color(photo_search::color_query("blue").unwrap());
+        assert_eq!(rank_filtered(&index, &color, None, Some(1)), ["a"]);
+        assert!(rank_filtered(&index, &color, None, Some(0)).is_empty());
         index.memories[0].views[1] = None;
         assert!(rank_filtered(&index, &signal, None, Some(1)).is_empty());
     }

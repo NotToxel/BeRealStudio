@@ -70,3 +70,27 @@ test('camera phrases combine with scenes, dates and places', () => {
       .toEqual({ phrase: 'dogs', camera: 'primary', year: 2025 });
   }
 });
+
+test('AI search combines natural weekdays and hours with camera and scene filters', () => {
+  expect(parseMemoryQuery('City lights on Fridays at 21:00 on back camera', archive)).toMatchObject({
+    phrase: 'city lights', weekday: 5, hour: 21, camera: 'primary',
+  });
+  expect(parseMemoryQuery('Coffee on Sunday at 00:00', archive)).toMatchObject({
+    phrase: 'coffee', weekday: 0, hour: 0,
+  });
+});
+test('retake searches combine with scenes and exclude unknown counts even for zero', () => {
+  const results = (text: string) => {
+    const query = parseMemoryQuery(text, archive);
+    expect(query.phrase).toBe('dogs');
+    return [null, 0, 1, 2, 3].filter(retakeCounter =>
+      matchesMemoryQuery({ ...memory('London', 2024, 7), retakeCounter }, query));
+  };
+  expect(results('dogs with no retakes')).toEqual([0]);
+  expect(results('dogs with 1 retake')).toEqual([1]);
+  expect(results('dogs with at least two retakes in London')).toEqual([2, 3]);
+  expect(results('dogs with fewer than 2 retakes')).toEqual([0, 1]);
+  expect(results('dogs after 2+ retakes')).toEqual([2, 3]);
+  expect(results('dogs retakes:3')).toEqual([3]);
+  expect(results('dogs with retakes')).toEqual([1, 2, 3]);
+});
