@@ -170,6 +170,10 @@ npm install
 npm run tauri dev
 ```
 
+To enable Developer tools in Settings, start a fresh development session with
+`bun run tauri dev -- -- --developer`. Normal launches hide the inspector even
+if you enabled it in a previous session.
+
 ---
 
 ## 📦 Building & Packaging
@@ -185,9 +189,9 @@ npm run tauri build
 ```
 
 ### Build Artifact Locations:
-- **Windows:** `src-tauri/target/release/bundle/nsis/BeReal Studio_2.23.0_x64-setup.exe` or `src-tauri/target/release/bereal-studio.exe`
-- **macOS Universal:** Build with `bun run tauri build --target universal-apple-darwin`. The outputs are `src-tauri/target/universal-apple-darwin/release/bundle/dmg/BeReal Studio_2.23.0_universal.dmg` and `src-tauri/target/universal-apple-darwin/release/bundle/macos/BeReal Studio.app`.
-- **Linux:** `src-tauri/target/release/bundle/deb/BeReal Studio_2.23.0_amd64.deb` or `appimage/BeReal Studio_2.23.0_amd64.AppImage`
+- **Windows:** `src-tauri/target/release/bundle/nsis/BeReal Studio_2.23.1_x64-setup.exe` or `src-tauri/target/release/bereal-studio.exe`
+- **macOS Universal:** Build with `bun run tauri build --target universal-apple-darwin`. The outputs are `src-tauri/target/universal-apple-darwin/release/bundle/dmg/BeReal Studio_2.23.1_universal.dmg` and `src-tauri/target/universal-apple-darwin/release/bundle/macos/BeReal Studio.app`.
+- **Linux:** `src-tauri/target/release/bundle/deb/BeReal Studio_2.23.1_amd64.deb` or `appimage/BeReal Studio_2.23.1_amd64.AppImage`
 
 ---
 

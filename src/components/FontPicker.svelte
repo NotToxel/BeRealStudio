@@ -52,7 +52,7 @@
     }
     panel.showPopover();
     position();
-    panel.querySelector('input')?.focus({ preventScroll: true });
+    if (document.documentElement.dataset.focusModality === 'keyboard') panel.querySelector('input')?.focus({ preventScroll: true });
     window.addEventListener('scroll', position, true);
     window.addEventListener('resize', position);
     return { destroy() {
@@ -191,7 +191,7 @@
       <div class="menu-search-box">
         <Search size={13} class="text-muted" />
         <input
-          type="text"
+          type="search"
           class="menu-search-input"
           placeholder="Search fonts…"
           aria-label="Search fonts"

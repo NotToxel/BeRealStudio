@@ -13,7 +13,17 @@ use tauri::Manager;
 pub fn run() {
     env_logger::init();
 
-    let startup = tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    if cfg!(debug_assertions) && std::env::args_os().skip(1).any(|arg| arg == "--developer") {
+        builder = builder.plugin(
+            tauri::plugin::Builder::<_>::new("studio-developer")
+                .js_init_script(
+                    "Object.defineProperty(window, '__STUDIO_DEVELOPER__', { value: true });",
+                )
+                .build(),
+        );
+    }
+    let startup = builder
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.unminimize();

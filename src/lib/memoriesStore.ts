@@ -1,5 +1,6 @@
 import { mainPost, resolveMemoryDays } from './memoryDays';
 import { savedAvatarDirectory } from './avatars';
+import { isDev } from './developer';
 import { DEFAULT_IMAGE_QUALITY } from './exportDefaults';
 import { clearExportLayouts, exportLayout } from './viewerLayout';
 import { countryLabel } from './countryFlags';
@@ -159,9 +160,9 @@ function loadDebugBadgesSetting(): boolean {
   return false;
 }
 
-export const showMemoryDebugBadges = writable<boolean>(loadDebugBadgesSetting());
+export const showMemoryDebugBadges = writable<boolean>(isDev && loadDebugBadgesSetting());
 
-if (typeof window !== 'undefined') {
+if (isDev) {
   showMemoryDebugBadges.subscribe((val) => {
     try {
       localStorage.setItem('bereal_show_debug_badges', String(val));

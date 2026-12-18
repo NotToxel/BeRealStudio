@@ -1179,7 +1179,7 @@
         </div>
 
         <p class="text-secondary text-desc">
-          Feature flags and advanced metadata inspection tools for troubleshooting and dataset analysis. (Only visible in development environment).
+          Inspect memory metadata and timing for troubleshooting.
         </p>
 
         <div class="settings-grid-2col">

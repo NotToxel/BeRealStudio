@@ -1208,7 +1208,16 @@
   .activity .custom-picker-trigger:is(:hover,.active) { border-color:#9adaff; box-shadow:0 0 0 2px #9adaff20; }
   .activity .presets { flex-wrap:wrap; }
   .activity .preset-btn.active { background:#9adaff; color:#102130; border-color:#9adaff; }
-  .activity-months { display:grid; grid-template-columns:repeat(auto-fit,minmax(142px,1fr)); gap:6px; max-height:145px; overflow:auto; padding:4px; scrollbar-color:#7896aa transparent; }
+  .activity-months {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    gap: 6px;
+    max-height: max(96px, calc(100dvh - 420px));
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: 4px;
+    scrollbar-color: #7896aa transparent;
+  }
   .activity-months button { font:500 12px var(--font-ui); background:var(--bg-input); color:var(--text-secondary); border:1px solid var(--border-medium); border-radius:8px; padding:10px; display:flex; align-items:center; justify-content:space-between; gap:6px; cursor:pointer; }
   .activity-months b { color:#a1dfff; }
   .activity-months button:hover, .activity-months .active { border-color:#8ed7ff; background:#80ccee20; color:white; }

@@ -160,7 +160,7 @@ pre, code, kbd, samp {
 }
 
 html[data-focus-modality="keyboard"] :focus-visible,
-html :is(input:not([type="checkbox"], [type="radio"], [type="button"], [type="submit"]), textarea, [contenteditable="true"], [role="slider"]):focus {
+html :is(input:not([type="search"], [type="checkbox"], [type="radio"], [type="button"], [type="submit"]), textarea, [contenteditable="true"], [role="slider"]):focus {
   outline: 2px solid var(--accent-yellow);
   outline-offset: 2px;
 }

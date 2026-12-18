@@ -42,7 +42,7 @@
     }
     panel.showPopover();
     position();
-    panel.querySelector('input')?.focus({ preventScroll:true });
+    if (document.documentElement.dataset.focusModality === 'keyboard') panel.querySelector('input')?.focus({ preventScroll:true });
     list?.addEventListener('scroll', position);
     window.addEventListener('resize', position);
     return { destroy() {
@@ -52,7 +52,6 @@
   }
   let searchQuery = '';
   let containerRef: HTMLElement | null = null;
-  let searchInputEl: HTMLInputElement | null = null;
   let inlinePopover: HTMLDivElement;
 
   $: selectedTz = timezones.find((t) => t.value === value) || (timezones.length > 0 ? timezones[0] : null);
@@ -122,9 +121,6 @@
       await tick();
       if (variant === 'embedded') {
         inlinePopover?.scrollIntoView({ block: 'nearest' });
-        searchInputEl?.focus({ preventScroll: true });
-      } else {
-        searchInputEl?.focus();
       }
     }
   }
@@ -209,8 +205,7 @@
             <div class="tz-popover-search">
               <Search size={14} class="search-icon" />
               <input
-                bind:this={searchInputEl}
-                type="text"
+                type="search"
                 class="tz-search-field tabular-nums"
                 placeholder="Search city, region or UTC..."
                 bind:value={searchQuery}
@@ -331,8 +326,7 @@
         <div class="tz-popover-search">
           <Search size={14} class="search-icon" />
           <input
-            bind:this={searchInputEl}
-            type="text"
+            type="search"
             class="tz-search-field tabular-nums"
             placeholder="Search city or timezone..."
             bind:value={searchQuery}

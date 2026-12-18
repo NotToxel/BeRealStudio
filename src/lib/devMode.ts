@@ -14,7 +14,7 @@ import {
 import { explorerData, calendarCurrentMonth, memoriesLoadError, isLoadingMemories } from './memoriesStore';
 import type { ArchiveInfo, MonthCount, ActiveJob, ActivityRecord, ExplorerMemory } from './types';
 
-export const isDev = import.meta.env.DEV;
+export { isDev } from './developer';
 export const demoRecapInputFolder = 'C:\\Users\\Developer\\Downloads\\BeReal_Photos\\combined';
 
 export function isDemoExplicitlyRequested(): boolean {

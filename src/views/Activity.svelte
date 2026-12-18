@@ -155,27 +155,24 @@
 >
   <!-- Top Bar -->
   <div class="top-nav">
-    <button type="button" class="back-home btn btn-secondary btn-sm" on:click={() => currentView.set('home')}>
-      <ArrowLeft size={14} />
-      <span>Back to Home</span>
-    </button>
-    <div class="header-titles">
-      <h1 class="title-md font-bold">Activity history</h1>
-      <span class="metadata-chip count">
-        {$activityHistory.length} {$activityHistory.length === 1 ? 'entry' : 'entries'}
-      </span>
-    </div>
-    {#if $activityHistory.length > 0}
-      <button
-        type="button"
-        class="clear-history btn btn-sm"
-        on:click={() => (showClearConfirm = true)}
-        title="Clear all activity history"
-      >
-        <Trash2 size={13} />
-        <span>Clear history</span>
+    <h1 class="title-md font-bold">Activity history</h1>
+    <div class="history-actions">
+      <button type="button" class="back-home btn btn-secondary btn-sm" on:click={() => currentView.set('home')}>
+        <ArrowLeft size={14} />
+        <span>Back to Home</span>
       </button>
-    {/if}
+      {#if $activityHistory.length > 0}
+        <button
+          type="button"
+          class="clear-history btn btn-sm"
+          on:click={() => (showClearConfirm = true)}
+          title="Clear all activity history"
+        >
+          <Trash2 size={13} />
+          <span>Clear history</span>
+        </button>
+      {/if}
+    </div>
   </div>
 
   {#if cancellationError}
@@ -253,7 +250,6 @@
                     <span>&bull;</span>
                     <span class="tabular-nums">{job.current} / {job.total} items</span>
                     {#if job.currentFile}
-                      <span>&bull;</span>
                       <span class="job-current-file tabular-nums text-secondary" title={job.currentFile}>
                         {job.currentFile}
                       </span>
@@ -479,6 +475,7 @@
 
       {/if}
       {#each $activityHistory as item (item.id)}
+        {@const format = item.type === 'memory-export' && item.details && /^[A-Z0-9]{2,6}$/.test(item.details) ? item.details : ''}
         <div class="activity-card card">
           <div class="activity-head">
             <div class="type-group">
@@ -506,6 +503,7 @@
                       <Calendar size={11} /> {item.dateRange}
                     </span>
                   {/if}
+                  {#if format}<span class="metadata-chip">{format}</span>{/if}
                 </div>
                 <div class="time-row">
                   <Clock size={11} class="text-muted" />
@@ -530,14 +528,14 @@
 
           <ActivityJobDetails activity={item} />
 
-          {#if item.details}
-            <div class="activity-details tabular-nums text-xs text-secondary">
+          {#if item.details && !format}
+            <div class="activity-details tabular-nums text-secondary">
               {item.details}
             </div>
           {/if}
 
           {#if item.warnings?.length}
-            <ul class="activity-details activity-warnings text-xs text-secondary">
+            <ul class="activity-details activity-warnings text-secondary">
               {#each item.warnings as warning}
                 <li>{warning}</li>
               {/each}
@@ -612,46 +610,33 @@
     width: 100%;
     display: flex;
     flex-direction: column;
-    max-width: 960px;
+    max-width: 1160px;
     margin-inline: auto;
     gap: 24px;
     padding-bottom: 40px;
   }
 
-  .header-titles h1 {
-    font-size: var(--type-page);
+  .top-nav h1 {
+    font-size: clamp(30px, 3vw, 40px);
     line-height: 1.1;
     letter-spacing: -0.04em;
   }
   .section-header h2 { font-size: var(--type-section); }
 
-  .top-nav {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+  .top-nav, .history-actions {
+    display: flex;
     align-items: center;
-    gap: 12px;
+    flex-wrap: wrap;
+    gap: 10px;
   }
 
-  .back-home {
-    grid-column: 1 / -1;
-    justify-self: start;
-    border: 1px solid var(--border-medium);
-  }
+  .top-nav { justify-content: space-between; gap: 16px; }
 
   .clear-history:hover { background: rgba(244,63,94,.17); border-color: rgba(244,63,94,.38); }
   .clear-history {
     color: #f7abb6;
     border: 1px solid rgba(244,63,94,.23);
     background: rgba(244,63,94,.09);
-    grid-column: 2;
-    grid-row: 2;
-  }
-
-  .header-titles {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 10px;
   }
 
   .activity-content { grid-template-columns: minmax(0, 1fr); }
@@ -718,18 +703,19 @@
     min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 16px;
     background: #111116;
     border: 1px solid var(--border-subtle);
-    padding: 16px 20px;
+    padding: 20px 24px;
+    container-type: inline-size;
     border-radius: var(--radius-md);
   }
 
   .activity-head {
     display: flex;
     justify-content: space-between;
-    align-items: flex-start;
-    gap: 10px;
+    align-items: center;
+    gap: 16px;
   }
 
   .type-group, .type-titles { min-width: 0; flex: 1; }
@@ -764,24 +750,29 @@
   .type-titles {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 6px;
   }
 
   .activity-title {
     min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-    font-size: var(--type-control);
+    font-size: 16px;
+    line-height: 1.4;
   }
 
   .time-row {
     flex-wrap: wrap;
     display: flex;
     align-items: center;
-    gap: 5px;
-    font-size: var(--type-caption);
+    gap: 6px;
   }
 
-  .rel-time {
-    font-size: var(--type-caption);
+  .time-row, .type-titles .metadata-chip { font-size: var(--type-support); }
+  .activity-card, .job-title { font-family: var(--font-ui); }
+
+  @container (max-width: 540px) {
+    .activity-head { flex-wrap: wrap; gap: 12px; }
+    .type-group { flex-basis: 100%; }
+    .activity-head .head-right { flex: 1; justify-content: space-between; }
   }
 
   .head-right {
@@ -809,12 +800,8 @@
   }
 
   .activity-details {
-    padding: 4px 8px;
-    background: #0c0c10;
-    border-radius: var(--radius-sm);
-    border: 1px solid rgba(255, 255, 255, 0.03);
-    width: fit-content;
-    max-width: 100%;
+    font-size: var(--type-control);
+    line-height: 1.55;
     overflow-wrap: anywhere;
   }
 
@@ -827,18 +814,18 @@
   .paths-box {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 8px;
     background: #0c0c10;
     border: 1px solid var(--border-subtle);
-    padding: 8px 12px;
+    padding: 12px 16px;
     border-radius: var(--radius-sm);
   }
 
   .path-row {
     display: flex;
     align-items: baseline;
-    gap: 8px;
-    font-size: var(--type-support);
+    gap: 12px;
+    font-size: var(--type-control);
   }
 
   .path-label {
@@ -961,7 +948,7 @@
     background: #14141c;
     border: 1px solid rgba(255, 255, 255, 0.1);
     border-radius: var(--radius-lg);
-    padding: 16px 20px;
+    padding: 20px 24px;
     display: flex;
     flex-direction: column;
     gap: 14px;
@@ -990,7 +977,7 @@
 
   .job-info-left {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: 12px;
     min-width: 0;
   }
@@ -1008,7 +995,7 @@
   .job-titles {
     display: flex;
     flex-direction: column;
-    gap: 3px;
+    gap: 8px;
     min-width: 0;
   }
 
@@ -1020,10 +1007,11 @@
   }
 
   .job-title {
-    font-size: 14.5px;
+    font-size: 16px;
   }
 
   .job-meta-row {
+    font-size: var(--type-support);
     display: flex;
     align-items: center;
     gap: 6px;
@@ -1031,7 +1019,8 @@
   }
 
   .job-current-file {
-    max-width: 260px;
+    flex-basis: 100%;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
