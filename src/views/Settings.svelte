@@ -497,6 +497,14 @@
               </div>
             </label>
 
+            <label class="format-choice-card" class:selected={$memoryHeaderSettings.locationFormat === 'country_only'}>
+              <input type="radio" name="locFormat" value="country_only" bind:group={$memoryHeaderSettings.locationFormat} />
+              <div class="choice-text">
+                <span class="choice-title">Country only</span>
+                <span class="choice-sample">United Kingdom</span>
+              </div>
+            </label>
+
             <label class="format-choice-card" class:selected={$memoryHeaderSettings.locationFormat === 'custom'}>
               <input type="radio" name="locFormat" value="custom" bind:group={$memoryHeaderSettings.locationFormat} />
               <div class="choice-text">
@@ -606,6 +614,17 @@
       <section class="memory-indicators" aria-labelledby="memory-details-title">
         <h3 class="title-sm" id="memory-details-title">Memory details</h3>
         <div class="settings-grid-2col">
+          <div class="setting-item-box">
+            <Toggle label="BeReal feed style" description="Use larger captions and header text in the feed"
+              icon={Images} accentColor="cyan" bind:checked={$memoryHeaderSettings.beRealFeedStyle} />
+          </div>
+          <div class="setting-item-box">
+            <Toggle label="Comment icon on photo" description="Show a white comment count over feed photos"
+              icon={MessageSquare} accentColor="cyan" disabled={!$memoryHeaderSettings.showInteractions}
+              bind:checked={$memoryHeaderSettings.showFeedCommentIcon} />
+          </div>
+        </div>
+        <div class="settings-grid-2col">
           <div class="setting-item-box indicator-group">
             <h4>Activity and retakes</h4>
             <Toggle label="Interactions" description="Reactions and comments on memory cards"
@@ -616,7 +635,9 @@
               icon={Calendar} accentColor="cyan" bind:checked={$memoryHeaderSettings.showRetakesInCalendar} />
           </div>
           <div class="setting-item-box indicator-group">
-            <h4>Late posts</h4>
+            <h4>Dates and late posts</h4>
+            <Toggle label="Weekdays in date details" description="Include the day of the week in timestamp tooltips and calendar previews on hover"
+              icon={Calendar} accentColor="cyan" bind:checked={$memoryHeaderSettings.showWeekdays} />
             <Toggle label="Late time in the header" description="Next to the capture time"
               icon={Clock} accentColor="yellow" bind:checked={$memoryHeaderSettings.showLateAddition} />
             <Toggle label="Late badges in the grid" description="On individual memory cards"

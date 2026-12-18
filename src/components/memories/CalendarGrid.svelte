@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { mainPost } from '../../lib/memoryDays';
   import NavigationState from '$components/NavigationState.svelte';
   import { DropdownMenu } from 'bits-ui';
   import {
@@ -16,6 +17,8 @@
     resetFilters,
     showMemoryDebugBadges,
     memoryHeaderSettings,
+    memoryWeekday,
+    formatMemoryCaptureTime,
     formatMemoryLocation,
     isLateBeReal,
     selectedMemoryIds,
@@ -191,6 +194,7 @@
     const left = bounds.left + calendarContainerEl.clientLeft + 6;
     const right = left + calendarContainerEl.clientWidth - 12;
     const gap = 8;
+    card.style.maxWidth = Math.max(0, right - left) + 'px';
     card.style.maxHeight = Math.max(0, bottom - top) + 'px';
     const { offsetWidth: width, offsetHeight: height } = card;
     const above = tile.top - top >= height + gap;
@@ -679,12 +683,13 @@
         {@const dateStr = `${currentYear}-${String(currentMonthNum).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`}
         {@const dayPosts = $memoriesByDate.get(dateStr) || []}
         {@const rawPosts = $visualQuery ? dayPosts : $rawMemoriesByDate.get(dateStr) || []}
-        {@const hasRawPost = rawPosts.length > 0}
+        {@const primaryPost = rawPosts.length ? mainPost($rawMemoriesByDate.get(dateStr) || []) : undefined}
+        {@const hasRawPost = !!primaryPost}
+        {@const openPost = dayPosts.find(p => p.id === primaryPost?.id) ?? dayPosts[0] ?? primaryPost}
         {@const hasMatchingPost = dayPosts.length > 0}
         {@const isFilteredOut = isFiltering && hasRawPost && !hasMatchingPost}
         {@const isFilterMatch = isFiltering && hasMatchingPost}
         {@const isFocusedMatch = focusedMatchingDate === dateStr}
-        {@const primaryPost = hasMatchingPost ? dayPosts[0] : (hasRawPost ? rawPosts[0] : null)}
         {@const isLate = primaryPost ? isLateBeReal(primaryPost) : false}
         {@const hasSelectedPost = rawPosts.some(post => $selectedMemoryIds.has(post.id))}
         {@const targetPosts = !isFiltering ? rawPosts
@@ -722,13 +727,14 @@
             }
           }}
           on:blur={() => (lateTooltip = null)}
-          on:click={(e) => hasRawPost && primaryPost && handleDayCardClick(primaryPost, targetPosts, dateStr, e)}
+          on:click={(e) => hasRawPost && openPost && handleDayCardClick(openPost, targetPosts, dateStr, e)}
           on:contextmenu={(e) => hasRawPost && primaryPost && openContextMenu(e, primaryPost)}
-          on:keydown={(e) => hasRawPost && primaryPost && (e.key === 'Enter' || e.key === ' ') && handleDayCardClick(primaryPost, targetPosts, dateStr, e)}
+          on:keydown={(e) => hasRawPost && primaryPost && (e.key === 'Enter' || e.key === ' ') && handleDayCardClick(dayPosts.find(p => p.id === primaryPost.id) ?? dayPosts[0] ?? primaryPost, targetPosts, dateStr, e)}
           aria-current={showDayPreview && previewDate === dateStr ? 'date' : undefined}
           aria-label={hasRawPost && primaryPost ? `BeReal from ${primaryPost.dateFormatted}${isLate ? ', posted late' : ''}` : `Day ${dayNum}`}
         >
           {#if hasRawPost && primaryPost}
+            {@const place = formatMemoryLocation(primaryPost, $memoryHeaderSettings)}
             <div class="active-day-card">
               <!-- Subtle Day Select Checkbox Button -->
               <button
@@ -813,7 +819,10 @@
               <!-- Rich Day Hover Popover (Visible on hover/focus) -->
               <div class="calendar-day-hover-card">
                 <div class="cal-hover-top">
-                  <span class="cal-hover-date-val">{primaryPost.dateFormatted}</span>
+                  <span class="cal-hover-date-val">
+                    {#if $memoryHeaderSettings.showWeekdays}<small>{memoryWeekday(primaryPost)}</small>{/if}
+                    {primaryPost.dateFormatted}
+                  </span>
                   <div class="cal-hover-time-tag">
                     <Clock size={10} class="text-sky-400" />
                     <span>{primaryPost.timeFormatted || 'Unknown time'}</span>
@@ -821,33 +830,27 @@
                 </div>
 
                 <div class="cal-hover-details">
-                  {#if isLate}
-                    <div class="cal-hover-status-pill">{primaryPost.lateExact || primaryPost.lateDuration || 'Late'}</div>
-                  {/if}
-
-                  {#if $memoryHeaderSettings.showRetakesInCalendar && (primaryPost.retakeCounter ?? 0) > 0}
-                    <div class="retake-chip"><RotateCcw size={13}/> {primaryPost.retakeCounter} {primaryPost.retakeCounter === 1 ? 'retake' : 'retakes'}</div>
+                  {#if primaryPost.caption?.trim()}
+                    <p class="cal-hover-caption-text">{primaryPost.caption}</p>
                   {/if}
                   {#if primaryPost.location && $memoryHeaderSettings.showLocation}
                     <button class="cal-hover-loc-row map-link" title="Show on map"
                       on:click|stopPropagation={() => showMemoryOnMap(primaryPost)}>
-                      <MapPin size={12}/><span class="cal-hover-loc-text">{primaryPost.city || primaryPost.locationName || 'Show on map'}</span>
+                      <MapPin size={13}/><span class="cal-hover-loc-text">{place || 'Show on map'}</span>
                     </button>
-                  {:else if $memoryHeaderSettings.showLocation && (primaryPost.city || primaryPost.locationName)}
+                  {:else if place}
                     <div class="cal-hover-loc-row">
-                      <MapPin size={10} class="text-rose-400 flex-shrink-0" />
-                      <span class="cal-hover-loc-text">{primaryPost.city || primaryPost.locationName}</span>
-                    </div>
-                  {:else if $memoryHeaderSettings.showLocation}
-                    <div class="cal-hover-loc-row no-loc">
-                      <MapPin size={10} class="text-muted opacity-40 flex-shrink-0" />
-                      <span class="cal-hover-loc-text text-muted">No GPS coordinates</span>
+                      <MapPin size={13}/><span class="cal-hover-loc-text">{place}</span>
                     </div>
                   {/if}
-
-                  {#if primaryPost.caption}
-                    <div class="cal-hover-caption-row">
-                      <span class="cal-hover-caption-text">{primaryPost.caption}</span>
+                  {#if isLate || ($memoryHeaderSettings.showRetakesInCalendar && (primaryPost.retakeCounter ?? 0) > 0)}
+                    <div class="cal-hover-badges">
+                      {#if isLate}
+                        <div class="cal-hover-status-pill">{primaryPost.lateExact || primaryPost.lateDuration || 'Late'}</div>
+                      {/if}
+                      {#if $memoryHeaderSettings.showRetakesInCalendar && (primaryPost.retakeCounter ?? 0) > 0}
+                        <div class="retake-chip"><RotateCcw size={13}/> {primaryPost.retakeCounter} {primaryPost.retakeCounter === 1 ? 'retake' : 'retakes'}</div>
+                      {/if}
                     </div>
                   {/if}
 
@@ -892,13 +895,14 @@
   <aside class="day-preview" aria-label="Selected day" on:scroll={() => (lateTooltip = null)}>
     {#if previewMemory}
       <header class="day-preview-header">
-        <h2>{previewMemory.dateFormatted}</h2>
+        <h2 title={formatMemoryCaptureTime(previewMemory, $memoryHeaderSettings.showWeekdays)}>{previewMemory.dateFormatted}</h2>
         {#if previewPosts.length > 1}
           <div class="day-preview-picker" role="group" aria-label="Memories on this day" style:--preview-columns={previewColumns}>
             {#each previewPosts as memory, index (memory.id)}
               <button
                 type="button"
                 aria-pressed={memory.id === previewMemory.id}
+                title={formatMemoryCaptureTime(memory, $memoryHeaderSettings.showWeekdays)}
                 aria-label={`Memory ${index + 1} of ${previewPosts.length}, ${memory.timeFormatted}`}
                 on:click={() => (selectedPreviewId = memory.id)}
               >
@@ -910,7 +914,7 @@
             {/each}
           </div>
         {:else}
-          <p class="day-preview-time memory-tag"><Clock size={13} aria-hidden="true" /> {previewMemory.timeFormatted}</p>
+          <p class="day-preview-time memory-tag" title={formatMemoryCaptureTime(previewMemory, $memoryHeaderSettings.showWeekdays)}><Clock size={13} aria-hidden="true" /> {previewMemory.timeFormatted}</p>
         {/if}
       </header>
       <div class="day-preview-action">
@@ -941,7 +945,7 @@
             </button>
           {/if}
         </div>
-        {#if previewMemory.caption}
+        {#if previewMemory.caption?.trim()}
           <p class="day-preview-caption">{previewMemory.caption}</p>
         {/if}
         <ul class="day-preview-facts" aria-label="Memory details">
@@ -971,7 +975,7 @@
               <span class="excerpt">
                 <SocialAvatar user={comment.username} size={30}
                   own={comment.username === ($explorerData?.userName || $libraryOwner) ? $explorerData?.profilePictureDataUrl : undefined}/>
-                <span><strong>{comment.username}</strong> <time datetime={comment.postedAt}>{stamp(comment.postedAt, previewMemory)}</time>
+                <span><strong>{comment.username}</strong> <time datetime={comment.postedAt} title={stamp(comment.postedAt, previewMemory, $memoryHeaderSettings.showWeekdays)}>{stamp(comment.postedAt, previewMemory)}</time>
                   <span class="message">{comment.text}</span>
                 </span>
               </span>
@@ -1090,7 +1094,8 @@
   .day-preview-body {
     flex: none;
   }
-  .day-preview-image { position: relative; width: 310px; margin-inline: auto; border-radius: 12px; }
+  .day-preview-image { position: relative; width: 100%; border-radius: 12px; }
+  .day-preview-image:not(.can-advance) :global(.stack.compact) { bottom: 10px; }
   .day-preview-image :global(.bereal-frame-container) { border-radius: inherit; box-shadow: none; animation: studio-enter var(--transition-normal); }
   .day-preview-image.can-advance :global(.large-canvas-wrap) { cursor: pointer; }
   .day-preview-image :global(.inset-hit:hover),
@@ -1124,10 +1129,12 @@
     color: #161821;
   }
   .day-preview .day-preview-caption {
-    margin-top: 12px;
-    padding-inline: 10px;
-    border-inline-start: 1px solid var(--border-medium);
-    font-size: 14px;
+    margin: 10px 0 0;
+    color: var(--text-main);
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.45;
+    text-wrap: pretty;
     white-space: pre-wrap;
   }
   .day-preview-action { flex: none; }
@@ -1710,18 +1717,18 @@
     position: absolute;
     top: 0;
     left: 0;
-    background: rgba(12, 12, 18, 0.96);
+    background: var(--bg-card);
     backdrop-filter: blur(16px);
     -webkit-backdrop-filter: blur(16px);
     border: 1px solid rgba(255, 255, 255, 0.16);
     border-radius: 12px;
-    padding: 8px 12px;
+    padding: 12px;
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    width: 210px;
+    gap: 8px;
+    width: 252px;
     visibility: hidden;
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.9), 0 0 16px rgba(0, 0, 0, 0.5);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
     opacity: 0;
     pointer-events: none;
     z-index: 60;
@@ -1765,11 +1772,13 @@
   }
 
   .cal-hover-date-val {
-    font-size: 11px;
+    text-align: left;
+    font-size: 13px;
     font-weight: 700;
     color: #ffffff;
     white-space: nowrap;
   }
+  .cal-hover-date-val small { display: block; font-size: 11px; font-weight: 500; color: var(--text-secondary); }
 
   .cal-hover-time-tag {
     display: flex;
@@ -1785,8 +1794,10 @@
     overflow: auto;
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 8px;
   }
+  .cal-hover-details:empty { display: none; }
+  .cal-hover-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 
   .cal-hover-details > * { flex: none; }
   .cal-hover-status-pill {
@@ -1803,8 +1814,7 @@
     border: 1px solid rgba(239, 68, 68, 0.3);
   }
 
-  .cal-hover-loc-row,
-  .cal-hover-caption-row {
+  .cal-hover-loc-row {
     display: flex;
     align-items: flex-start;
     gap: 5px;
@@ -1812,20 +1822,23 @@
     line-height: 1.3;
   }
 
+  .cal-hover-loc-row :global(svg) { flex: none; }
   .cal-hover-loc-text {
-    color: #f4f4f5;
+    overflow-wrap: anywhere;
     font-weight: 500;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   .cal-hover-caption-text {
-    color: #e4e4e7;
+    color: var(--text-main);
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.4;
+    font-weight: 600;
+    text-align: left;
     overflow-wrap: anywhere;
     display: -webkit-box;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
     -webkit-box-orient: vertical;
     overflow: hidden;
   }

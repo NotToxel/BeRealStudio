@@ -47,6 +47,7 @@
   import { isDemoExplicitlyRequested, loadDemoExplorer } from '$lib/devMode';
   import { activePhotoArchive, orientationReviewOpen, orientationEditor } from '$lib/photoEdits';
   import Scan from 'lucide-svelte/icons/scan';
+  import ListChecks from 'lucide-svelte/icons/list-checks';
   import Clock from 'lucide-svelte/icons/clock';
   import { inferHomeTimezone, suggestTravelTimezones } from '$lib/memoryTimezones';
   import { getSystemTimezone } from '$lib/timezones';
@@ -383,7 +384,7 @@
           <div class="archive-menu-container">
             <button type="button" class="btn btn-secondary btn-sm review-trigger" class:is-active={isReviewMenuOpen}
               aria-expanded={isReviewMenuOpen} on:click={() => { closeArchiveMenu(); isReviewMenuOpen = !isReviewMenuOpen; }}>
-              <Scan size={14}/>Review
+              <ListChecks size={15}/>Review
               {#if travelSuggestions.length}<span class="review-count">{travelSuggestions.length}</span>{/if}
               <ChevronDown size={11} class="chevron-icon {isReviewMenuOpen ? 'rotate-180' : ''}" />
             </button>

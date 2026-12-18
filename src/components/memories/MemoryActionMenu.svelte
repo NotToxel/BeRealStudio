@@ -5,7 +5,7 @@
   import RotateCw from "lucide-svelte/icons/rotate-cw";
   import { fade } from 'svelte/transition';
   import type { ExplorerMemory } from '$lib/types';
-  import { isMemoryVideo, isFirstBeRealOfDay, openExportModal, getFormattedExportFilename, formatMemoryCaptureTime } from '$lib/memoriesStore';
+  import { memoryHeaderSettings, isMemoryVideo, isFirstBeRealOfDay, openExportModal, getFormattedExportFilename, formatMemoryCaptureTime } from '$lib/memoriesStore';
   import { revealInFolder } from '$lib/tauri';
   import MoreHorizontal from 'lucide-svelte/icons/ellipsis';
   import FolderOpen from 'lucide-svelte/icons/folder-open';
@@ -154,7 +154,7 @@
 {#snippet actions()}
   {@const captureTime = formatMemoryCaptureTime(memory)}
   {@const song = memory.social?.music?.trim()}
-  {@const stamp = timestamps(memory)}
+  {@const stamp = timestamps(memory, $memoryHeaderSettings.showWeekdays)}
   {@const main = memory.social?.isMain ?? isFirstBeRealOfDay(memory)}
   <div class="capture">
     <div><strong>{stamp.day}</strong>

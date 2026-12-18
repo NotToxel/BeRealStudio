@@ -1,16 +1,24 @@
 <script lang="ts">
-  import { cache, type Reaction } from '$lib/morphe';
-  import { getSafeImageSrc } from '$lib/memoriesStore';
+  import { cache, libraryOwner, type Reaction } from '$lib/morphe';
+  import { avatarColor, initials } from '$lib/avatars';
+  import { avatarProfiles, explorerData, getSafeImageSrc } from '$lib/memoriesStore';
   export let user: string;
   export let showReactionMark = true;
   export let reaction: Reaction | undefined = undefined;
   export let size: number | string = 36;
   export let own: string | undefined = undefined;
+  export let archiveOwner: { userFullname?: string } | undefined = undefined;
+  $: key = user.trim().toLowerCase();
+  $: profile = $avatarProfiles.get(key);
+  $: isOwner = !!archiveOwner || key === ($explorerData?.userName || $libraryOwner)?.toLowerCase();
+  $: fullName = archiveOwner ? archiveOwner.userFullname : (isOwner && $explorerData?.userFullname) || profile?.name;
+  $: color = isOwner ? avatarColor(user) : profile?.color ?? avatarColor(user);
+  $: photo = own || (!archiveOwner && !reaction && isOwner ? $explorerData?.profilePictureDataUrl : undefined);
   let broken = '';
   let fallback = '';
   let request = 0;
   import { readMediaFileDataUrl } from '$lib/tauri';
-  $: reset(path, own);
+  $: reset(path, photo);
   function reset(_path?: string, _own?: string) {
     request++;
     broken = '';
@@ -34,13 +42,13 @@
       if (request === id) broken = src;
     }
   }
-  $: path = $cache[reaction?.url || '@' + user];
-  $: src = fallback || own || getSafeImageSrc(typeof size === 'number' && size < 100 ? path?.replace(/\.webp$/, '.thumb.webp') : path);
+  $: path = archiveOwner ? undefined : $cache[reaction?.url || '@' + user];
+  $: src = fallback || photo || getSafeImageSrc(typeof size === 'number' && size < 100 ? path?.replace(/\.webp$/, '.thumb.webp') : path);
 </script>
 
-<span class="portrait" style:--size={typeof size === 'number' ? size + 'px' : size} title={user}>
+<span class="portrait" class:missing={!reaction && (!src || broken === src)} style:--color={color} style:--size={typeof size === 'number' ? size + 'px' : size} title={user}>
   {#if src && broken !== src}<img {src} loading="lazy" alt={user} on:error={recover} />
-  {:else}{reaction?.emoji || user.slice(0, 2).toUpperCase()}{/if}
+  {:else}{reaction?.emoji || initials(fullName, user)}{/if}
   {#if showReactionMark && reaction && src && broken !== src}<span class="reaction-mark">{reaction.emoji}</span>{/if}
 </span>
 
@@ -59,6 +67,12 @@
     font-weight: 650;
     font-size: clamp(10px, calc(var(--size) * 0.48), 160px);
     box-shadow: 0 0 0 1px #121217;
+  }
+  .missing {
+    background: var(--color);
+    color: white;
+    font: 600 max(10px, calc(var(--size) * .32))/1 var(--font-ui);
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 14%);
   }
   img {
     width: 100%;

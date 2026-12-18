@@ -50,7 +50,7 @@ export type Report = {
 export const experimentalMorpheImport = writable(false);
 export type SocialFilters = Partial<Record<'person' | 'activity' | 'emoji' | 'post' | 'audience', string | string[]>>;
 export const socialFilter = writable<SocialFilters>({});
-export const profile = writable('');
+export const profile = navigation.store('memories:people-profile', '');
 export const libraryOwner = writable('');
 export function chooseOwner(path: string, name: string) {
   libraryOwner.set(name);
@@ -228,9 +228,9 @@ export async function fetchAvatar(user: string, account?: string) {
   await startImages([{ key: '@' + user, user, category: 'Profiles', account }], true);
   avatarJobs.update((j) => (j[user] === 'Checking…' ? { ...j, [user]: 'Cancelled' } : j));
 }
-export function stamp(time: string, m: ExplorerMemory) {
+export function stamp(time: string, m: ExplorerMemory, showWeekday = false) {
   return new Date(time).toLocaleString(undefined, {
-    dateStyle: 'medium',
+    dateStyle: showWeekday ? 'full' : 'medium',
     timeStyle: 'medium',
     timeZone: m.timezoneOverride || m.timezone || undefined,
   });

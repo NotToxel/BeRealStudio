@@ -1,6 +1,6 @@
 <script lang="ts">
   export let music: string;
-  export let location: string;
+  export let hasMetadata: boolean;
   let flipped = false;
   let manual = false;
   let visible = false;
@@ -16,7 +16,7 @@
   class:flipped
   class:manual
   class:visible
-  class:solo={!location}
+  class:solo={!hasMetadata}
   title={music}
   on:click={(e) => {
     const el = e.currentTarget;
@@ -24,7 +24,7 @@
     manual = true;
   }}
 >
-  <span>{location}</span><span><i aria-hidden="true"></i>{music}</span>
+  <span><slot /></span><span><i aria-hidden="true"></i>{music}</span>
 </button>
 
 <style>
@@ -42,6 +42,7 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    height: 19px;
     line-height: 19px;
     animation: roll 8.6s ease infinite paused;
   }

@@ -4,7 +4,7 @@
   import ActivityIcon from './ActivityIcon.svelte';
   import MemoryMapThumbnail from './MemoryMapThumbnail.svelte';
   import { audienceLabel } from '$lib/morphe';
-  import { filteredMemories, memoryHeaderSettings } from '$lib/memoriesStore';
+  import { filteredMemories, formatMemoryCaptureTime, memoryHeaderSettings } from '$lib/memoriesStore';
   import RotateCcw from 'lucide-svelte/icons/rotate-ccw';
   import MapPin from 'lucide-svelte/icons/map-pin';
   import Loader from 'lucide-svelte/icons/loader-circle';
@@ -259,7 +259,7 @@
         if (current) index = -1;
         else details.set(null);
       }}>← Back</button
-    ><strong>{current ? 'RealMojis' : memory.dateFormatted}</strong>
+    ><strong title={current ? undefined : formatMemoryCaptureTime(memory, $memoryHeaderSettings.showWeekdays)}>{current ? 'RealMojis' : memory.dateFormatted}</strong>
     <div class="actions">
       {#if !current}<button
           class="mode"
@@ -307,7 +307,7 @@
         >@{current.username}<ChevronRight size={17} /></button
       >
       <div class="reaction-date">
-        <time datetime={current.postedAt} title={stamp(current.postedAt, memory)}
+        <time datetime={current.postedAt} title={stamp(current.postedAt, memory, $memoryHeaderSettings.showWeekdays)}
           >{localTime(current.postedAt)}</time
         >
         <span>{localDay(current.postedAt)}</span>
@@ -353,7 +353,9 @@
       </section>
       <aside {hidden}>
         <div class="caption">
-          <h2>{memory.caption || memory.dateFormatted}</h2>
+          {#if memory.caption?.trim()}
+            <h2>{memory.caption}</h2>
+          {/if}
           {#each s.visibility ?? [] as audience}
             {@const label = audienceLabel(audience)}
             <span title={label} aria-label={label} role="img"><ActivityIcon {label}/></span>
@@ -366,12 +368,15 @@
             </button>
           {:else if memory.locationName}<span>{memory.locationName}</span>{/if}
           {#if $memoryHeaderSettings.showRetakesInDetails && (memory.retakeCounter ?? 0) > 0}
-            <span class="retake-chip"><RotateCcw size={14}/> {memory.retakeCounter} {memory.retakeCounter === 1 ? 'retake' : 'retakes'}</span>
+            <span class="retake-chip">
+              <RotateCcw size={14} aria-hidden="true" />
+              {memory.retakeCounter} {memory.retakeCounter === 1 ? 'retake' : 'retakes'}
+            </span>
           {/if}
         </div>
         {#if s.music}<p>♫ {s.music}</p>{/if}
         <div class="times">
-          <div title={stamp(s.takenAt, memory)}>
+          <div title={stamp(s.takenAt, memory, $memoryHeaderSettings.showWeekdays)}>
             <small><Camera size={14} /> {gap ? "Taken" : "Taken and posted"}</small><time datetime={s.takenAt}>{localTime(s.takenAt)}</time>
             {#if localDay(s.takenAt) !== localDay(s.postedAt)}<p>{localDay(s.takenAt)}</p>{/if}
           </div>
@@ -379,7 +384,7 @@
             <small class="note" aria-label="Time to post" title="Time from capture to posting">
               {gap > 0 ? delay(gap) : 'Posted before capture'}
             </small>
-            <div class="published" title={stamp(s.postedAt, memory)}>
+            <div class="published" title={stamp(s.postedAt, memory, $memoryHeaderSettings.showWeekdays)}>
               <small><Send size={14} /> Posted</small><time datetime={s.postedAt}>{localTime(s.postedAt)}</time>
               {#if localDay(s.takenAt) !== localDay(s.postedAt)}<p>{localDay(s.postedAt)}</p>{/if}
             </div>{/if}
@@ -391,7 +396,7 @@
           <div class="rail" use:drag on:wheel|nonpassive={scroll}>
             {#each reactions as reaction, i}<button
                 on:click={() => select(i)}
-                title={stamp(reaction.postedAt, memory)}
+                title={stamp(reaction.postedAt, memory, $memoryHeaderSettings.showWeekdays)}
                 ><SocialAvatar user={reaction.username} {reaction} size="min(17cqw, 96px)" /><span>{reaction.username}</span
                 ></button
               >{/each}
@@ -410,7 +415,7 @@
               <div class="comment-body">
                 <div class="byline">
                   <button on:click={() => person(c.username)}><strong>{c.username}</strong></button>
-                  <time datetime={c.postedAt} title={delay(Date.parse(c.postedAt) - Date.parse(s.postedAt)) + ' · ' + c.postedAt}>
+                  <time datetime={c.postedAt} title={delay(Date.parse(c.postedAt) - Date.parse(s.postedAt)) + ' · ' + stamp(c.postedAt, memory, $memoryHeaderSettings.showWeekdays)}>
                     {localDay(c.postedAt)}, {postedTime(c.postedAt)}
                   </time>
                 </div>
@@ -431,7 +436,7 @@
           {#each gallery.slice(start, end) as post, offset (post.id)}
             {@const i = start + offset}
             <button style:left={i * pitch + 'px'} aria-current={position===i} tabindex={position===i ? 0 : -1}
-              title={[post.dateFormatted, post.timeFormatted, post.caption].filter(Boolean).join(' - ')}
+              title={[formatMemoryCaptureTime(post, $memoryHeaderSettings.showWeekdays), post.caption].filter(Boolean).join(' - ')}
               aria-label={'Memory ' + (i+1) + ', ' + post.dateFormatted + ' ' + post.timeFormatted}
               on:click={() => navigate(i)}>
               <MemoryMapThumbnail memory={post}/>
@@ -694,8 +699,7 @@
   .rail button.selected {
     border-color: #f2d382;
   }
-  span {
-    max-width: 76px;
+  .rail span {
     overflow: hidden;
     text-overflow: ellipsis;
     font-size: 12px;
@@ -734,12 +738,21 @@
     }
   }
   .caption, .place, .save-reaction { display:flex; align-items:center; gap:8px }
-  .caption { align-items:flex-start; padding-inline-end:6px }
-  .caption h2 { min-width:0; flex:1 }
+  .caption { align-items:flex-start; padding-inline-end:6px; height:52px }
+  .caption h2 { min-width:0; flex:1; font-size:21px; line-height:26px; max-height:100%; overflow:auto; white-space:pre-wrap }
   .caption span { display:inline-flex; align-items:center; height:30px; flex:none }
+  .caption span:first-of-type { margin-inline-start:auto }
   .caption span, .place { color:#adc1d3 }
   .metadata { display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:13px; color:var(--text-secondary) }
   .metadata:not(:empty) { margin-top:8px }
+  .metadata .retake-chip {
+    gap: 8px;
+    padding: 6px 12px;
+    min-height: 30px;
+    border-radius: var(--radius-full);
+    font-size: var(--type-support);
+    color: #adc1d3;
+  }
   .place { display:flex; align-items:center; gap:6px; background:var(--bg-input); border-radius:20px; padding:6px 10px; font-size:13px }
   .place { min-width:0; max-width:100%; text-align:left; overflow-wrap:anywhere; white-space:normal }
   .place :global(svg) { flex:none }

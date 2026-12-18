@@ -5,13 +5,13 @@
   import MessageCircle from 'lucide-svelte/icons/message-circle';
   import SocialAvatar from './SocialAvatar.svelte';
   export let memory: ExplorerMemory;
-  export let hideReactionMark = false;
   export let compact = false;
   $: s = memory.social;
+  $: showComments = s?.comments.length && (compact || $memoryHeaderSettings.showFeedCommentIcon);
 </script>
 
-{#if s && $memoryHeaderSettings.showInteractions}
-  <div class="stack" class:compact>
+{#if s && $memoryHeaderSettings.showInteractions && (s.realmojis.length || showComments || (compact && s.music))}
+  <div class="stack" class:compact class:playback={!compact && (memory.isVideo || !!memory.btsPath)}>
     {#if s.realmojis.length}
       <button
         aria-label="{s.realmojis.length} RealMojis"
@@ -21,7 +21,7 @@
           <span
             ><SocialAvatar
               {reaction}
-              showReactionMark={!hideReactionMark}
+              showReactionMark={false}
               user={reaction.username}
               size={compact ? 22 : 32}
             />{#if i === 2 && s.realmojis.length > 3}<b>+{s.realmojis.length - 3}</b>{/if}</span
@@ -30,12 +30,16 @@
       </button>
     {/if}
     {#if compact && s.music}<span title={s.music}>♫</span>{/if}
-    {#if compact && s.comments.length}
+    {#if showComments}
       <button
         class="bubble"
         aria-label={s.comments.length === 1 ? "View comment" : "View all " + s.comments.length + " comments"}
-        on:click|stopPropagation={() => details.set({ memory, tab: 'comments' })}><MessageCircle size={14} fill="currentColor" aria-hidden="true" /> {s.comments.length}</button
-      >
+        on:click|stopPropagation={() => details.set({ memory, tab: 'comments' })}>
+        {#if compact}
+          <MessageCircle size={14} fill="currentColor" aria-hidden="true" />
+        {/if}
+        {s.comments.length}
+      </button>
     {/if}
   </div>
 {/if}
@@ -52,7 +56,29 @@
     color: white;
     text-shadow: 0 1px 4px black;
   }
-  .stack:not(.compact) { right: auto; }
+  .stack.playback { bottom: 50px; }
+  .stack:not(.compact) .bubble {
+    position: relative;
+    bottom: 52px;
+    right: 3px;
+    justify-content: center;
+    min-width: 26px;
+    height: 21px;
+    padding: 0 5px;
+    border-radius: 5px;
+    background: white;
+    color: black;
+    font-weight: 700;
+    filter: drop-shadow(0 1px 3px #0006);
+  }
+  .stack:not(.compact) .bubble::after {
+    content: '';
+    position: absolute;
+    left: 6px;
+    bottom: -5px;
+    border-top: 6px solid white;
+    border-right: 7px solid transparent;
+  }
   .compact {
     inset: auto 9px 36px;
     font-size: 12px;

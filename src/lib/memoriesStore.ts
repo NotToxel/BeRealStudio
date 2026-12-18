@@ -1,4 +1,5 @@
 import { mainPost, resolveMemoryDays } from './memoryDays';
+import { savedAvatarDirectory } from './avatars';
 import { DEFAULT_IMAGE_QUALITY } from './exportDefaults';
 import { clearExportLayouts, exportLayout } from './viewerLayout';
 import { countryLabel } from './countryFlags';
@@ -37,6 +38,7 @@ export const initialFilterState: ExplorerFilterState = {
 // ─── Core Stores ──────────────────────────────────────────────────────────────
 
 export const explorerData = writable<ExplorerData | null>(null);
+export const avatarProfiles = derived(explorerData, savedAvatarDirectory);
 export const photoSearchMode = writable(false);
 export const photoSearchMatches = writable<{ archive: string; phrase: string; ranks: ReadonlyMap<string, number> } | null>(null);
 let timezoneArchive: { path: string; mediaBasePath: string; userName?: string } | undefined;
@@ -1046,6 +1048,9 @@ export const defaultMemoryHeaderSettings: MemoryHeaderSettings = {
   showLatePillsInGrid: true,
   showLatePillsInCalendar: true,
   showInteractions: true,
+  beRealFeedStyle: false,
+  showFeedCommentIcon: false,
+  showWeekdays: true,
   showRetakesInDetails: true,
   showRetakesInCalendar: true,
 };
@@ -1141,6 +1146,7 @@ export function replaceTimeTagPlaceholders(template: string, memory: ExplorerMem
 
 export function formatMemoryLocation(memory: ExplorerMemory, settings: MemoryHeaderSettings): string {
   if (!settings.showLocation) return '';
+  if (settings.locationFormat === 'country_only') return memory.country || '';
 
   if (settings.locationFormat === 'custom') {
     return replaceLocationPlaceholders(settings.customLocationText?.trim() || '', memory);
@@ -1292,7 +1298,15 @@ export function getMemoryFilenamePrefix(memory: ExplorerMemory): string {
   return `${y}-${m}-${d}T${time}-00`;
 }
 
-export function formatMemoryCaptureTime(memory: ExplorerMemory): string {
+// The calendar fields already use the photo's local date. Keep the host
+// timezone from shifting it to the previous day when formatting the weekday.
+const weekdayName = new Intl.DateTimeFormat(undefined, { weekday: 'long', timeZone: 'UTC' });
+export function memoryWeekday(memory: ExplorerMemory): string {
+  const day = Date.UTC(memory.year, memory.month - 1, memory.day);
+  return Number.isFinite(day) ? weekdayName.format(day) : '';
+}
+
+export function formatMemoryCaptureTime(memory: ExplorerMemory, showWeekday = false): string {
   const timezone = memory.timezoneOverride ?? memory.timezone ?? getSystemTimezone();
   const takenAt = new Date(memory.takenAt);
   if (Number.isNaN(takenAt.getTime())) return timezone;
@@ -1300,6 +1314,7 @@ export function formatMemoryCaptureTime(memory: ExplorerMemory): string {
   try {
     const formatter = new Intl.DateTimeFormat(undefined, {
       timeZone: timezone,
+      weekday: showWeekday ? 'long' : undefined,
       year: 'numeric',
       month: 'short',
       day: 'numeric',

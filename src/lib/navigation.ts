@@ -297,7 +297,8 @@ export function createNavigation({ now = Date.now }: { now?: () => number } = {}
     };
   }
 
-  return { status, store, trackPopover, register, change, invalidate, start, back: () => go(-1), forward: () => go(1) };
+  return { status, store, trackPopover, register, change, invalidate, start, isRestoring: () => restoring,
+    back: () => go(-1), forward: () => go(1) };
 }
 
 export const views = ['home', 'toolkit-config', 'recapper-config', 'memories', 'processing', 'complete', 'activity', 'settings', 'about'];

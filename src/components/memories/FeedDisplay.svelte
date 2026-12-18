@@ -30,10 +30,13 @@
   {#if open}
     <section aria-label="Memory display" use:restoreFocus transition:fade={{ duration: prefersReducedMotion.current ? 0 : 120 }}>
       <h3>Memory display</h3>
+      <Toggle label="BeReal feed style" description="Larger captions and header text" bind:checked={$memoryHeaderSettings.beRealFeedStyle} />
       <Toggle label="Location" bind:checked={$memoryHeaderSettings.showLocation} />
       <Toggle label="Time tag" bind:checked={$memoryHeaderSettings.showTimeTag} />
+      <Toggle label="Weekdays in date details" bind:checked={$memoryHeaderSettings.showWeekdays} />
       <Toggle label="Late time" disabled={!$memoryHeaderSettings.showTimeTag} bind:checked={$memoryHeaderSettings.showLateAddition} />
       <Toggle label="Interactions" bind:checked={$memoryHeaderSettings.showInteractions} />
+      <Toggle label="Comment icon on photo" disabled={!$memoryHeaderSettings.showInteractions} bind:checked={$memoryHeaderSettings.showFeedCommentIcon} />
       <Toggle label="Retakes in details" bind:checked={$memoryHeaderSettings.showRetakesInDetails} />
     </section>
   {/if}

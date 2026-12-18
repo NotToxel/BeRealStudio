@@ -2,6 +2,7 @@
   import { prefersReducedMotion } from 'svelte/motion';
   import { fade } from 'svelte/transition';
   import NavigationState from '$components/NavigationState.svelte';
+  import { navigation } from '$lib/navigation';
   import { getLocatedMemories } from '$lib/memoriesMap';
   import { explorerData, explorerFilter, mapFocusMemory, activeExplorerView, resetFilters, openFeedAt } from '$lib/memoriesStore';
   import { libraryOwner, chooseOwner, profile, delay, stamp, type Reaction } from '$lib/morphe';
@@ -266,7 +267,7 @@
     (r) => r.memory.id,
   ).map(([, items]) => Math.min(...items.map((r) => r.delay)));
   $: firstMedian = median(firstResponses);
-  import { getSafeImageSrc } from '$lib/memoriesStore';
+  import { getSafeImageSrc, memoryHeaderSettings } from '$lib/memoriesStore';
   import { safeInvoke as invokeHistory } from '$lib/tauri';
   $: avatarJob = $avatarJobs[$profile];
   $: checkingPhoto = avatarJob === 'Checking…';
@@ -278,6 +279,8 @@
   $: if (displayedProfile !== $profile) resetPerson($profile);
   function resetPerson(user: string) {
     displayedProfile = user;
+    // History restores the tab, filters and scroll position together with the profile.
+    if (navigation.isRestoring()) return;
     tab = user && data.enhanced ? 'Activity' : 'Directory';
     kind = '';
     emoji = 'all';
@@ -396,7 +399,7 @@
     {:else if tab === 'Directory'}
       <div class="controls">
         <label class="search"
-          ><Search size={16} /><input
+          ><Search size={16} /><input type="search"
             placeholder="Find a person"
             aria-label="Search people"
             bind:value={search}
@@ -482,7 +485,7 @@
       <div class="controls activity-controls">
         <div class="pick"><FilterSelect label="Interaction type" bind:value={kind} options={types} /></div>
         <label class="search"
-          ><Search size={16} /><input
+          ><Search size={16} /><input type="search"
             placeholder="Search people, comments or emoji"
             aria-label="Search people, comments or emoji"
             bind:value={query}
@@ -615,16 +618,17 @@
         {@const comment = 'text' in row.event}
         {@const elapsed = row.delay < 0 ? 'Before publication' : delay(row.delay) + ' after posting'}
         <button type="button" class="event" on:click={() => open(row)}>
-          <span class="actor">
-            <SocialAvatar user={row.user} reaction={'emoji' in row.event ? row.event : undefined} size={layout === 'log' ? 28 : 36} />
-            <strong title={'@'+row.user}>@{row.user}</strong>
+          <SocialAvatar user={row.user} reaction={'emoji' in row.event ? row.event : undefined}
+            showReactionMark={false} size={layout === 'log' ? 28 : 40} />
+          <span class="event-copy">
+            <strong class="actor" title={'@'+row.user}>@{row.user}</strong>
+            <span class="event-body">
+              <span class="event-kind" class:comment>{comment ? 'Commented' : 'emoji' in row.event && row.event.emoji === '⚡' ? 'RealMoji' : 'Reacted'}</span>
+              <span class="message">{'text' in row.event ? row.event.text : row.event.emoji}</span>
+            </span>
+            <span class="memory-date">{row.memory.dateFormatted}</span>
           </span>
-          <span class="event-body">
-            <em class="metadata-chip">{comment ? 'Commented' : 'emoji' in row.event && row.event.emoji === '⚡' ? 'RealMoji' : 'Reacted'}</em>
-            <span class="message">{'text' in row.event ? row.event.text : row.event.emoji}</span>
-          </span>
-          <span class="memory-date">{row.memory.dateFormatted}</span>
-          <time datetime={row.event.postedAt} title={stamp(row.event.postedAt, row.memory)}>
+          <time datetime={row.event.postedAt} title={stamp(row.event.postedAt, row.memory, $memoryHeaderSettings.showWeekdays)}>
             {layout === 'log' || interval !== 'Day' ? eventDate(row, false) + ' · ' : ''}{eventDate(row, true)}
             <small>{elapsed}</small>
           </time>
@@ -684,7 +688,7 @@
 </div>
 <Modal bind:open={identityOpen} title="Find my profile" maxWidth="450px">
   <label class="search identity-search"
-    ><Search size={16} /><input
+    ><Search size={16} /><input type="search"
       placeholder="Search name or @username"
       aria-label="Search profiles"
       bind:value={identityQuery}
@@ -705,7 +709,7 @@
   </div>
   {#if me}<button class="btn btn-secondary btn-sm" on:click={() => identify('')}>Clear my selection</button>{/if}
 </Modal>
-<Modal bind:open={datesOpen} title="Filter by interaction date" maxWidth="1000px">
+<Modal bind:open={datesOpen} title="Filter by interaction date" maxWidth={histogram.length > 24 ? '1440px' : '1000px'}>
   {#if dateRows.length}
   <DateRangePicker activity
     title="Interactions by month · UTC"
@@ -1108,15 +1112,13 @@
   .event-stack { display:grid; grid-template-columns:minmax(0,1fr); align-items:start; }
   .events { grid-area:1 / 1; min-width:0; margin-bottom:14px; font-size:14px; }
   .events .event { font-size:inherit; }
-  .events .metadata-chip { padding:4px 9px; font-size:12px; }
   @container (min-width: 820px) {
     .people .events { font-size:15px; }
-    .events .event-body .metadata-chip { padding:5px 10px; font-size:13px; }
     .events .summary-toggle { padding:13px 16px; font-size:15px; }
     .events.log .event { padding:12px 16px; }
     .events .event time, .events .memory-date { font-size:13px; }
   }
-  .timeline { width:100%; }
+  .timeline { width:100%; font-size:14px; }
   .day { border:1px solid var(--border-subtle); border-radius:var(--radius-lg); }
   .day + .day { margin-top:12px; }
   .day h4 { position:sticky; top:0; z-index:2; margin:0; border-radius:inherit; background:var(--bg-card); }
@@ -1129,25 +1131,33 @@
   .faces { gap:0; }
   .faces :global(.portrait + .portrait) { margin-left:-5px; }
   .more { margin:8px 12px 14px; }
-  .events .event { position:relative; display:grid; width:100%; text-align:left; gap:6px 12px; padding:14px 12px; border-radius:7px; grid-template-columns:minmax(0,1fr) auto; grid-template-areas:'actor time' 'body time' 'date time'; }
-  .timeline .day .event:not(:last-child)::after { content:''; position:absolute; top:50px; bottom:-14px; left:29px; width:1px; background:var(--border-medium); }
-  .actor, .event-body { display:flex; align-items:center; min-width:0; gap:9px; }
-  .actor { grid-area:actor; }
-  .actor strong, .log .message, .memory-date { min-width:0; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
-  .event-body { grid-area:body; }
-  .timeline .event-body, .timeline .memory-date { padding-left:45px; }
-  .timeline .event-body { flex-wrap:wrap; }
-  .event-body em { font-style:normal; color:#a6d9f8; }
+  .events .event { position:relative; display:grid; width:100%; text-align:left; gap:6px 10px; padding:12px; }
+  .event > :global(.portrait) { grid-area:avatar; }
+  .timeline .event {
+    align-items:start;
+    grid-template-columns:40px minmax(0,1fr) auto;
+    grid-template-areas:'avatar content time';
+  }
+  .timeline .day .event:not(:last-child)::after { content:''; position:absolute; top:52px; bottom:-12px; left:31px; width:1px; background:var(--border-medium); }
+  .timeline .event-copy { grid-area:content; line-height:1.5; overflow-wrap:anywhere; }
+  .timeline .memory-date { display:block; margin-top:2px; }
+  .actor { color:var(--text-main); }
+  .event-kind { color:#c4b5fd; font-weight:600; font-size:var(--type-support); }
+  .event-kind.comment { color:#7dd3fc; }
   .message { overflow-wrap:anywhere; color:var(--text-main); }
   .memory-date { grid-area:date; color:var(--text-secondary); font-size:12px; }
   .event time { grid-area:time; text-align:right; font-variant-numeric:tabular-nums; font-weight:500; }
-  .event time small { display:block; margin-top:3px; font:400 12px var(--font-ui); }
+  .event time small { display:block; margin-top:3px; font:400 12px var(--font-ui); color:var(--text-secondary); }
   .events.log { background:var(--bg-card); border:1px solid var(--border-subtle); border-radius:var(--radius-lg); padding:0; overflow:hidden; }
-  .log .event { padding:9px 12px; gap:10px; border-radius:0; grid-template-columns:minmax(110px,1fr) minmax(125px,2fr) minmax(86px,1fr) auto; grid-template-areas:'actor body date time'; }
+  .log .event { padding:9px 12px; gap:10px; grid-template-columns:28px minmax(90px,1fr) minmax(125px,2fr) minmax(96px,1fr) auto; grid-template-areas:'avatar actor body date time'; }
+  .log .event-copy { display:contents; }
+  .log .actor { grid-area:actor; }
+  .log .event-body { grid-area:body; }
+  .log .actor, .log .event-body, .memory-date { min-width:0; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
   .log .event + .event { border-top:1px solid var(--border-subtle); }
   .log time { width:175px; font-size:12px; }
   @media (max-width:800px) {
-    .log .event { grid-template-columns:minmax(0,1fr) auto; grid-template-areas:'actor time' 'body date'; }
+    .log .event { grid-template-columns:28px minmax(0,1fr) auto; grid-template-areas:'avatar actor time' 'avatar body date'; row-gap:2px; }
     .log .memory-date { text-align:right; }
   }
   .empty {

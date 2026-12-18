@@ -5,7 +5,7 @@
   import type { GeoJSONSource, Marker } from 'maplibre-gl';
   import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
   import 'maplibre-gl/dist/maplibre-gl.css';
-  import { activeExplorerView, explorerFilter, filteredMemories, mapFocusMemory, getMediaDataUrl, getSafeImageSrc, openFeedAt, visualQuery } from '$lib/memoriesStore';
+  import { activeExplorerView, explorerFilter, filteredMemories, mapFocusMemory, getMediaDataUrl, getSafeImageSrc, openFeedAt, visualQuery, memoryHeaderSettings, memoryWeekday } from '$lib/memoriesStore';
   import { layoutMapPins, type MapObstacle, type PinCandidate, getLocatedMemories, getMemoryCover, getMemoryPlaces, isInsideMapBounds, type LocatedMemory, type PlaceLevel } from '$lib/memoriesMap';
   import MapPin from 'lucide-svelte/icons/map-pin';
   import Layers from 'lucide-svelte/icons/layers';
@@ -276,9 +276,9 @@
     button.setAttribute('aria-label', group.items.length === 1
       ? `Memory from ${group.items[0].memory.dateFormatted}`
       : `${group.items.length} memories at this location`);
-    button.title = group.items.length === 1
-      ? `Memory from ${group.items[0].memory.dateFormatted}`
-      : `${group.items.length} memories at this location`;
+    button.title = group.items.length === 1 && $memoryHeaderSettings.showWeekdays
+      ? `${memoryWeekday(group.items[0].memory)} · ${group.items[0].memory.dateFormatted}`
+      : button.getAttribute('aria-label')!;
     const photo = document.createElement('span');
     photo.className = 'memory-map-pin-photo';
     const first = group.items[0].memory;
@@ -741,7 +741,7 @@
           {#each panelItems.slice(0, 100) as item (item.memory.id)}
             <button type="button" class="result-row" on:click={() => focusMemory(item)} on:dblclick={() => openFeedAt(item.memory)} title="Show on map; double-click to open memory">
               <span class="row-thumbnail"><MemoryMapThumbnail memory={item.memory} /></span>
-              <span><strong>{item.memory.dateFormatted}</strong><small>{item.memory.city || item.memory.locationName || 'Location recorded'}</small></span>
+              <span><strong title={$memoryHeaderSettings.showWeekdays ? memoryWeekday(item.memory) : undefined}>{item.memory.dateFormatted}</strong><small>{item.memory.city || item.memory.locationName || 'Location recorded'}</small></span>
               <MapPin size={15} />
             </button>
           {/each}
@@ -762,7 +762,7 @@
             {#each selectedGroup.items.slice(0, visibleGroupCount) as item (item.memory.id)}
               <button type="button" class="gallery-card" on:click={() => openFeedAt(item.memory)} aria-label={`Open memory from ${item.memory.dateFormatted}`}>
                 <span class="gallery-thumbnail"><MemoryMapThumbnail memory={item.memory} /></span>
-                <span><strong>{item.memory.dateFormatted}</strong><small>{item.memory.city || item.memory.locationName || 'Location recorded'}</small></span>
+                <span><strong title={$memoryHeaderSettings.showWeekdays ? memoryWeekday(item.memory) : undefined}>{item.memory.dateFormatted}</strong><small>{item.memory.city || item.memory.locationName || 'Location recorded'}</small></span>
               </button>
             {/each}
           </div>

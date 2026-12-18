@@ -10,6 +10,7 @@
 </script>
 
 <script lang="ts">
+  import SocialAvatar from '../components/memories/SocialAvatar.svelte';
   import NavigationState from '$components/NavigationState.svelte';
   import { listenWithDeadline, withDeadline } from '$lib/jobCancellation';
   import { animateJobResults } from '$lib/viewLoaders';
@@ -356,43 +357,6 @@
       },
     };
   })();
-
-  const AVATAR_COLORS = [
-    '#0088cc', // Cyan / Cerulean (Alex Enthoven / Hope Hui)
-    '#4338ca', // Indigo / Deep Purple (Hannah Lay)
-    '#dc2626', // Crimson Red (Zoe)
-    '#881337', // Plum / Berry / Maroon (Chinese / non-Latin)
-    '#059669', // Emerald Green
-    '#d97706', // Warm Amber
-    '#0891b2', // Deep Cyan
-    '#7c3aed', // Bright Violet
-  ];
-
-  function getAvatarColor(name?: string): string {
-    if (!name || name.trim().length === 0) return AVATAR_COLORS[0];
-    let hash = 0;
-    for (let i = 0; i < name.length; i++) {
-      hash = (hash * 31 + name.charCodeAt(i)) & 0xffffffff;
-    }
-    return AVATAR_COLORS[Math.abs(hash) % AVATAR_COLORS.length];
-  }
-
-  function getInitials(fullname?: string, username?: string): string {
-    const raw = (fullname && fullname.trim()) ? fullname.trim() : (username && username.trim()) ? username.trim() : '';
-    if (!raw) return '?';
-    const parts = raw.split(/\s+/).filter(Boolean);
-    if (parts.length >= 2) {
-      const first = Array.from(parts[0])[0];
-      const last = Array.from(parts[parts.length - 1])[0];
-      return (first + last).toUpperCase();
-    }
-    const chars = Array.from(raw);
-    if (chars.length === 1) return chars[0].toUpperCase();
-    if (chars.length > 1 && (!fullname || !fullname.trim())) {
-      return (chars[0] + chars[1]).toUpperCase();
-    }
-    return chars[0].toUpperCase();
-  }
 
   function getSensibleOutputPath(inputPath: string): string {
     const clean = inputPath.replace(/\\/g, '/');
@@ -756,20 +720,8 @@
                 </div>
                 {#if $archiveMetadata.userName}
                   <div class="user-pill">
-                    {#if $archiveMetadata.profilePictureDataUrl}
-                      <img
-                        src={$archiveMetadata.profilePictureDataUrl}
-                        alt="@{$archiveMetadata.userName}"
-                        class="user-avatar-img"
-                      />
-                    {:else}
-                      <div
-                        class="user-avatar-initials"
-                        style="background-color: {getAvatarColor($archiveMetadata.userFullname || $archiveMetadata.userName)};"
-                      >
-                        {getInitials($archiveMetadata.userFullname, $archiveMetadata.userName)}
-                      </div>
-                    {/if}
+                    <SocialAvatar user={$archiveMetadata.userName} own={$archiveMetadata.profilePictureDataUrl}
+                      archiveOwner={$archiveMetadata} size={22} />
                     <span class="font-medium">@{$archiveMetadata.userName}</span>
                     {#if $archiveMetadata.userFullname}
                       <span class="text-muted text-xs">({$archiveMetadata.userFullname})</span>
@@ -1940,33 +1892,6 @@
     padding: 3px 12px 3px 4px;
     border-radius: var(--radius-full);
     border: 1px solid var(--border-subtle);
-  }
-
-  .user-avatar-img {
-    width: 22px;
-    height: 22px;
-    border-radius: 50%;
-    object-fit: cover;
-    display: inline-block;
-    border: none;
-    flex-shrink: 0;
-  }
-
-  .user-avatar-initials {
-    width: 22px;
-    height: 22px;
-    border-radius: 50%;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    color: #ffffff;
-    font-size: var(--type-caption);
-    font-weight: 700;
-    line-height: 1;
-    letter-spacing: -0.2px;
-    flex-shrink: 0;
-    user-select: none;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
   }
 
   .warning-callout {

@@ -5,7 +5,7 @@
   import NavigationState from '$components/NavigationState.svelte';
   import Toggle from '$components/Toggle.svelte';
   import { onDestroy, onMount, tick } from 'svelte';
-  import { explorerData, isMemoryVideo, getSafeImageSrc, formatMemoryCaptureTime } from '$lib/memoriesStore';
+  import { explorerData, isMemoryVideo, getSafeImageSrc, memoryHeaderSettings, formatMemoryCaptureTime } from '$lib/memoriesStore';
   import { scanPhotoOrientations, cancelOrientationScan, inspectPhotoPaths, isTauri, getOrientationModelStatus, downloadOrientationModel, onOrientationModelProgress } from '$lib/tauri';
   import { pairedHalfTurn, buildOrientationSuggestion, buildOrientationReviewSuggestion, matchesOrientationConfidence, isOrientationCandidate, rotationLabel } from '$lib/orientationSuggestions';
   import { hasVisualEdit, scanningArchive, activePhotoArchive, defaultPhotoEdits, getPhotoEdits, photoEditKey, orientationEditor, orientationReviewOpen, photoEditStorageError, orientationScan, photoInspections, savedPhotoEdits, savePhotoEdit, applyBatchPhotoEdits, undoBatchPhotoEdits, readContentDetectionPreference, saveContentDetectionPreference } from '$lib/photoEdits';
@@ -614,7 +614,7 @@
     <section class="editor" aria-label="Photo adjustments">
       {#if memory}
         <div class="editor-heading">
-          <div class="photo-title"><h3>{memory.dateFormatted}</h3><time datetime={memory.takenAt} title={formatMemoryCaptureTime(memory)}>{memory.timeFormatted}</time><span class="decision-status" class:unsaved={draftChanged}>{draftChanged ? 'Unsaved changes' : selectedDecision ? selectedDecision.status === 'keep' ? 'Kept as-is' : 'Saved' : 'Not reviewed'}</span></div>
+          <div class="photo-title"><h3>{memory.dateFormatted}</h3><time datetime={memory.takenAt} title={formatMemoryCaptureTime(memory, $memoryHeaderSettings.showWeekdays)}>{memory.timeFormatted}</time><span class="decision-status" class:unsaved={draftChanged}>{draftChanged ? 'Unsaved changes' : selectedDecision ? selectedDecision.status === 'keep' ? 'Kept as-is' : 'Saved' : 'Not reviewed'}</span></div>
           <div class="view-actions">
           <button type="button" class:active={expanded} aria-pressed={expanded} aria-keyshortcuts="g" title="Open or close the large gallery (G)" on:click={toggleGallery}><Maximize2 size={15} />{expanded ? 'Back to editor' : 'Large gallery'}</button>
           <button type="button" class="compare-button" class:active={comparing} aria-pressed={comparing} on:click={() => comparing = !comparing}><Eye size={15} />{comparing ? 'Single preview' : 'Compare original'}</button></div>

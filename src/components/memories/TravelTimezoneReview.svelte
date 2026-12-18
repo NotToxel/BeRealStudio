@@ -4,7 +4,7 @@
   import TimezonePicker from '$components/TimezonePicker.svelte';
   import DualCameraFrame from './DualCameraFrame.svelte';
   import MemoryMapThumbnail from './MemoryMapThumbnail.svelte';
-  import { updateMemoriesTimezones } from '$lib/memoriesStore';
+  import { updateMemoriesTimezones, memoryHeaderSettings } from '$lib/memoriesStore';
   import { suggestTravelTimezones, type TravelTimezoneSuggestion } from '$lib/memoryTimezones';
   import { listCommonTimezones } from '$lib/tauri';
   import { getSystemTimezone, withSystemTimezone } from '$lib/timezones';
@@ -233,10 +233,10 @@
               <h5>{memory.caption || memory.locationName || memory.dateFormatted}</h5>
               <div class="saved-times">
                 <div><strong>Original · {zoneLabel(original)}</strong>
-                  <time datetime={memory.takenAt}>{captureTime(memory.takenAt, original)}</time></div>
+                  <time datetime={memory.takenAt} title={$memoryHeaderSettings.showWeekdays ? new Date(memory.takenAt).toLocaleDateString(undefined, { weekday: "long", timeZone: original }) : undefined}>{captureTime(memory.takenAt, original)}</time></div>
                 <ArrowRight size={16} aria-hidden="true" />
                 <div><strong>{!saved ? 'Restore original' : draft.has(memory.id) ? 'Pending' : 'Saved'} · {zoneLabel(saved || original)}</strong>
-                  <time datetime={memory.takenAt}>{captureTime(memory.takenAt, saved || original)}</time></div>
+                  <time datetime={memory.takenAt} title={$memoryHeaderSettings.showWeekdays ? new Date(memory.takenAt).toLocaleDateString(undefined, { weekday: "long", timeZone: saved || original }) : undefined}>{captureTime(memory.takenAt, saved || original)}</time></div>
               </div>
               <div class="edit-actions">
                 <button class="btn btn-secondary btn-sm change-zone" data-id={memory.id}

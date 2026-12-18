@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SocialAvatar from './SocialAvatar.svelte';
   import { createViewerLayout } from '$lib/viewerLayout';
   import { tick, onDestroy } from 'svelte';
   import { fade } from 'svelte/transition';
@@ -25,6 +26,7 @@
   import { handleQuickDownload } from '$lib/downloadMemory';
   import { details, libraryOwner, profile } from '$lib/morphe';
   import MusicLine from './MusicLine.svelte';
+  import FeedSubtitle from './FeedSubtitle.svelte';
   import FeedDisplay from './FeedDisplay.svelte';
   import ReactionStack from './ReactionStack.svelte';
   import DualCameraFrame from './DualCameraFrame.svelte';
@@ -42,7 +44,7 @@
   let feedWidth = 0;
   $: showInteractions = $memoryHeaderSettings.showInteractions;
   // Keep measurements when stepping between cards in the same feed.
-  $: { feedWidth; showInteractions; $filteredMemories; measured = new Map(); }
+  $: { feedWidth; $memoryHeaderSettings; $filteredMemories; measured = new Map(); }
   $: offsets = cardOffsets($filteredMemories, measured, showInteractions);
   function cardOffsets(items: ExplorerMemory[], heights: Map<string, number>, show: boolean) {
     const positions = [0];
@@ -249,7 +251,7 @@
         </button>
 
         <div class="top-date-indicator">
-          <span class="top-date-text">{currentMemory.dateFormatted}</span>
+          <span class="top-date-text" title={formatMemoryCaptureTime(currentMemory, $memoryHeaderSettings.showWeekdays)}>{currentMemory.dateFormatted}</span>
           <span class="top-index-text">{activeIndex + 1} of {$filteredMemories.length}
             {#if $explorerData?.enhanced?.original}
               {@const library = $explorerData.enhanced}
@@ -285,51 +287,29 @@
           {#each visibleSlice as memory (memory.id)}
             {@const locText = formatMemoryLocation(memory, $memoryHeaderSettings)}
             {@const timeText = formatMemoryTimeTag(memory, $memoryHeaderSettings)}
+            {@const shortPlace = ['city_country', 'suburb_city_country', 'suburb_city'].includes($memoryHeaderSettings.locationFormat) ? memory.city || memory.country || '' : ''}
             {@const isLate = isLateBeReal(memory)}
 
-            <article id="feed-card-{memory.id}" class="feed-post-card" use:measure={memory.id}>
+            <article id="feed-card-{memory.id}" class="feed-post-card" class:bereal-style={$memoryHeaderSettings.beRealFeedStyle} use:measure={memory.id}>
               <!-- Post Header Row with Avatar, Name, Location/Time, Download & Action Menu -->
               <div class="post-header-row">
-                <div class="user-avatar-wrap">
-                  {#if profilePic}
-                    <img src={profilePic} alt={userName} class="user-avatar-img" />
-                  {:else}
-                    <div class="user-avatar-placeholder">
-                      <span>{userName.charAt(0).toUpperCase()}</span>
-                    </div>
-                  {/if}
-                </div>
+                <SocialAvatar user={userName} own={profilePic} size={38} />
 
                 <div class="user-meta-column">
                   <div class="user-name-row">
                     <span class="user-name">{userName}</span>
                   </div>
 
+                  {#snippet metadata()}
+                    <FeedSubtitle full={locText} short={shortPlace} time={timeText}
+                      timeTitle={`Taken ${formatMemoryCaptureTime(memory, $memoryHeaderSettings.showWeekdays)}${isLate
+                        ? ` · ${memory.lateExact || memory.lateDuration || 'Posted late'}` : ''}`}
+                      openMap={memory.location && !memory.social?.music ? () => handleShowOnMap(memory) : undefined} />
+                  {/snippet}
                   {#if memory.social?.music}
-                    <MusicLine music={memory.social.music} location={[locText,timeText].filter(Boolean).join(' · ')}/>
+                    <MusicLine music={memory.social.music} hasMetadata={!!(locText || timeText)}>{@render metadata()}</MusicLine>
                   {:else if locText || timeText}
-                    <div class="user-subtitle-row">
-                      {#if locText}
-                        {#if memory.location}
-                          <button type="button" class="location-text location-link" title="Show on map" aria-label="Show {locText} on map" on:click={() => handleShowOnMap(memory)}>{locText}</button>
-                        {:else}
-                          <span class="location-text">{locText}</span>
-                        {/if}
-                      {/if}
-                      {#if locText && timeText}
-                        <span class="subtitle-bullet">•</span>
-                      {/if}
-                      {#if timeText}
-                        <span
-                          class="time-text"
-                          title={`Taken ${formatMemoryCaptureTime(memory)}${isLate
-                            ? ` · ${memory.lateExact || memory.lateDuration || 'Posted late'}`
-                            : ''}`}
-                        >
-                          {timeText}
-                        </span>
-                      {/if}
-                    </div>
+                    {@render metadata()}
                   {/if}
                 </div>
 
@@ -352,7 +332,7 @@
               </div>
 
               <!-- Caption -->
-              {#if memory.caption}
+              {#if memory.caption?.trim()}
                 <div class="post-header-caption-wrap">
                   <p class="post-header-caption-text">{memory.caption}</p>
                 </div>
@@ -375,12 +355,12 @@
                   rawJson={memory.rawJson}
                   debugInfo={memory.debugInfo}
                 />
-                {#if memory.social?.realmojis.length}<ReactionStack {memory} hideReactionMark />{/if}
+                {#if memory.social}<ReactionStack {memory} />{/if}
               </div>
               {#if memory.social?.comments.length && $memoryHeaderSettings.showInteractions}
                 <div class="interaction-row">
-                  <button type="button" class="thread-link btn btn-secondary btn-sm" on:click={() => details.set({memory, tab: 'comments'})}>
-                    <MessageSquare size={16} fill="currentColor" aria-hidden="true" />
+                  <button type="button" class="thread-link" on:click={() => details.set({memory, tab: 'comments'})}>
+                    <MessageSquare size={18} fill="currentColor" aria-hidden="true" />
                     {#if memory.social.comments.length === 1}View comment{:else}View all {memory.social.comments.length} comments{/if}
                   </button>
                 </div>
@@ -595,7 +575,7 @@
     margin-left: auto;
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 2px;
   }
 
   .quick-download-btn {
@@ -620,39 +600,13 @@
   .post-header-row {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
     width: 100%;
-  }
-
-  .user-avatar-wrap {
-    width: 38px;
-    height: 38px;
-    border-radius: 50%;
-    overflow: hidden;
-    background: #181824;
-    border: 1px solid var(--border-subtle);
-    flex-shrink: 0;
-  }
-
-  .user-avatar-img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-  }
-
-  .user-avatar-placeholder {
-    width: 100%;
-    height: 100%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: linear-gradient(135deg, #2a2a3c, #161622);
-    color: #ffffff;
-    font-weight: 700;
-    font-size: 14px;
   }
 
   .user-meta-column {
+    flex: 1;
+    overflow-wrap: anywhere;
     display: flex;
     flex-direction: column;
     gap: 1px;
@@ -664,49 +618,6 @@
     font-weight: 700;
     color: #ffffff;
     letter-spacing: -0.01em;
-  }
-
-  .user-subtitle-row {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 11.5px;
-    color: var(--text-secondary);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .location-link {
-    min-width: 0;
-    padding: 0;
-    border: 0;
-    background: none;
-    color: var(--text-secondary);
-    font: inherit;
-    text-align: left;
-    cursor: pointer;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    text-decoration: underline;
-    text-decoration-color: transparent;
-    text-underline-offset: 2px;
-  }
-
-  .location-link:hover,
-  .location-link:focus-visible {
-    color: var(--text-main);
-    text-decoration-color: var(--text-secondary);
-  }
-
-  .location-link:focus-visible {
-    outline: 2px solid #7dd3fc;
-    outline-offset: 2px;
-    border-radius: 2px;
-  }
-
-  .subtitle-bullet {
-    opacity: 0.5;
   }
 
   .post-header-caption-wrap {
@@ -726,9 +637,31 @@
     word-break: break-word;
   }
 
-  .thread { width: 100%; min-width: 0; padding-inline: 8px; font-size: 14px; line-height: 23px; text-align: left; }
-  .interaction-row { width: 100%; display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-start; gap: 8px; padding-inline: 8px; }
-  .thread-link { min-height: 32px; gap: 7px; }
+  .bereal-style .post-header-caption-text { font-size: 17px; font-weight: 600; }
+  .bereal-style .user-name { font-size: 15px; }
+  .bereal-style { --feed-subtitle-size: 13px; }
+  .dual-frame-wrapper :global(.bereal-frame-container) { box-shadow: none; }
+  .thread, .interaction-row {
+    width: 100%;
+    min-width: 0;
+    padding-inline: 4px;
+    font-size: 14px;
+    line-height: 23px;
+    text-align: left;
+    color: white;
+  }
+  .interaction-row { margin-block: -6px -10px; }
+  .thread-link {
+    display: flex;
+    align-items: center;
+    min-height: 30px;
+    padding-inline: 0;
+    gap: 7px;
+    color: #99999d;
+    font-weight: 400;
+    cursor: pointer;
+  }
+  .thread-link:hover, .thread-link:focus-visible { color: white; }
   .thread button:hover, .thread button:focus-visible { color: var(--text-main); }
   .thread p { display: flex; gap: 5px; margin: 0; }
   .thread p button { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; line-height: inherit; cursor: pointer; }

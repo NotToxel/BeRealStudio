@@ -11,7 +11,7 @@ const { browser, closeBrowser } = await launchTestBrowser({ executablePath, head
 const base = process.env.STUDIO_UI_URL || 'http://127.0.0.1:1420';
 const settle = () => new Promise(resolve => setTimeout(resolve, 350));
 try {
-  for (const [width,height] of [[720,540],[1366,850]]) {
+  for (const [width,height] of [[720,540],[1366,850],[1600,900]]) {
     const page = await browser.newPage();
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
@@ -51,10 +51,14 @@ try {
       const url = performance.getEntriesByType('resource').find(e => e.name.includes('/src/lib/memoriesStore.ts')).name;
       const stores = await import(url);
       window.loading = stores.isLoadingMemories;
+      window.headerSettings = stores.memoryHeaderSettings;
       window.filters = stores.explorerFilter;
       window.resetTime = stores.resetFilters;
       const postedAt = '2026-01-01T00:00:00Z';
-      const social = { id:'test',postedAt,takenAt:postedAt,visibility:['friends'],realmojis:[],
+      const {cache} = await import('/src/lib/morphe.ts');
+      cache.set({ 'reaction.webp': 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=' });
+      const social = { id:'test',postedAt,takenAt:postedAt,visibility:['friends'],
+        realmojis:[{username:'alex',postedAt,emoji:'👍',url:'reaction.webp'}],
         comments:[{ username:'alex',postedAt,text:'Nice day' }] };
       stores.explorerData.update(data => ({...data,
         enhanced:{friends:[],events:data.memories.map(()=>social)},
@@ -73,6 +77,15 @@ try {
     await days[0].hover();
     await settle();
     assert.equal(await visibleCards(),1);
+    const weekday = await page.$eval('.show-card .cal-hover-date-val small', el => el.innerText);
+    assert.equal(weekday, await page.evaluate(() => new Date(2024,7,18).toLocaleDateString(undefined, {weekday:'long'})));
+    await page.evaluate(() => window.headerSettings.update(s => ({...s,showWeekdays:false})));
+    assert.equal(await page.$('.cal-hover-date-val small'),null);
+    await page.evaluate(() => window.headerSettings.update(s => ({...s,showWeekdays:true})));
+    if (width === 1600) {
+      await page.waitForSelector('.day-preview .stack .portrait img', {visible:true});
+      assert.equal(await page.$('.day-preview .stack .reaction-mark'), null);
+    }
     const previewText = () => page.$eval('.show-card .calendar-day-hover-card', el => el.innerText);
     assert.doesNotMatch(await previewText(), /retake/i);
     assert(await page.$eval('.show-card .cal-comments',button => {
@@ -82,7 +95,23 @@ try {
     if(process.env.STUDIO_UI_SHOTS) await page.screenshot({path:process.env.STUDIO_UI_SHOTS+'/calendar'+width+'.png'});
     await page.click('.show-card .cal-comments');
     await page.waitForSelector('dialog[aria-label="Memory details"]');
-    assert.equal(await page.$('dialog .retakes'), null);
+    assert.equal(await page.$('dialog .retake-chip'), null);
+    for (const count of [1, 12, 123]) {
+      await page.evaluate(async count => {
+        const { details } = await import('/src/lib/morphe.ts');
+        details.update(value => ({ ...value, memory: { ...value.memory, retakeCounter: count } }));
+      }, count);
+      const chip = await page.$eval('dialog .retake-chip', el => {
+        const icon = el.querySelector('svg').getBoundingClientRect();
+        const rect = el.getBoundingClientRect();
+        return {
+          text: el.innerText.trim(),
+          fits: el.scrollWidth <= el.clientWidth && icon.left - rect.left >= 10 &&
+            parseFloat(getComputedStyle(el).columnGap) >= 8 && rect.height >= 30,
+        };
+      });
+      assert.deepEqual(chip, { text: count + (count === 1 ? ' retake' : ' retakes'), fits: true });
+    }
     await page.keyboard.press('Escape');
     await page.waitForSelector('dialog[aria-label="Memory details"]',{hidden:true});
     await settle();
@@ -123,6 +152,32 @@ try {
     assert(await page.$eval('.loading-view',el=>el.clientHeight>=el.parentElement.clientHeight-1));
     await page.click('.loading-view button');
     await page.waitForSelector('.day-cell.has-memory');
+    await page.evaluate(async () => {
+      const url = performance.getEntriesByType('resource').find(e => e.name.includes('/src/lib/memoriesStore.ts')).name;
+      const stores = await import(url);
+      const {resolveMemoryDays} = await import('/src/lib/memoryDays.ts');
+      stores.activeFeedMemory.subscribe(memory => window.openId = memory?.id);
+      stores.explorerData.update(data => {
+        const [extra, main] = data.memories;
+        main.social = {...main.social, isMain:true};
+        extra.social = {...extra.social, isMain:false};
+        main.takenAt = '2024-08-24T15:00:00Z';
+        extra.takenAt = '2024-08-25T01:00:00Z';
+        main.id = 'day-main';
+        extra.id = 'overnight-extra';
+        const fixture = {...data, memories:[extra,main]};
+        resolveMemoryDays(fixture);
+        return fixture;
+      });
+      window.filters.update(f => ({...f, activity:{label:'Bonus only',ids:['overnight-extra']}}));
+    });
+    const cover = '#calendar-day-2024-08-24[data-feed-source="day-main"]';
+    await page.waitForSelector(cover);
+    assert.equal(await page.$$('.day-cell.has-memory').then(days => days.length), 1);
+    await page.click(cover);
+    await settle();
+    if (await page.$('.day-preview-action button')) await page.click('.day-preview-action button');
+    await page.waitForFunction(() => window.openId === 'overnight-extra', {timeout:3000});
     assert.deepEqual(errors,[]);
     console.log('PASS calendar comments, keyboard, feed and archive loader',width);
     await page.close();

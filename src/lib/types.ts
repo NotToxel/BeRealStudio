@@ -532,7 +532,7 @@ export interface BatchExportResult {
 
 export interface MemoryHeaderSettings {
   showLocation: boolean;
-  locationFormat: 'city_country' | 'suburb_city_country' | 'suburb_city' | 'city_only' | 'full' | 'custom';
+  locationFormat: 'city_country' | 'suburb_city_country' | 'suburb_city' | 'city_only' | 'country_only' | 'full' | 'custom';
   customLocationText?: string;
   showTimeTag: boolean;
   timeTagFormat: 'time_only' | 'date_only' | 'late_duration' | 'datetime' | 'smart_progressive' | 'custom';
@@ -541,6 +541,9 @@ export interface MemoryHeaderSettings {
   showLatePillsInGrid: boolean;
   showLatePillsInCalendar: boolean;
   showInteractions: boolean;
+  beRealFeedStyle: boolean;
+  showFeedCommentIcon: boolean;
+  showWeekdays: boolean;
   showRetakesInDetails: boolean;
   showRetakesInCalendar: boolean;
 }

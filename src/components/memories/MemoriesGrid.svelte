@@ -9,6 +9,7 @@
     openFeedAt,
     openContextMenu,
     memoryHeaderSettings,
+    memoryWeekday,
     isFirstBeRealOfDay,
     showMemoryOnMap,
     selectedMemoryIds,
@@ -541,13 +542,14 @@
                     debugInfo={memory.debugInfo}
                   />
 
-                  {#if memory.social}<ReactionStack {memory} compact/>{/if}
-                  <!-- Simple Caption Floating Overlay on Photo Hover (Compact) -->
-                  {#if memory.caption}
-                    <div class="card-caption-hover-bubble" role="tooltip">
-                      <span class="caption-bubble-text">{memory.caption}</span>
-                    </div>
-                  {/if}
+                  <div class="card-overlays">
+                    {#if memory.caption?.trim()}
+                      <div class="card-caption-hover-bubble" role="tooltip">
+                        <span class="caption-bubble-text">{memory.caption}</span>
+                      </div>
+                    {/if}
+                    {#if memory.social}<ReactionStack {memory} compact/>{/if}
+                  </div>
 
                   <!-- Hover Overlay Subtext info -->
                   <div class="card-caption-strip">
@@ -559,6 +561,9 @@
                       
                       <!-- Rich Date & Time Tooltip Popover -->
                       <div class="date-rich-tooltip" role="tooltip">
+                        {#if $memoryHeaderSettings.showWeekdays}
+                          <span class="tooltip-time-val">{memoryWeekday(memory)}</span>
+                        {/if}
                         <div class="tooltip-row">
                           <Clock size={11} class="text-sky-400" />
                           <span class="tooltip-time-val">{memory.timeFormatted || 'Unknown time'}</span>
@@ -1012,23 +1017,29 @@
   }
 
   /* Sleek & High-Performance Caption Floating Overlay on Photo Hover */
-  .card-caption-hover-bubble {
+  .card-overlays {
     position: absolute;
-    bottom: 34px;
-    left: 8px;
-    right: 8px;
-    background: rgba(10, 10, 16, 0.94);
-    border: 1px solid rgba(255, 255, 255, 0.18);
-    border-radius: 999px;
-    padding: 4px 10px;
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.8);
+    inset: auto 9px calc(var(--metadata-height) + 8px);
+    display: grid;
+    gap: 8px;
+    pointer-events: none;
+    z-index: 15;
+  }
+  .card-overlays :global(.stack.compact) { position: static; }
+  .card-caption-hover-bubble {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    background: rgba(10, 10, 14, 0.84);
+    backdrop-filter: blur(10px);
+    border-radius: 9px;
+    padding: 7px 9px;
     opacity: 0;
     visibility: hidden;
     transform: translateY(4px);
     pointer-events: none;
     transition: opacity 0.16s ease, transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), visibility 0.16s ease;
     z-index: 15;
-    text-align: center;
+    text-align: left;
   }
 
   .grid-card-wrap:hover .card-caption-hover-bubble,
@@ -1039,10 +1050,10 @@
   }
 
   .caption-bubble-text {
-    font-size: var(--type-caption);
-    font-weight: 500;
+    font-size: 12px;
+    font-weight: 550;
     color: #f1f5f9;
-    line-height: 1.3;
+    line-height: 1.4;
     display: -webkit-box;
     -webkit-line-clamp: 2;
     line-clamp: 2;

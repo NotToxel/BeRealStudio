@@ -100,7 +100,7 @@ try {
           userName: 'owner',
           uniqueMonths: [...data.uniqueMonths, '2023-12'],
           memories: data.memories.map((m,i) => i === 2 ? {
-            ...m, timezoneOverride:'Asia/Tokyo', timezone:undefined, location:undefined,
+            ...m, caption:'A long caption that should wrap without hiding the comments button or reactions', timezoneOverride:'Asia/Tokyo', timezone:undefined, location:undefined,
             monthKey:'2023-12', year:2023, month:12, city:'', locationName:'', country:'',
           } : i === 3 ? {...m, timezoneOverride:'Asia/Singapore', timezone:undefined, location:undefined} : {...m}),
           enhanced: { original: 'original.zip', matched: data.memories.length - 1, added: 1, retained: 0, events: data.memories.map((_, i) => i === 0 ? {...social,comments:[...social.comments,...social.comments]} : i === 1 ? {...social,comments:[]} : i === 2 ? {...social,comments:social.comments.slice(0,1),realmojis:social.realmojis.slice(0,1)} : social), friends: [null, {friendUsername:'friendOnly', friendFullname:'Friend with a very long name that should never push the rest of the directory off screen',createdAt:'2022-01-01T00:00:00Z'}, {friendUsername:'Person1',friendFullname:'Alex Example',createdAt:'invalid'}], folder: 'phone', folderStamp: 'snapshot' },
@@ -125,6 +125,15 @@ try {
               : path,
         invoke: async (cmd, args) => {
           window.testRequests.push(cmd);
+          if (cmd === 'photo_search_status') return { downloaded: 0, total: 100, baseReady: false };
+          if (cmd === 'prepare_photo_search') return {
+            indexed: args.memories.length, canceled: false, skipped: 0,
+            suggestions: args.memories.map(({id}, i) => ({id, topic: i ? null : 'Coffee on back camera'})),
+          };
+          if (cmd === 'search_photo_content') {
+            window.searchFilters = args.filters;
+            return [fixture.memories[0].id];
+          }
           if (cmd === 'list_common_timezones') return [{value:'Europe/London',label:'London'},{value:'Asia/Tokyo',label:'Tokyo'}];
           if (cmd === 'morphe_setting') return args.value ?? true;
           if (cmd === 'profile_history') return [{path:'avatar.webp', seen:1717500000000}];
@@ -295,19 +304,75 @@ try {
     await page.click('[aria-label="Travel time zones"] .btn-modal-close');
     await page.waitForSelector('.saved-trigger', {hidden:true});
     const gridTop = () => page.$eval('.memories-scroll-viewport', el => el.getBoundingClientRect().top);
+    for (const width of [720, 1280]) {
+      await page.setViewport({width, height: 900});
+      await new Promise(resolve => setTimeout(resolve, 350));
+      assert(await page.$eval('.search-input-wrap', wrap => {
+        const box = wrap.getBoundingClientRect();
+        const field = wrap.querySelector('input').getBoundingClientRect();
+        const button = wrap.querySelector('.visual-toggle').getBoundingClientRect();
+        return button.right < box.right && button.top > box.top && button.bottom < box.bottom &&
+          field.right <= button.left && field.width > 120;
+      }), 'AI Search fits inside the field at ' + width);
+      await page.click('.search-input');
+      assert(await page.$eval('.search-input', input =>
+        document.activeElement === input && getComputedStyle(input).outlineStyle === 'none' &&
+        getComputedStyle(input.closest('.search-input-wrap')).outlineStyle === 'none'
+      ), 'Pointer focus has no yellow outline at ' + width);
+      await page.keyboard.press('Tab');
+      await page.waitForSelector('.visual-toggle:focus', {timeout: 2500});
+      await page.keyboard.down('Shift');
+      await page.keyboard.press('Tab');
+      await page.keyboard.up('Shift');
+      await page.waitForFunction(() => {
+        const input = document.querySelector('.search-input');
+        const style = getComputedStyle(input.closest('.search-input-wrap'));
+        return document.activeElement === input && style.outlineStyle === 'solid' && parseFloat(style.outlineWidth) > 0;
+      }, {timeout: 2500});
+    }
     const beforeSetup = await gridTop();
+    await page.hover('.visual-toggle');
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('.visual-toggle')).color === 'rgb(255, 230, 0)');
     await page.click('.visual-toggle');
     await page.waitForSelector('#photo-content-search .setup-row', {visible:true});
     assert.equal(await gridTop(), beforeSetup, 'Opening AI Search setup must not move the grid');
     assert.equal(await page.$('#photo-content-search .examples'), null);
-    await page.focus('.search-input');
-    assert(await page.$eval('.search-input', el => {
-      const style = getComputedStyle(el);
-      return document.activeElement === el && style.outlineStyle === 'solid' && parseFloat(style.outlineWidth) > 0;
-    }));
+    assert.equal(await page.$eval('.search-input-wrap', el => getComputedStyle(el).outlineStyle), 'none');
     await page.click('.visual-toggle');
     await page.waitForSelector('#photo-content-search', {hidden:true});
     assert.equal(await gridTop(), beforeSetup, 'Closing AI Search setup must not move the grid');
+    await page.click('.visual-toggle');
+    await page.click('#photo-content-search .btn-primary');
+    await page.waitForSelector('.search-placeholder kbd');
+    await page.hover('.visual-toggle');
+    const activeSearch = () => page.waitForFunction(() => {
+      const toggle = document.querySelector('.visual-toggle');
+      return toggle.getAttribute('aria-pressed') === 'true' && getComputedStyle(toggle).backgroundColor === 'rgb(255, 230, 0)';
+    });
+    await activeSearch();
+    await page.hover('.search-input');
+    await activeSearch();
+    await snap('active-search');
+    assert.equal(await gridTop(), beforeSetup);
+    await page.focus('.search-input');
+    await page.keyboard.press('Tab');
+    await page.waitForFunction(() => window.searchFilters?.camera === 'primary');
+    assert.equal(await page.$eval('.search-input', el => el.value), 'Coffee on back camera');
+    assert(await page.$eval('.search-input', input =>
+      document.activeElement === input && getComputedStyle(input).outlineStyle === 'none' &&
+      getComputedStyle(input.closest('.search-input-wrap')).outlineStyle === 'none'
+    ), 'Accepting an AI suggestion keeps focus without a yellow outline');
+    await page.keyboard.press('Tab');
+    await page.keyboard.down('Shift');
+    await page.keyboard.press('Tab');
+    await page.keyboard.up('Shift');
+    assert.equal(await page.$eval('.search-input-wrap', el => getComputedStyle(el).outlineStyle), 'solid');
+    await page.click('.clear-search-btn');
+    assert.equal(await page.$('.search-placeholder kbd'), null);
+    await page.click('.visual-toggle');
+    await page.waitForFunction(() => document.querySelector('.visual-toggle')?.getAttribute('aria-pressed') === 'false');
+    await page.waitForSelector('.grid-card-wrap .stack .portrait img');
+    assert.equal(await page.$('.grid-card-wrap .stack .reaction-mark'), null);
     await page.waitForSelector('.stack button');
     await page.evaluate(async () => {
       const { memoryHeaderSettings } = await import('/src/lib/memoriesStore.ts');
@@ -408,13 +473,57 @@ try {
     assert.deepEqual(await cityBox(), initialCity);
     await page.click('.search-input');
     await page.waitForFunction(() => document.querySelectorAll(".grid-card-wrap").length === 1);
+    const previousViewport = page.viewport();
+    for (const width of [720, 1280]) {
+      await page.setViewport({width, height: 800});
+      await page.hover('.grid-card-wrap .bubble');
+      await page.waitForFunction(() => {
+        const caption = document.querySelector('.card-caption-hover-bubble');
+        return caption && getComputedStyle(caption).opacity === '1';
+      }, {timeout: 4000});
+      assert(await page.$eval('.grid-card-wrap', card => {
+        const caption = card.querySelector('.card-caption-hover-bubble').getBoundingClientRect();
+        const button = card.querySelector('.bubble');
+        const rect = button.getBoundingClientRect();
+        return caption.bottom < rect.top && button.contains(document.elementFromPoint(
+          rect.left + rect.width / 2, rect.top + rect.height / 2));
+      }));
+      await snap('caption-comments-' + width);
+    }
+    await page.setViewport(previousViewport);
     await page.click('.grid-card-wrap');
     await page.waitForSelector('.thread-link');
     assert.equal(await page.$eval('.thread-link', el => el.innerText), 'View comment');
     assert(await page.$('.thread-link svg'));
+    assert.equal(await page.$eval('.thread-link', el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)');
+    assert.equal(await page.$('.feed-post-card .bubble'), null);
+    const feedCaptionSize = () => page.$eval('.post-header-caption-text', el => getComputedStyle(el).fontSize);
+    assert.equal(await feedCaptionSize(), '14px');
+    await page.click('[aria-label="Display options"]');
+    const toggleDisplay = label => page.$eval('[aria-label="Memory display"]', (panel, label) =>
+      [...panel.querySelectorAll('.label-text')].find(el => el.textContent.trim() === label).click(), label);
+    await toggleDisplay('BeReal feed style');
+    assert.equal(await feedCaptionSize(), '17px');
+    const timeTitle = () => page.$eval('.feed-post-card .time-text', el => el.title);
+    const weekdayTitle = await timeTitle();
+    await toggleDisplay('Weekdays in date details');
+    assert.notEqual(await timeTitle(), weekdayTitle);
+    await toggleDisplay('Weekdays in date details');
+    assert.equal(await timeTitle(), weekdayTitle);
+    assert.equal(await page.$('.feed-post-card .bubble'), null);
+    await toggleDisplay('Comment icon on photo');
+    assert.equal(await page.$eval('.feed-post-card .bubble', el => el.innerText.trim()), '1');
+    await toggleDisplay('BeReal feed style');
+    await page.click('[aria-label="Display options"]');
+    assert.equal(await feedCaptionSize(), '14px');
     await new Promise(r => setTimeout(r,350));
     assert(await page.$('.feed-top-bar .perspective-floating-pill'));
     await snap('comment-preview');
+    await page.click('.feed-post-card .bubble');
+    await page.waitForSelector('dialog[open] .comment', {timeout: 4000});
+    assert.equal(await page.$eval('dialog[open] .caption', el => el.offsetHeight), 52);
+    await page.click('dialog[open] [aria-label="Close"]');
+    await page.waitForSelector('dialog[open] .comment', {hidden: true});
     await page.click('.feed-post-card .stack button');
     await page.waitForSelector('dialog .rail button');
     await page.click('dialog .rail button');
@@ -430,11 +539,25 @@ try {
     await page.click('[aria-label="Clear Month filter"]');
     for (const width of [1024, 1920]) {
       await page.setViewport({ width, height: 900 });
-      for (const label of ['Country', 'City', 'Year', 'Month', 'Audience']) {
+      for (const label of ['Country', 'City', 'Year', 'Month', 'Retakes', 'Activity', 'Audience']) {
         await chooseGroup(label);
         const box = await page.$eval('.custom-popover-menu', (el) => el.getBoundingClientRect().toJSON());
         const edge = await page.$eval('.filter-bar-container', el => el.getBoundingClientRect().right);
         assert(box.right <= edge, label + ' overflows the filter bar');
+        if (label === 'Retakes') {
+          const items = await page.$$eval('.custom-popover-menu .popover-item-title', els => els.map(el => el.textContent.trim()));
+          assert.deepEqual(items, ['0 retakes', '1 retake', '2 retakes', '4 retakes']);
+          await page.click('.custom-popover-menu .popover-item[aria-pressed]');
+          assert.equal(await page.$eval('.custom-popover-menu [aria-pressed=true]', el => el.innerText.includes('0 retakes')), true);
+          await page.click('.custom-popover-menu .popover-item');
+          await page.waitForSelector('.custom-popover-menu', {hidden:true});
+        }
+        if (label === 'Activity') {
+          const icons = await page.$$eval('.multi-option .popover-item-left', rows =>
+            rows.map(row => [row.querySelector('.popover-item-title').textContent.trim(), row.querySelectorAll(':scope > svg').length]).sort());
+          assert.deepEqual(icons, [['No activity', 1], ['With RealMojis', 1], ['With comments', 1], ['With music', 1]]);
+          await snap('activity-filter-' + width);
+        }
         if (label === 'Audience') {
           assert(Number(await page.$eval('.multi-option .item-count-badge', el => el.textContent)) > 0);
         }
@@ -450,6 +573,7 @@ try {
     }
     await page.setViewport({ width: 1280, height: 900 });
     await chooseGroup('People');
+    assert.equal(await page.$('.option-search input:focus'), null);
     await page.click(frequency);
     const ranked = await page.$$eval('.multi-option .item-count-badge', els => els.map(e=>Number(e.textContent)));
     assert.deepEqual(ranked,[...ranked].sort((a,b)=>b-a));
@@ -621,6 +745,7 @@ try {
     await page.waitForSelector('dialog[open] .comment');
     await page.click('.comment:nth-last-child(1) button');
     await page.waitForSelector('.people .person');
+    assert.equal(await page.$eval('.person .portrait', el => el.textContent.trim()), 'AE');
     await snap('profile');
     await page.click('.people .avatarAction button');
     await page.waitForSelector('.person .avatarAction small');
@@ -660,12 +785,29 @@ try {
     await page.waitForSelector('dialog .large', {hidden:true});
     await page.click('.people .back');
     await page.waitForSelector('.directory');
+    const directorySearch = '.people input[aria-label="Search people"]';
+    assert.equal(await page.$(directorySearch + ':focus'), null);
+    await page.click(directorySearch);
+    assert(await page.$eval(directorySearch, el => document.activeElement === el && getComputedStyle(el).outlineStyle === 'none'));
+    await page.keyboard.press('Tab');
+    await page.keyboard.down('Shift');
+    await page.keyboard.press('Tab');
+    await page.keyboard.up('Shift');
+    assert(await page.$eval(directorySearch, el => document.activeElement === el && getComputedStyle(el).outlineStyle === 'solid'));
     assert(!(await page.$eval('.directory', (e) => e.innerText)).includes('owner'));
     await page.click('.people [role="switch"]');
     await page.waitForFunction(() => document.querySelector('.directory')?.innerText.includes('owner'));
     assert.match(await page.$eval('.directory', e=>e.innerText), /friendOnly/);
     assert.equal(await page.$$eval('.directory button.row', els=>els.length), 7);
     await snap('directory');
+    await page.click('.directory button.row');
+    await page.waitForSelector('.people .back');
+    await page.click('[aria-label="Go back"]');
+    await page.waitForSelector('.people .directory', {timeout:4000});
+    await page.click('[aria-label="Go forward"]');
+    await page.waitForSelector('.people .back', {timeout:4000});
+    await page.click('[aria-label="Go back"]');
+    await page.waitForSelector('.people .directory', {timeout:4000});
     await page.setViewport({width:720,height:720});
     assert(await page.$eval('.directory', el=>el.scrollWidth<=el.clientWidth));
     await page.click('.columns button:nth-child(5)');
@@ -747,6 +889,16 @@ try {
     await page.click('.people nav button:first-child');
     await page.click('.people nav button:nth-child(2)');
     await page.waitForSelector('.timeline .day h4');
+    const checkLabels = async layout => {
+      assert(await page.$eval(layout, el => {
+        const reaction = el.querySelector('.event-kind:not(.comment)');
+        const comment = el.querySelector('.event-kind.comment');
+        return reaction && comment && getComputedStyle(reaction).color !== getComputedStyle(comment).color &&
+          [reaction, comment].every(label => getComputedStyle(label).borderWidth === '0px') &&
+          !el.querySelector('.event .reaction-mark');
+      }), layout + ' uses distinct inline activity labels');
+    };
+    await checkLabels('.timeline');
     assert.deepEqual(await page.$$eval('.interval button', buttons => buttons.map(b => b.textContent.trim())),
       ['Day', 'Week', 'Month', 'Year']);
     for (const [index, unit] of [[2, 'Week'], [3, 'Month'], [4, 'Year'], [1, 'Day']]) {
@@ -761,8 +913,18 @@ try {
     await page.click('.bulk button:last-child');
     assert(await page.$('.timeline .event'));
     assert.equal(await page.$('.timeline .summary-toggle[aria-expanded=false]'), null);
+    for (const width of [720, 1440]) {
+      await page.setViewport({width, height: 850});
+      await page.$eval('.timeline', el => el.scrollIntoView());
+      assert(await page.$eval('.timeline', el =>
+        el.clientWidth === document.querySelector('.activity-heading').clientWidth && el.scrollWidth <= el.clientWidth));
+      await snap('timeline-' + width);
+    }
     await page.click('.activity-heading .modes button:last-child');
     await page.waitForSelector('.events.log .event');
+    await checkLabels('.events.log');
+    await page.waitForSelector('.timeline', {hidden:true});
+    await snap('activity-log');
     assert.equal(await page.evaluate(() => localStorage.getItem('studio-person-activity')), 'log');
     await page.click('.event');
     await page.waitForSelector('.thread');
@@ -800,6 +962,14 @@ try {
         return {...m,id:'month-'+index, social:{...m.social,comments:[],realmojis:[{...m.social.realmojis[0], postedAt}]}};
       })}));
     });
+    await page.setViewport({width:1646,height:1026});
+    await page.click('.people .date');
+    await page.waitForSelector('.activity-months button:nth-child(48)', {timeout:4000});
+    await new Promise(resolve => setTimeout(resolve,250));
+    assert(await page.$eval('.activity-months', el => el.scrollHeight <= el.clientHeight));
+    await snap('dates-wide');
+    await page.click('[aria-label="Filter by interaction date"] .btn-primary');
+    await page.waitForSelector('.activity-months', {hidden:true});
     await page.click('.people nav button:nth-child(3)');
     await page.setViewport({width:720,height:780});
     for (const mode of ['first','last']) {
@@ -849,6 +1019,18 @@ try {
     assert(await page.$$eval('.activity-card', cards => cards.some(card =>
       card.innerText.includes('Morphe backup') && card.innerText.includes('5 RealMojis') && card.innerText.includes('phone'))));
     await snap('import-activity');
+    await page.setViewport({width: 680, height: 800});
+    await snap('history-compact');
+    await page.click('.clear-history');
+    await page.waitForSelector('.clear-history-dialog[open]');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.clear-history-dialog', {hidden: true});
+    assert(await page.$('.activity-card'));
+    await page.click('.clear-history');
+    await page.click('.clear-history-dialog .btn-danger');
+    await page.waitForSelector('.history-list', {hidden: true});
+    assert(await page.$('.active-job-card'));
+    assert.equal(await page.$('.clear-history'), null);
     assert.deepEqual(errors, []);
     console.log(
       'PASS background import, image review, details navigation, People, feed, linked ZIP reopen and confirmed removal',

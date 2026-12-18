@@ -7,12 +7,12 @@ import { isMemoryVideo, getFormattedExportFilename, memoryExportSavePath } from 
 import { exportSingleMemory, renderPhotoPreview } from '$lib/tauri';
 import { save } from '@tauri-apps/plugin-dialog';
 
-export function timestamps(post: ExplorerMemory) {
+export function timestamps(post: ExplorerMemory, showWeekday = false) {
   const zone = post.timezoneOverride || post.timezone || getSystemTimezone();
   const taken = new Date(post.takenAt);
   const posted = new Date(post.social?.postedAt || '');
   try {
-    const date = new Intl.DateTimeFormat(undefined, { timeZone: zone, dateStyle: 'medium' });
+    const date = new Intl.DateTimeFormat(undefined, { timeZone: zone, dateStyle: showWeekday ? 'full' : 'medium' });
     const clock = new Intl.DateTimeFormat(undefined, { timeZone: zone, timeStyle: 'medium', hourCycle: 'h23' });
     const offset = new Intl.DateTimeFormat(undefined, { timeZone: zone, timeZoneName: 'longOffset' })
       .formatToParts(taken).find(part => part.type === 'timeZoneName')?.value;
