@@ -2,16 +2,19 @@
 
 [Download the latest release](https://github.com/NotToxel/BeRealStudio/releases/latest) · [All release notes](docs/releases/)
 
-## 3.0.0 — AI Search, People and recap editing
+## 3.0.0 — Rediscover your BeReals
 
-- **AI Search** finds photos by what’s in them. Combine a description with filters for camera, place, date, time of day or retakes.
-- **People** connects comments and RealMojis to the original posts. Open a Morphe backup or link it to a BeReal export through experimental imports.
-- **Recaps** can start from selected memories. Use the soundtrack waveform and average time per photo to adjust the pace and preview text on your photos.
-- **Photo exports** support resumable rotation reviews, camera mirroring, individual undo and custom date and camera labels in filenames. Browse past jobs by month in Activity.
-- Repeat batch exports skip identical files and ask before replacing different ones. Recaps use the photo dates and song title, with numbered copies for new versions.
-- Extra posts taken after midnight stay with the correct BeReal day.
-- The map switches to its offline overview if street tiles stop loading.
-- Read release notes and approve verified updates in Studio on supported installations. The Windows installer also lets you repair Studio while keeping your settings and libraries.
+- **AI Search** finds scenes and colors in either camera, even without captions. Try suggestions from your library and filter by place, weekday, hour, lateness or retakes.
+- **Memories** has a customizable feed, clearer photo groups on busy maps and offline place labels. Extra posts after midnight stay with their original BeReal day.
+- **People and Insights** connect comments and RealMojis to the original posts. Explore a friend’s reaction collection, response times and monthly activity with an experimental Morphe import.
+- **Saved libraries** let you switch archives, preview changes before importing and download reactions and profile photos for offline use.
+- **Faster scans** reuse earlier results and can use hardware acceleration. Search indexed photos while the rest of the archive is processing.
+- **Editing** lets you resume reviews, mirror either camera and undo individual changes. Review travel time zone suggestions for photos without GPS.
+- **Photos** previews layouts on your own pictures and lets you customize date and camera labels in filenames.
+- **Recap** starts from selected memories. Use the soundtrack waveform, pacing controls and text previews to shape the video.
+- **Repeat exports** skip identical photos and ask before replacing files. Recaps suggest names from photo dates and music, with numbered copies for new cuts.
+- **Activity** shows processing stages and lets you browse past jobs by month, inspect settings and open the results.
+- **Updates** can download in the background on supported installations. The Windows installer also offers repair and clean reinstall options.
 
 [Full release notes](docs/releases/v3.0.0.md)
 
