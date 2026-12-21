@@ -1,6 +1,7 @@
 <script lang="ts">
+  import { getSystemTimezone, withSystemTimezone } from '$lib/timezones';
   import NavigationState from '$components/NavigationState.svelte';
-  import { onMount, tick } from 'svelte';
+  import { onMount } from 'svelte';
   import { listCommonTimezones } from '$lib/tauri';
   import type { TimezoneOption } from '$lib/types';
   import Globe from 'lucide-svelte/icons/globe';
@@ -8,12 +9,12 @@
   import Check from 'lucide-svelte/icons/check';
   import Search from 'lucide-svelte/icons/search';
   import X from 'lucide-svelte/icons/circle-x';
-  import Sparkles from 'lucide-svelte/icons/sparkles';
+  import { pickerPopover } from '$lib/pickerPopover';
 
-  export let value: string = 'Europe/London';
+  export let value: string = getSystemTimezone();
   export let timezones: TimezoneOption[] = [];
   export let label: string = 'Default Capture Timezone (Missing GPS)';
-  export let description: string = 'Applied automatically to memories lacking location coordinates to calculate authentic local capture time and Daylight Saving Time (e.g. BST vs GMT, EDT vs EST).';
+  export let description: string = 'For memories without GPS, Studio uses this time zone and adjusts for daylight saving on the capture date.';
   export let variant: 'card' | 'inline' | 'compact' | 'embedded' = 'card';
   export let onChange: ((tz: string) => void) | undefined = undefined;
 
@@ -21,41 +22,10 @@
   export let dismiss: (() => void) | undefined = undefined;
   let isOpen = false;
 
-  function floatMenu(panel: HTMLDivElement) {
-    if (!anchor) return;
-    const trigger = anchor;
-    const list = trigger.closest('.saved-list');
-    function position() {
-      const rect = trigger.getBoundingClientRect();
-      const bounds = list?.getBoundingClientRect();
-      if (bounds && (rect.bottom < bounds.top || rect.top > bounds.bottom)) {
-        dismiss?.();
-        return;
-      }
-      const below = window.innerHeight - rect.bottom - 16;
-      const above = rect.top - 16;
-      const flip = below < 280 && above > below;
-      panel.style.maxHeight = Math.max(0, flip ? above : below) + 'px';
-      panel.style.left = Math.max(10, Math.min(rect.left, window.innerWidth - panel.offsetWidth - 10)) + 'px';
-      panel.style.top = flip ? 'auto' : rect.bottom + 6 + 'px';
-      panel.style.bottom = flip ? window.innerHeight - rect.top + 6 + 'px' : 'auto';
-    }
-    panel.showPopover();
-    position();
-    if (document.documentElement.dataset.focusModality === 'keyboard') panel.querySelector('input')?.focus({ preventScroll:true });
-    list?.addEventListener('scroll', position);
-    window.addEventListener('resize', position);
-    return { destroy() {
-      list?.removeEventListener('scroll', position);
-      window.removeEventListener('resize', position);
-    }};
-  }
+  let trigger: HTMLButtonElement;
   let searchQuery = '';
-  let containerRef: HTMLElement | null = null;
-  let inlinePopover: HTMLDivElement;
-
-  $: selectedTz = timezones.find((t) => t.value === value) || (timezones.length > 0 ? timezones[0] : null);
-
+  let containerRef: HTMLElement;
+  let results: HTMLDivElement;
   let activeRegionFilter: string = 'all';
 
   const regionTabs = [
@@ -67,7 +37,7 @@
     { id: 'Africa', label: 'Africa' },
   ];
 
-  $: filteredTimezones = timezones.filter((tz) => {
+  $: filteredTimezones = options.filter((tz) => {
     if (activeRegionFilter !== 'all') {
       if (activeRegionFilter === 'Australia') {
         if (!tz.value.startsWith('Australia/') && !tz.value.startsWith('Pacific/')) return false;
@@ -79,6 +49,8 @@
     const q = searchQuery.toLowerCase().trim();
     return tz.label.toLowerCase().includes(q) || tz.value.toLowerCase().includes(q);
   });
+
+  $: if (results && filteredTimezones) results.scrollTop = 0;
 
   const popularHubs = [
     { label: 'London', query: 'Europe/London' },
@@ -99,55 +71,46 @@
     { label: 'UTC', query: 'UTC' },
   ];
 
+  // Keep the quick choices searchable when the desktop list is unavailable.
+  $: options = timezones.length ? withSystemTimezone(timezones) : popularHubs.map(hub => ({ value: hub.query, label: hub.label }));
+  $: selectedTz = options.find(tz => tz.value === value);
+
   onMount(async () => {
     if (!timezones || timezones.length === 0) {
       try {
-        timezones = await listCommonTimezones();
+        timezones = (await listCommonTimezones()) ?? [];
       } catch (e) {
         console.error('Failed to load timezones:', e);
       }
     }
     if (!value && timezones.length > 0) {
-      const london = timezones.find((t) => t.value === 'Europe/London');
-      value = london ? london.value : timezones[0].value;
+      value = getSystemTimezone();
       if (onChange) onChange(value);
     }
   });
 
-  async function toggleDropdown() {
-    isOpen = !isOpen;
-    if (isOpen) {
-      searchQuery = '';
-      await tick();
-      if (variant === 'embedded') {
-        inlinePopover?.scrollIntoView({ block: 'nearest' });
-      }
-    }
+  function closeMenu() {
+    isOpen = false;
+    if (anchor) dismiss?.();
+  }
+
+  $: if (!isOpen && !anchor) {
+    searchQuery = '';
+    activeRegionFilter = 'all';
   }
 
   function handleSelect(tzVal: string) {
     value = tzVal;
     isOpen = false;
-    searchQuery = '';
-    activeRegionFilter = 'all';
     if (onChange) onChange(tzVal);
   }
 
   function handleOutsideClick(e: MouseEvent) {
-    if (anchor && !anchor.contains(e.target as Node) && !containerRef?.contains(e.target as Node)) dismiss?.();
-    if (isOpen && containerRef && !containerRef.contains(e.target as Node)) {
-      isOpen = false;
-      searchQuery = '';
-      activeRegionFilter = 'all';
-    }
+    if (!anchor?.contains(e.target as Node) && !containerRef?.contains(e.target as Node)) closeMenu();
   }
 
   function handleKeydown(e: KeyboardEvent) {
-    if (e.key === 'Escape' && isOpen) {
-      isOpen = false;
-      searchQuery = '';
-      activeRegionFilter = 'all';
-    }
+    if (e.key === 'Escape' && (isOpen || anchor)) closeMenu();
   }
 </script>
 
@@ -155,728 +118,139 @@
 
 <svelte:window on:click={handleOutsideClick} on:keydown={handleKeydown} />
 
-{#if variant === 'card'}
-  <div class="tz-card-wrapper card" class:is-open={isOpen} bind:this={containerRef}>
-    <div class="tz-card-left">
-      <div class="tz-card-icon">
-        <Globe size={18} class="text-amber-400" />
-      </div>
-
-      <div class="tz-card-info">
-        <div class="tz-title-row">
-          <span class="tz-title font-bold text-white text-sm">{label}</span>
-          <span class="badge badge-yellow tabular-nums text-xs">DST-aware</span>
-          <span class="badge badge-sky tabular-nums text-xs">EXIF OffsetTime</span>
-        </div>
-
-        {#if description}
-          <span class="text-xs text-secondary tz-desc">{description}</span>
-        {/if}
-
-        <div class="tz-meta-row tabular-nums text-xs">
-          <span class="text-muted">Active:</span>
-          <span class="active-tz-pill">{selectedTz?.value || value || 'Europe/London'}</span>
-          <span class="active-tz-label text-secondary">&bull; {selectedTz?.label || 'London (GMT/BST)'}</span>
-        </div>
-      </div>
+<div class="timezone-picker" class:tz-card-wrapper={variant === 'card'} class:embedded={variant === 'embedded'} class:anchored={anchor} bind:this={containerRef}>
+  {#if variant === 'card'}
+    <div class="tz-info">
+      <strong>{label}</strong>
+      {#if description}<p>{description}</p>{/if}
     </div>
-
-    <div class="tz-card-right">
-      <div class="tz-trigger-wrapper">
-        <button
-          type="button"
-          class="tz-trigger-btn"
-          class:is-active={isOpen}
-          on:click={toggleDropdown}
-          aria-haspopup="listbox"
-          aria-expanded={isOpen}
-          title="Click to change default capture timezone"
-        >
-          <div class="tz-trigger-content">
-            <Globe size={14} class="text-amber-400" />
-            <span class="tabular-nums text-xs font-bold text-white">{selectedTz?.value || value}</span>
-          </div>
-          <ChevronDown size={14} class="chevron-icon {isOpen ? 'rotate-180' : ''}" />
-        </button>
-
-        {#if isOpen}
-          <div class="tz-popover" role="listbox">
-            <!-- Search header -->
-            <div class="tz-popover-search">
-              <Search size={14} class="search-icon" />
-              <input
-                type="search"
-                class="tz-search-field tabular-nums"
-                placeholder="Search city, region or UTC..."
-                bind:value={searchQuery}
-              />
-              {#if searchQuery}
-                <button type="button" class="btn-clear-search" on:click={() => (searchQuery = '')} aria-label="Clear search">
-                  <X size={12} />
-                </button>
-              {/if}
-            </div>
-
-            <!-- Region Filter Tabs -->
-            <div class="tz-region-tabs">
-              {#each regionTabs as tab}
-                <button
-                  type="button"
-                  class="region-tab-btn"
-                  class:is-active={activeRegionFilter === tab.id}
-                  on:click={() => (activeRegionFilter = tab.id)}
-                >
-                  {tab.label}
-                </button>
-              {/each}
-              <span class="tz-count-pill">{filteredTimezones.length}</span>
-            </div>
-
-            <!-- Quick Hub Pills -->
-            <div class="tz-quick-hubs">
-              {#each popularHubs as hub}
-                <button
-                  type="button"
-                  class="hub-chip"
-                  class:is-active={value === hub.query}
-                  on:click={() => handleSelect(hub.query)}
-                >
-                  {hub.label}
-                </button>
-              {/each}
-            </div>
-
-            <!-- Timezone List -->
-            <div class="tz-options-list custom-thick-scrollbar">
-              {#each filteredTimezones as tz (tz.value)}
-                {@const isSelected = value === tz.value}
-                <button
-                  type="button"
-                  class="tz-option-item"
-                  class:is-selected={isSelected}
-                  on:click={() => handleSelect(tz.value)}
-                  role="option"
-                  aria-selected={isSelected}
-                >
-                  <div class="option-left">
-                    <div class="check-box" class:checked={isSelected}>
-                      {#if isSelected}
-                        <Check size={11} strokeWidth={3} />
-                      {/if}
-                    </div>
-                    <div class="option-meta">
-                      <span class="option-id tabular-nums text-xs">{tz.value}</span>
-                      <span class="option-label text-secondary">{tz.label}</span>
-                    </div>
-                  </div>
-                  {#if isSelected}
-                    <span class="current-badge">Selected</span>
-                  {/if}
-                </button>
-              {/each}
-
-              {#if filteredTimezones.length === 0}
-                <div class="tz-empty-msg">
-                  <span>No timezones match "{searchQuery}"</span>
-                </div>
-              {/if}
-            </div>
-
-            <!-- Footer -->
-            <div class="tz-popover-footer">
-              <span class="footer-hint text-muted">
-                <Sparkles size={11} class="text-amber-400" />
-                <span>DST offset is computed automatically per memory date</span>
-              </span>
-              <button type="button" class="btn-close-popover" on:click={() => (isOpen = false)}>
-                Close
-              </button>
-            </div>
-          </div>
-        {/if}
-      </div>
-    </div>
-  </div>
-{:else}
-  <!-- Inline / Compact Variant -->
-  <div class="tz-inline-wrapper" class:is-compact={variant === 'compact'} class:is-embedded={variant === 'embedded'} class:is-open={isOpen} bind:this={containerRef}>
-    {#if !anchor}
-    <button
-      type="button"
-      class="tz-trigger-btn inline-btn"
-      class:is-active={isOpen}
-      on:click={toggleDropdown}
-      aria-haspopup="listbox"
-      aria-expanded={isOpen}
-      aria-label={variant === 'embedded' ? `${label}: ${value}` : undefined}
-      title="Click to select timezone"
-    >
-      <div class="tz-trigger-content">
-        <Globe size={13} class="text-amber-400" />
-        <span class="tabular-nums text-xs text-white">{selectedTz?.value || value}</span>
-      </div>
-      <ChevronDown size={13} class="chevron-icon {isOpen ? 'rotate-180' : ''}" />
+  {/if}
+  {#if !anchor}
+    <button type="button" class="tz-trigger-btn" bind:this={trigger} aria-expanded={isOpen}
+      aria-label="{label}: {value}" title={selectedTz?.label || value}
+      on:click={() => isOpen = !isOpen}>
+      <Globe size={15} />
+      <span>{value || 'Choose time zone'}</span>
+      <ChevronDown size={14} />
     </button>
-
-    {/if}
-    {#if isOpen || anchor}
-      <div class="tz-popover inline-popover" role="listbox" aria-label={label} bind:this={inlinePopover}
-        popover={anchor ? 'manual' : undefined} use:floatMenu>
-        <!-- Search header -->
-        <div class="tz-popover-search">
-          <Search size={14} class="search-icon" />
-          <input
-            type="search"
-            class="tz-search-field tabular-nums"
-            placeholder="Search city or timezone..."
-            bind:value={searchQuery}
-          />
-          {#if searchQuery}
-            <button type="button" class="btn-clear-search" on:click={() => (searchQuery = '')} aria-label="Clear search">
-              <X size={12} />
-            </button>
-          {/if}
-        </div>
-
-        <!-- Region Filter Tabs -->
-        <div class="tz-region-tabs">
-          {#each regionTabs as tab}
-            <button
-              type="button"
-              class="region-tab-btn"
-              class:is-active={activeRegionFilter === tab.id}
-              on:click={() => (activeRegionFilter = tab.id)}
-            >
-              {tab.label}
-            </button>
-          {/each}
-          <span class="tz-count-pill">{filteredTimezones.length}</span>
-        </div>
-
-        <!-- Quick Hub Pills -->
-        <div class="tz-quick-hubs">
-          {#each popularHubs as hub}
-            <button
-              type="button"
-              class="hub-chip"
-              class:is-active={value === hub.query}
-              on:click={() => handleSelect(hub.query)}
-            >
-              {hub.label}
-            </button>
-          {/each}
-        </div>
-
-        <!-- Timezone List -->
-        <div class="tz-options-list custom-thick-scrollbar">
-          {#each filteredTimezones as tz (tz.value)}
-            {@const isSelected = value === tz.value}
-            <button
-              type="button"
-              class="tz-option-item"
-              class:is-selected={isSelected}
-              on:click={() => handleSelect(tz.value)}
-              role="option"
-              aria-selected={isSelected}
-            >
-              <div class="option-left">
-                <div class="check-box" class:checked={isSelected}>
-                  {#if isSelected}
-                    <Check size={11} strokeWidth={3} />
-                  {/if}
-                </div>
-                <div class="option-meta">
-                  <span class="option-id tabular-nums text-xs">{tz.value}</span>
-                  <span class="option-label text-secondary">{tz.label}</span>
-                </div>
-              </div>
-            </button>
-          {/each}
-
-          {#if filteredTimezones.length === 0}
-            <div class="tz-empty-msg">
-              <span>No timezones match "{searchQuery}"</span>
-            </div>
-          {/if}
-        </div>
+  {/if}
+  {#if isOpen || anchor}
+    <div class="tz-popover" popover="manual"
+      use:pickerPopover={{ trigger: anchor || trigger, close: closeMenu, alignEnd: variant === 'card', rowPicker: !!anchor }}>
+      <div class="tz-search">
+        <Search size={15} />
+        <input type="search" class="tz-search-field" aria-label="Search time zones" placeholder="Search city or time zone" bind:value={searchQuery} />
+        {#if searchQuery}
+          <button type="button" aria-label="Clear search" on:click={() => searchQuery = ''}><X size={14} /></button>
+        {/if}
+        <span class="tz-count-pill badge badge-neutral">{filteredTimezones.length}</span>
       </div>
-    {/if}
-  </div>
-{/if}
+      <div class="tz-region-tabs">
+        {#each regionTabs as tab}
+          <button type="button" aria-pressed={activeRegionFilter === tab.id}
+            on:click={() => activeRegionFilter = tab.id}>{tab.label}</button>
+        {/each}
+      </div>
+      <div class="tz-options-list" bind:this={results}>
+        {#each filteredTimezones as tz (tz.value)}
+          <button type="button" class="tz-option-item" aria-pressed={tz.value === value}
+            on:click={() => handleSelect(tz.value)}>
+            <span>
+              <strong>{tz.value}</strong>
+              <small>{tz.label}</small>
+            </span>
+            {#if tz.value === value}<Check size={16} />{/if}
+          </button>
+        {:else}
+          <p role="status">No matching time zones. Try another city or region.</p>
+        {/each}
+      </div>
+    </div>
+  {/if}
+</div>
 
 <style>
+  .timezone-picker { min-width: 0; }
+  .anchored { display: contents; }
   .tz-card-wrapper {
-    position: relative;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    padding: 14px 18px;
-    background: #0f0f15;
+    gap: 12px;
+    background: var(--bg-input);
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-md);
-    transition: all 0.2s ease;
+    padding: 14px 16px;
   }
-
-  .tz-card-wrapper:hover,
-  .tz-card-wrapper.is-open {
-    background: #14141d;
-    border-color: rgba(245, 158, 11, 0.4);
-    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4);
-  }
-
-  .tz-card-left {
-    display: flex;
-    align-items: flex-start;
-    gap: 14px;
-    min-width: 0;
-    flex: 1;
-  }
-
-  .tz-card-icon {
-    width: 36px;
-    height: 36px;
-    border-radius: 50%;
-    background: rgba(245, 158, 11, 0.12);
-    border: 1px solid rgba(245, 158, 11, 0.25);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    margin-top: 2px;
-  }
-
-  .tz-card-info {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    min-width: 0;
-  }
-
-  .tz-title-row {
+  .tz-info { flex: 1 1 240px; }
+  strong { display: block; color: var(--text-main); font: 600 var(--type-control) var(--font-ui); }
+  p { margin: 4px 0 0; color: var(--text-secondary); font-size: var(--type-support); line-height: 1.5; }
+  button {
     display: flex;
     align-items: center;
     gap: 8px;
-    flex-wrap: wrap;
+    font: 500 var(--type-support) var(--font-ui);
+    color: var(--text-secondary);
+    cursor: pointer;
+    border-radius: var(--radius-sm);
   }
-
-  .tz-title {
-    font-size: var(--type-control);
-    letter-spacing: -0.01em;
-  }
-
-  .tz-desc {
-    line-height: 1.4;
+  button:hover { color: var(--text-main); background: var(--bg-card-hover); }
+  button :global(svg) { flex: none; }
+  .tz-trigger-btn, .tz-search {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 10px;
+    min-height: 36px;
+    background: var(--bg-card);
+    border: 1px solid var(--border-medium);
+    border-radius: var(--radius-sm);
     color: var(--text-secondary);
   }
-
-  .tz-meta-row {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin-top: 2px;
-    flex-wrap: wrap;
-  }
-
-  .active-tz-pill {
-    padding: 1px 6px;
-    border-radius: var(--radius-sm);
-    background: rgba(245, 158, 11, 0.15);
-    color: #fbbf24;
-    font-weight: 700;
-    border: 1px solid rgba(245, 158, 11, 0.3);
-  }
-
-  .active-tz-label {
-    font-size: var(--type-caption);
-  }
-
-  .tz-card-right {
-    flex-shrink: 0;
-  }
-
-  /* Trigger Button */
-  .tz-trigger-wrapper,
-  .tz-inline-wrapper {
-    position: relative;
-  }
-
-  .tz-trigger-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 7px 14px;
-    background: #181824;
-    border: 1px solid var(--border-medium);
-    border-radius: var(--radius-sm);
-    color: #ffffff;
-    cursor: pointer;
-    transition: all 0.18s cubic-bezier(0.16, 1, 0.3, 1);
-    min-width: 220px;
-  }
-
-  .tz-trigger-btn:hover,
-  .tz-trigger-btn.is-active {
-    background: #202030;
-    border-color: rgba(245, 158, 11, 0.5);
-    box-shadow: 0 4px 14px rgba(245, 158, 11, 0.15);
-  }
-
-  .tz-trigger-btn.inline-btn {
-    min-width: 190px;
-    padding: 5px 10px;
-    background: #12121a;
-  }
-
-  .tz-trigger-content {
-    display: flex;
-    align-items: center;
-    gap: 8px;
+  .tz-trigger-btn { max-width: 100%; min-width: 0; }
+  .tz-card-wrapper .tz-trigger-btn { flex: 1 1 196px; }
+  .embedded .tz-trigger-btn { width: 100%; }
+  .tz-trigger-btn span {
+    flex: 1;
+    text-align: left;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    color: var(--text-main);
   }
-
-  :global(.chevron-icon) {
-    color: var(--text-muted);
-    transition: transform 0.2s ease;
-    flex-shrink: 0;
-  }
-
-  :global(.rotate-180) {
-    transform: rotate(180deg);
-  }
-
-  /* Popover */
+  .tz-trigger-btn[aria-expanded=true], .tz-search:focus-within { border-color: var(--accent-yellow); }
+  .tz-search-field::-webkit-search-cancel-button { display: none; }
   .tz-popover {
-    position: absolute;
-    top: calc(100% + 8px);
-    right: 0;
-    width: 380px;
-    max-width: 90vw;
-    background: #111118;
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    width: 396px;
+    padding: 10px;
+    color: var(--text-main);
+    background: var(--bg-card);
     border: 1px solid var(--border-medium);
     border-radius: var(--radius-md);
-    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.9), 0 0 0 1px rgba(255, 255, 255, 0.08);
-    padding: 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    z-index: 200;
-    animation: popoverFadeIn 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+    box-shadow: 0 12px 38px #0009;
+    overflow: auto;
+    overscroll-behavior: contain;
   }
-
-  .tz-popover.inline-popover {
-    left: 0;
-    right: auto;
-  }
-
-  .is-embedded { min-width: 0; }
-  .is-embedded .inline-btn { width: 100%; min-width: 0; }
-  .is-embedded .inline-popover {
-    position: static;
-    box-sizing: border-box;
-    width: 100%;
-    max-width: none;
-    margin-top: 6px;
-    padding: 8px;
-    gap: 6px;
-    box-shadow: none;
-    animation: none;
-  }
-  .is-embedded:has(.inline-popover[popover]) { display:contents; }
-  .is-embedded .inline-popover[popover] {
-    position:fixed; margin:0; width:min(420px,calc(100vw - 20px)); color:var(--text-main);
-    box-shadow:0 12px 38px #0009; overflow:auto; overscroll-behavior:contain;
-  }
-  .inline-popover[popover] .tz-options-list { min-height:60px; overscroll-behavior:contain; }
-  .is-embedded .tz-region-tabs { flex-wrap: wrap; }
-  .is-embedded .tz-quick-hubs { display: none; }
-  .is-embedded .tz-options-list { max-height: min(160px, 28vh); }
-  .is-embedded .tz-option-item { min-width: 0; padding: 4px 6px; }
-  .is-embedded .option-meta { min-width: 0; overflow-wrap: anywhere; }
-
-  @keyframes popoverFadeIn {
-    from {
-      opacity: 0;
-      transform: translateY(-6px) scale(0.97);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0) scale(1);
-    }
-  }
-
-  .tz-popover-search {
-    position: relative;
-    display: flex;
-    align-items: center;
-  }
-
-  .tz-popover-search > :global(.search-icon) {
-    position: absolute;
-    left: 10px;
-    color: var(--text-muted);
-    pointer-events: none;
-  }
-
-  .tz-search-field {
-    width: 100%;
-    padding: 7px 30px 7px 32px;
-    background: #09090e;
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-sm);
-    color: #ffffff;
-    font-size: var(--type-support);
-    outline: none;
-    transition: border-color 0.15s ease, box-shadow 0.15s ease;
-  }
-
-  .tz-search-field:focus {
-    border-color: #fbbf24;
-    box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.2);
-  }
-
-  .btn-clear-search {
-    position: absolute;
-    right: 8px;
-    background: transparent;
-    border: none;
-    color: var(--text-muted);
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-
-  .btn-clear-search:hover {
-    color: #ffffff;
-  }
-
-  .tz-region-tabs {
-    display: flex;
-    align-items: center;
-    gap: 3px;
-    padding-bottom: 2px;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-
-  .tz-region-tabs::-webkit-scrollbar {
-    display: none;
-  }
-
-  .region-tab-btn {
-    padding: 2px 7px;
-    border-radius: var(--radius-sm, 5px);
-    background: transparent;
-    border: none;
-    color: var(--text-muted, #94a3b8);
-    font-size: var(--type-caption);
-    font-weight: 600;
-    cursor: pointer;
-    white-space: nowrap;
-    transition: all 0.15s ease;
-  }
-
-  .region-tab-btn:hover {
-    color: #ffffff;
-    background: #181824;
-  }
-
-  .region-tab-btn.is-active {
-    color: #fbbf24;
-    background: rgba(245, 158, 11, 0.15);
-    font-weight: 700;
-  }
-
-  .tz-count-pill {
-    margin-left: auto;
-    font-size: var(--type-caption);
-    font-variant-numeric: tabular-nums;
-    color: var(--text-muted, #94a3b8);
-    padding: 1px 5px;
-    border-radius: var(--radius-full, 9999px);
-    background: #151520;
-    flex-shrink: 0;
-  }
-
-  .tz-quick-hubs {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    overflow-x: auto;
-    padding-bottom: 2px;
-    scrollbar-width: none;
-  }
-
-  .tz-quick-hubs::-webkit-scrollbar {
-    display: none;
-  }
-
-  .hub-chip {
-    padding: 2px 7px;
-    border-radius: var(--radius-full);
-    background: #181822;
-    border: 1px solid var(--border-subtle);
-    color: var(--text-muted);
-    font-size: var(--type-caption);
-    font-weight: 600;
-    cursor: pointer;
-    white-space: nowrap;
-    transition: all 0.12s ease;
-  }
-
-  .hub-chip:hover {
-    background: #242436;
-    color: #ffffff;
-    border-color: var(--border-medium);
-  }
-
-  .hub-chip.is-active {
-    background: rgba(245, 158, 11, 0.15);
-    color: #fbbf24;
-    border-color: rgba(245, 158, 11, 0.4);
-  }
-
+  .tz-popover:popover-open { display: flex; flex-direction: column; gap: 8px; }
+  .tz-search { flex: none; background: var(--bg-input); }
+  .tz-search-field { flex: 1; min-width: 0; color: var(--text-main); font: 400 var(--type-support) var(--font-ui); }
+  .tz-count-pill { flex: none; font-variant-numeric: tabular-nums; }
+  .tz-region-tabs { display: flex; flex-wrap: wrap; gap: 2px; }
+  .tz-region-tabs button { flex: auto; justify-content: center; padding: 6px; font-size: var(--type-caption); }
+  button[aria-pressed=true] { background: color-mix(in srgb, var(--accent-yellow) 10%, transparent); color: var(--accent-yellow); }
   .tz-options-list {
-    max-height: 220px;
+    min-height: 60px;
+    max-height: 240px;
     overflow-y: auto;
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    padding-right: 4px;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+    padding: 3px;
   }
-
-  .tz-option-item {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 6px 8px;
-    border-radius: var(--radius-sm);
-    background: transparent;
-    border: 1px solid transparent;
-    cursor: pointer;
-    text-align: left;
-    transition: all 0.12s ease;
-  }
-
-  .tz-option-item:hover {
-    background: #1a1a28;
-    border-color: rgba(255, 255, 255, 0.08);
-  }
-
-  .tz-option-item.is-selected {
-    background: rgba(245, 158, 11, 0.12);
-    border-color: rgba(245, 158, 11, 0.35);
-  }
-
-  .option-left {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
-  }
-
-  .check-box {
-    width: 14px;
-    height: 14px;
-    border-radius: 3px;
-    border: 1px solid var(--text-muted);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    transition: all 0.12s ease;
-  }
-
-  .check-box.checked {
-    background: #fbbf24;
-    border-color: #fbbf24;
-    color: #09090b;
-  }
-
-  .option-meta {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-  }
-
-  .option-id {
-    color: #ffffff;
-    font-weight: 600;
-  }
-
-  .option-label {
-    font-size: var(--type-caption);
-    line-height: 1.2;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .current-badge {
-    font-size: var(--type-caption);
-    font-weight: 700;
-    color: #fbbf24;
-    background: rgba(245, 158, 11, 0.15);
-    padding: 1px 5px;
-    border-radius: var(--radius-full);
-    flex-shrink: 0;
-  }
-
-  .tz-empty-msg {
-    text-align: center;
-    padding: 18px 10px;
-    font-size: var(--type-caption);
-    color: var(--text-muted);
-  }
-
-  .tz-popover-footer {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding-top: 6px;
-    border-top: 1px solid rgba(255, 255, 255, 0.06);
-  }
-
-  .footer-hint {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    font-size: var(--type-caption);
-  }
-
-  .btn-close-popover {
-    font-size: var(--type-caption);
-    font-weight: 600;
-    color: var(--text-muted);
-    background: transparent;
-    border: none;
-    cursor: pointer;
-    padding: 2px 6px;
-    border-radius: var(--radius-sm);
-  }
-
-  .btn-close-popover:hover {
-    color: #ffffff;
-    background: #181822;
-  }
-
-  @media (max-width: 680px) {
-    .tz-card-wrapper {
-      flex-direction: column;
-      align-items: stretch;
-    }
-    .tz-trigger-btn {
-      width: 100%;
-    }
-    .tz-popover {
-      width: 100%;
-      right: 0;
-      left: 0;
-    }
-  }
+  .tz-option-item { width: 100%; text-align: left; justify-content: space-between; padding: 8px; overflow-wrap: anywhere; }
+  .tz-option-item strong { font-size: var(--type-support); color: var(--text-main); }
+  small { display: block; margin-top: 3px; font-size: var(--type-caption); color: var(--text-secondary); }
+  .tz-options-list p { padding: 10px; text-align: center; }
 </style>

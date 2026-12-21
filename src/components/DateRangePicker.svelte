@@ -5,13 +5,17 @@
   import Calendar from 'lucide-svelte/icons/calendar';
   import Activity from 'lucide-svelte/icons/activity';
   import RotateCcw from 'lucide-svelte/icons/rotate-ccw';
-  import Sparkles from 'lucide-svelte/icons/sparkles';
+  import { pickerPopover } from '$lib/pickerPopover';
+
   import ChevronLeft from 'lucide-svelte/icons/chevron-left';
   import ChevronRight from 'lucide-svelte/icons/chevron-right';
   import ChevronDown from 'lucide-svelte/icons/chevron-down';
   import ChevronUp from 'lucide-svelte/icons/chevron-up';
   import X from 'lucide-svelte/icons/circle-x';
   import Check from 'lucide-svelte/icons/circle-check';
+
+  let monthTrigger: HTMLButtonElement;
+  let calendarTrigger: HTMLButtonElement;
 
   export let histogram: MonthCount[] = [];
   export let minDate: string = '';
@@ -27,11 +31,10 @@
   export let activity = false;
 
   $: isPurple = accentColor === 'purple';
-  $: activeColor = isPurple ? '#c084fc' : '#ffe600';
-  $: activeGradient0 = isPurple ? '#c084fc' : '#ffe600';
+  $: activeColor = isPurple ? '#c4b5fd' : '#ffe600';
+  $: activeGradient0 = isPurple ? '#c4b5fd' : '#ffe600';
   $: activeGradient1 = isPurple ? '#a855f7' : '#f59e0b';
   $: activeGradient2 = isPurple ? '#7e22ce' : '#d97706';
-  $: activeDropShadow = isPurple ? 'drop-shadow(0 0 6px rgba(192, 132, 252, 0.75))' : 'drop-shadow(0 0 6px rgba(255, 230, 0, 0.6))';
   $: activeBoxFill = isPurple ? 'rgba(168, 85, 247, 0.09)' : 'rgba(255, 230, 0, 0.07)';
   $: activeBoxStroke = isPurple ? 'rgba(168, 85, 247, 0.35)' : 'rgba(255, 230, 0, 0.2)';
 
@@ -407,30 +410,37 @@
     count: h.count,
   }));
 
+  // A partial year, a month and a recent range can cover exactly the same dates.
+  let chosenPreset: { id: string; start: string; end: string } | undefined;
+
   function setYearRecap(year: string) {
     [startDate, endDate] = clipRange(`${year}-01-01`, `${year}-12-31`, domainStart, domainEnd);
+    chosenPreset = { id: 'year-' + year, start: startDate, end: endDate };
     closePopovers();
   }
 
   function setMonthPreset(monthStr: string) {
     if (!monthStr) return;
     [startDate, endDate] = clipRange(`${monthStr}-01`, monthEnd(monthStr), domainStart, domainEnd);
+    chosenPreset = { id: 'month-' + monthStr, start: startDate, end: endDate };
     closePopovers();
   }
 
   function setPreset(preset: 'all' | '30d' | '6m' | '1y') {
     if (!normalizedMaxDate && histogram.length === 0) return;
-    const reference = new Date(domainEnd);
-
     if (preset === 'all') {
       startDate = '';
       endDate = '';
-      closePopovers();
-      return;
+    } else {
+      [startDate, endDate] = relativeRange(preset, domainStart, domainEnd);
     }
+    chosenPreset = { id: preset, start: startDate, end: endDate };
+    closePopovers();
+  }
 
-    const end = new Date(reference);
-    const start = new Date(reference);
+  function relativeRange(preset: '30d' | '6m' | '1y', min: string, max: string) {
+    const end = new Date(max);
+    const start = new Date(end);
 
     if (preset === '30d') {
       start.setUTCDate(end.getUTCDate() - 30);
@@ -440,8 +450,7 @@
       start.setUTCFullYear(end.getUTCFullYear() - 1);
     }
 
-    [startDate, endDate] = clipRange(formatDate(start), formatDate(end), domainStart, domainEnd);
-    closePopovers();
+    return clipRange(formatDate(start), formatDate(end), min, max);
   }
 
   $: isFiltered = Boolean((startDate && startDate !== normalizedMinDate) || (endDate && endDate !== normalizedMaxDate));
@@ -449,6 +458,7 @@
   // Determine active preset reactively
   $: activePreset = (() => {
     if (!startDate && !endDate) return 'all';
+    if (chosenPreset && chosenPreset.start === startDate && chosenPreset.end === endDate) return chosenPreset.id;
     if (startDate === domainStart && endDate === domainEnd) return 'all';
     for (const y of availableYears) {
       const [first, last] = clipRange(`${y}-01-01`, `${y}-12-31`, domainStart, domainEnd);
@@ -460,6 +470,11 @@
       const [first, last] = clipRange(`${m.month}-01`, monthEnd(m.month), domainStart, domainEnd);
       if (startDate === first && endDate === last) {
         return `month-${m.month}`;
+      }
+    }
+    if (domainEnd && endDate === domainEnd) {
+      for (const preset of ['30d', '6m', '1y'] as const) {
+        if (startDate === relativeRange(preset, domainStart, domainEnd)[0]) return preset;
       }
     }
     return 'custom';
@@ -628,21 +643,26 @@
   on:mousemove={handleWindowMouseMove}
   on:mouseup={handleWindowMouseUp}
   on:click={handleDocumentClick}
+  on:keydown={(event) => { if (event.key === 'Escape') closePopovers(); }}
 />
 
-<div class="range-picker card" class:activity class:theme-purple={isPurple} class:reserved-timeline={reserveTimeline}>
+<div class="range-picker card" class:activity class:theme-purple={isPurple}>
   <!-- Header Bar -->
   <div class="header">
     <div class="title-group">
-      <Activity size={16} class={isPurple ? 'text-purple-400' : 'text-amber-400'} />
+      <Activity size={16} />
       <span class="title-sm font-semibold">{title}</span>
       {#if loading}
         <span class="range-count-placeholder"><Skeleton height="22px" /></span>
       {:else if totalCount > 0}
         <span class="range-count badge {isFiltered ? (isPurple ? 'badge-purple' : 'badge-yellow') : 'badge-neutral'} tabular-nums">
-          <Sparkles size={11} />
           <span>{selectedCount} of {totalCount} memories ({Math.round((selectedCount / totalCount) * 100)}%)</span>
         </span>
+      {/if}
+      {#if isFiltered}
+        <button type="button" class="reset-btn" on:click={() => setPreset('all')}>
+          <RotateCcw size={13} /> Reset
+        </button>
       {/if}
     </div>
 
@@ -652,7 +672,7 @@
         <button
           type="button"
           class="preset-btn"
-          class:active={!isFiltered || activePreset === 'all'}
+          class:active={activePreset === 'all'}
           on:click={() => setPreset('all')}
         >
           All dates
@@ -661,13 +681,12 @@
         {#each availableYears as yr}
           <button
             type="button"
-            class="preset-btn" class:preset-recap={!activity}
+            class="preset-btn"
             class:active={activePreset === `year-${yr}`}
             on:click={() => setYearRecap(yr)}
             title="Select available dates in {yr}"
           >
-            {#if !activity}<Sparkles size={10} />{/if}
-            <span>{yr}{activity ? '' : ' Recap'}</span>
+            <span>{yr}</span>
           </button>
         {/each}
 
@@ -677,7 +696,7 @@
           class:active={activePreset === '30d'}
           on:click={() => setPreset('30d')}
         >
-          Past 30D
+          30 days
         </button>
         <button
           type="button"
@@ -685,7 +704,7 @@
           class:active={activePreset === '6m'}
           on:click={() => setPreset('6m')}
         >
-          Past 6M
+          6 months
         </button>
         <button
           type="button"
@@ -693,20 +712,10 @@
           class:active={activePreset === '1y'}
           on:click={() => setPreset('1y')}
         >
-          Past 1Y
+          1 year
         </button>
 
-        {#if isFiltered}
-          <button
-            type="button"
-            class="reset-btn"
-            on:click={() => setPreset('all')}
-            title="Reset to full timeline"
-          >
-            <RotateCcw size={11} />
-            <span>Reset</span>
-          </button>
-        {/if}
+
       </div>
 
       <!-- Custom Styled Month Quick Selector Popover -->
@@ -718,6 +727,7 @@
             <button
               type="button"
               class="month-select-trigger tabular-nums"
+              bind:this={monthTrigger}
               class:active={showMonthDropdown || activePreset.startsWith('month-')}
               on:click|stopPropagation={() => {
                 showMonthDropdown = !showMonthDropdown;
@@ -738,10 +748,11 @@
             {#if showMonthDropdown}
               <!-- svelte-ignore a11y_click_events_have_key_events -->
               <!-- svelte-ignore a11y_no_static_element_interactions -->
-              <div class="custom-dropdown-popover popover-container" on:click|stopPropagation>
+              <div class="custom-dropdown-popover popover-container" popover="manual"
+                use:pickerPopover={{ trigger: monthTrigger, close: closePopovers }} on:click|stopPropagation>
                 <div class="dropdown-popover-header">
                   <span class="font-bold text-white text-xs">Available months</span>
-                  <span class="badge badge-neutral text-xs tabular-nums">{availableMonths.length} Months</span>
+                  <span class="badge badge-neutral text-xs tabular-nums">{availableMonths.length}</span>
                 </div>
                 <div class="dropdown-popover-list">
                   {#each availableMonths as m}
@@ -809,13 +820,13 @@
       <!-- Concise Hover Status & Guidance Bar -->
       <div class="timeline-hint-row">
         <span class="hint-text">
-          Drag outside the selection to start a range • Drag inside to move it • Drag an edge to resize
+          Drag to select or move a range. Drag an edge to resize.
         </span>
         <span class="hover-stat tabular-nums">
           {#if hoveredPoint}
-            <span class="text-amber-300">{formatMonthFull(hoveredPoint.month)}: <strong>{hoveredPoint.count} Memories</strong></span>
+            <span class="hover-count">{formatMonthFull(hoveredPoint.month)}: <strong>{hoveredPoint.count} memories</strong></span>
           {:else}
-            <span class="stat-placeholder">Hover timeline for details</span>
+            <span class="stat-placeholder">Hover for counts</span>
           {/if}
         </span>
       </div>
@@ -830,8 +841,8 @@
         >
           <defs>
             <linearGradient id="area-grad-dimmed" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stop-color={isPurple ? '#c084fc' : '#38bdf8'} stop-opacity="0.12" />
-              <stop offset="100%" stop-color={isPurple ? '#c084fc' : '#38bdf8'} stop-opacity="0.0" />
+              <stop offset="0%" stop-color={'var(--text-muted)'} stop-opacity="0.12" />
+              <stop offset="100%" stop-color={'var(--text-muted)'} stop-opacity="0.0" />
             </linearGradient>
 
             <linearGradient id="area-grad-active-{accentColor}" x1="0" y1="0" x2="0" y2="1">
@@ -881,7 +892,6 @@
               stroke={activeColor}
               stroke-width="2.5"
               stroke-linecap="round"
-              style="filter: {activeDropShadow};"
             />
           </g>
 
@@ -1037,55 +1047,32 @@
 
   <!-- Dual Interactive Native-Feeling Calendar Inputs -->
   <div class="calendar-inputs-row" inert={loading || (reserveTimeline && !domainStart)}>
-    <!-- From Date Trigger Card -->
-    <div class="cal-input-container">
-      <span class="input-label-row">
-        <Calendar size={13} class={isPurple ? 'text-purple-400' : 'text-amber-400'} />
-        <span>Start date</span>
-      </span>
+    {#each ['start', 'end'] as side}
+      {@const isStart = side === 'start'}
+      {@const date = isStart ? startDate || domainStart : endDate || domainEnd}
       <button
         type="button"
         class="custom-picker-trigger tabular-nums"
-        class:active={activeCalendarPicker === 'start'}
-        on:click|stopPropagation={() => openCalendar('start')}
+        class:active={activeCalendarPicker === side}
+        aria-expanded={activeCalendarPicker === side}
+        on:click|stopPropagation={(event) => {
+          calendarTrigger = event.currentTarget;
+          openCalendar(isStart ? 'start' : 'end');
+        }}
       >
-        <div class="trigger-left">
-          <span class="cal-badge">FROM</span>
-          <span class="trigger-date-text">{formatDisplayDate(startDate || domainStart) || 'Choose start date…'}</span>
-        </div>
-        <div class="trigger-right">
-          <Calendar size={14} class={isPurple ? 'text-purple-400' : 'text-amber-400'} />
-        </div>
+        <Calendar size={15} />
+        <span>{isStart ? 'Start date' : 'End date'}</span>
+        <strong>{formatDisplayDate(date) || 'Choose date'}</strong>
+        <ChevronDown size={14} />
       </button>
-    </div>
+    {/each}
 
-    <!-- To Date Trigger Card -->
-    <div class="cal-input-container">
-      <span class="input-label-row">
-        <Calendar size={13} class={isPurple ? 'text-purple-400' : 'text-amber-400'} />
-        <span>End date</span>
-      </span>
-      <button
-        type="button"
-        class="custom-picker-trigger tabular-nums"
-        class:active={activeCalendarPicker === 'end'}
-        on:click|stopPropagation={() => openCalendar('end')}
-      >
-        <div class="trigger-left">
-          <span class="cal-badge cal-badge-to">TO</span>
-          <span class="trigger-date-text">{formatDisplayDate(endDate || domainEnd) || 'Choose end date…'}</span>
-        </div>
-        <div class="trigger-right">
-          <Calendar size={14} class={isPurple ? 'text-purple-400' : 'text-amber-400'} />
-        </div>
-      </button>
-    </div>
-
-    <!-- Floating Native-Feeling Calendar Matrix Popover -->
     {#if activeCalendarPicker !== null}
       <!-- svelte-ignore a11y_click_events_have_key_events -->
       <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div class="calendar-matrix-popover popover-container" on:click|stopPropagation>
+      <div class="calendar-matrix-popover popover-container" popover="manual"
+        use:pickerPopover={{ trigger: calendarTrigger, close: closePopovers, alignEnd: calendarTrigger.matches(':last-of-type') }}
+        on:click|stopPropagation>
         <!-- Popover Top Mode Tabs & Close -->
         <div class="cal-popover-top-bar">
           <div class="cal-mode-tabs tabular-nums">
@@ -1095,7 +1082,6 @@
               class:active={activeCalendarPicker === 'start'}
               on:click={() => (activeCalendarPicker = 'start')}
             >
-              <span class="cal-tab-dot dot-from"></span>
               <span>Start date</span>
             </button>
             <button
@@ -1104,7 +1090,6 @@
               class:active={activeCalendarPicker === 'end'}
               on:click={() => (activeCalendarPicker = 'end')}
             >
-              <span class="cal-tab-dot dot-to"></span>
               <span>End date</span>
             </button>
           </div>
@@ -1157,6 +1142,7 @@
                 class:is-start={cell.isStart}
                 class:is-end={cell.isEnd}
                 on:click={() => handleSelectCalDay(cell)}
+                aria-label={cell.dateStr}
                 title={cell.dateStr}
               >
                 <span>{cell.dayNum}</span>
@@ -1181,7 +1167,7 @@
               class="btn-cal-action"
               on:click={() => setPreset('all')}
             >
-              Reset All
+              Reset
             </button>
             <button
               type="button"
@@ -1199,15 +1185,133 @@
 </div>
 
 <style>
-  .activity .calendar-matrix-popover {
-    position:static; grid-column:1/-1; justify-self:center; transform:none; animation:none;
-    width:min(100%,340px); border-color:#7dd3fc66; box-shadow:none;
+  .range-picker {
+    --accent: var(--accent-yellow);
+    --tint: color-mix(in srgb, var(--accent) 11%, transparent);
+    --outline: color-mix(in srgb, var(--accent) 32%, transparent);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+    padding: 16px 18px;
+    container-type: inline-size;
   }
-  .activity :global(.text-amber-400), .activity .cal-badge { color:#9adaff; }
-  .activity .cal-badge { border-color:#9adaff44; background:#9adaff14; }
-  .activity .custom-picker-trigger:is(:hover,.active) { border-color:#9adaff; box-shadow:0 0 0 2px #9adaff20; }
-  .activity .presets { flex-wrap:wrap; }
-  .activity .preset-btn.active { background:#9adaff; color:#102130; border-color:#9adaff; }
+  .theme-purple { --accent: var(--accent-recap); }
+  .activity { --accent: #9adaff; }
+  .header { display: grid; gap: 12px; }
+  .title-group, .presets-row-wrap, .month-selector-group, .quick-month-pills, .presets {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .title-group { min-height: 23px; }
+  .title-group > :global(svg), .hover-count { color: var(--accent); }
+  .range-count-placeholder { width: min(172px, 100%); }
+  .range-count { white-space: normal; }
+  .presets-row-wrap { justify-content: space-between; }
+  .presets, .cal-mode-tabs {
+    display: flex;
+    gap: 2px;
+    padding: 3px;
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+  }
+  button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 5px 9px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+    font: 500 var(--type-support) var(--font-ui);
+    color: var(--text-secondary);
+    cursor: pointer;
+  }
+  button:enabled:hover { background: var(--bg-card-hover); color: var(--text-main); }
+  button:disabled { opacity: .4; cursor: default; }
+  button.active, button.active:hover {
+    color: var(--accent);
+    border-color: var(--outline);
+    background: var(--tint);
+  }
+  .reset-btn { margin-left: auto; }
+  .quick-month-pills { gap: 2px; }
+  .month-select-trigger, .custom-picker-trigger {
+    background: var(--bg-input);
+    border-color: var(--border-medium);
+    min-height: 34px;
+    color: var(--text-main);
+    gap: 8px;
+  }
+  .month-select-trigger :global(svg), .custom-picker-trigger :global(svg) { color: var(--text-muted); }
+  .timeline-placeholder { display: grid; place-items: center; color: var(--text-secondary); font-size: var(--type-support); }
+  .timeline-interactive-area {
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    padding: 10px 12px 4px;
+  }
+  .timeline-hint-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: var(--type-caption);
+    color: var(--text-secondary);
+  }
+  .hover-stat { flex: none; }
+  .svg-canvas-container { height: 130px; user-select: none; }
+  .timeline-svg { width: 100%; height: 100%; display: block; }
+  .calendar-inputs-row { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px; }
+  .custom-picker-trigger { min-height: 38px; padding-inline: 12px; }
+  .custom-picker-trigger span { color: var(--text-secondary); }
+  .custom-picker-trigger strong { margin-left: auto; font-weight: 600; }
+  @container (max-width: 470px) {
+    .calendar-inputs-row { grid-template-columns: 1fr; }
+    .stat-placeholder { display: none; }
+  }
+
+  .popover-container {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    padding: 10px;
+    background: var(--bg-card);
+    color: var(--text-main);
+    border: 1px solid var(--border-medium);
+    border-radius: var(--radius-md);
+    box-shadow: 0 12px 38px #0009;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .custom-dropdown-popover { width: 260px; padding: 6px; }
+  .custom-dropdown-popover:popover-open { display: flex; flex-direction: column; }
+  .dropdown-popover-header, .cal-popover-top-bar, .cal-month-nav-row, .cal-popover-footer, .dropdown-popover-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .dropdown-popover-header { padding: 4px 8px 8px; }
+  .dropdown-popover-list { max-height: 260px; overflow: auto; overscroll-behavior: contain; }
+  .dropdown-popover-item { width: 100%; padding: 7px 8px; }
+  .m-count-pill { font-size: var(--type-caption); font-variant-numeric: tabular-nums; }
+  .calendar-matrix-popover { width: 324px; }
+  .cal-month-nav-row { margin: 6px 0; font-size: var(--type-control); }
+  .cal-weekdays-row, .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+  .cal-weekdays-row { text-align: center; color: var(--text-muted); font-size: var(--type-caption); margin-bottom: 4px; }
+  .cal-day-cell { min-height: 28px; padding: 0; color: var(--text-main); }
+  .other-month { color: var(--text-muted); }
+  .in-range { background: var(--tint); }
+  .cal-day-cell:enabled:hover { border-color: var(--accent); }
+  .cal-day-cell:is(.is-start, .is-end), .btn-cal-action-done {
+    background: var(--accent);
+    color: var(--text-inverse);
+    font-weight: 650;
+  }
+  .cal-popover-footer { border-top: 1px solid var(--border-subtle); margin-top: 8px; padding-top: 8px; flex-wrap: wrap; }
+  .cal-footer-actions { display: flex; margin-left: auto; gap: 4px; }
   .activity-months {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
@@ -1222,715 +1326,4 @@
   .activity-months b { color:#a1dfff; }
   .activity-months button:hover, .activity-months .active { border-color:#8ed7ff; background:#80ccee20; color:white; }
 
-  .range-picker {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-    background: #111116;
-    padding: 16px 18px;
-    border-radius: var(--radius-md);
-    border: 1px solid var(--border-subtle);
-    position: relative;
-  }
-
-  .header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 10px;
-    row-gap: 10px;
-    width: 100%;
-  }
-
-  .title-group {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-
-  .reserved-timeline .header {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .reserved-timeline .title-group {
-    min-block-size: 23px;
-  }
-
-  .reserved-timeline .title-group .title-sm { flex: 1 0 auto; }
-
-  .range-count {
-    max-inline-size: 100%;
-    padding-inline: 10px;
-    white-space: normal;
-  }
-
-  .range-count :global(svg) { flex: none; }
-  .range-count-placeholder { inline-size: 172px; max-inline-size: 100%; }
-
-  .reserved-timeline .presets-row-wrap {
-    flex-wrap: nowrap;
-    min-block-size: 32px;
-  }
-
-  .reserved-timeline .presets {
-    flex-wrap: nowrap;
-    min-inline-size: 0;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-
-  .reserved-timeline .presets :is(.preset-btn, .reset-btn) { flex: none; }
-  .reserved-timeline .month-selector-group { flex: none; }
-
-  .timeline-placeholder {
-    display: grid;
-    place-items: center;
-    color: var(--text-secondary);
-    font-size: var(--text-xs);
-  }
-
-  .presets-row-wrap {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px;
-    max-width: 100%;
-  }
-
-  .presets {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 3px;
-    background: #0d0d12;
-    padding: 3px;
-    border-radius: var(--radius-md);
-    border: 1px solid var(--border-subtle);
-    max-width: 100%;
-  }
-
-  .preset-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    background: transparent;
-    border: 1px solid transparent;
-    color: var(--text-muted);
-    padding: 3px 8px;
-    font-size: 11px;
-    font-weight: 500;
-    border-radius: calc(var(--radius-sm) - 2px);
-    cursor: pointer;
-    transition: all var(--transition-fast);
-    white-space: nowrap;
-  }
-
-  .preset-btn:hover {
-    color: var(--text-main);
-    background: #191922;
-  }
-
-  .preset-btn.active {
-    background: rgba(255, 230, 0, 0.16);
-    color: #ffe600;
-    border-color: rgba(255, 230, 0, 0.3);
-    font-weight: 600;
-  }
-
-  .preset-btn.preset-recap {
-    color: #fde047;
-  }
-
-  .preset-btn.preset-recap.active {
-    background: rgba(255, 230, 0, 0.22);
-    border-color: rgba(255, 230, 0, 0.45);
-    box-shadow: 0 0 10px rgba(255, 230, 0, 0.15);
-  }
-
-  /* ── Custom Styled Month Selector & Popover ── */
-  .month-selector-group {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .month-select-wrapper { position: relative; }
-
-  .month-select-trigger {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    min-height: 32px;
-    padding: 4px 10px;
-    border: 1px solid var(--border-medium);
-    border-radius: var(--radius-sm);
-    background: var(--bg-card);
-    color: var(--text-main);
-    font-size: 12px;
-    font-weight: 600;
-    cursor: pointer;
-  }
-
-  .month-select-trigger:hover,
-  .month-select-trigger.active {
-    background: var(--bg-card-hover);
-    border-color: var(--border-focus);
-  }
-
-  .custom-dropdown-popover {
-    position: absolute;
-    top: calc(100% + 6px);
-    left: 0;
-    width: 240px;
-    background: #111116;
-    border: 1px solid rgba(56, 189, 248, 0.3);
-    border-radius: var(--radius-md);
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.8), 0 0 15px rgba(56, 189, 248, 0.1);
-    z-index: 100;
-    overflow: hidden;
-    display: flex;
-    flex-direction: column;
-  }
-
-  .dropdown-popover-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 8px 10px;
-    background: #0d0d12;
-    border-bottom: 1px solid var(--border-subtle);
-  }
-
-  .dropdown-popover-list {
-    max-height: 220px;
-    overflow-y: auto;
-    display: flex;
-    flex-direction: column;
-    padding: 4px;
-    gap: 2px;
-  }
-
-  .dropdown-popover-item {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    background: transparent;
-    border: none;
-    padding: 6px 8px;
-    border-radius: var(--radius-sm);
-    color: var(--text-secondary);
-    font-size: 11px;
-    cursor: pointer;
-    transition: all var(--transition-fast);
-    text-align: left;
-  }
-
-  .dropdown-popover-item:hover {
-    background: #1a1a24;
-    color: #ffffff;
-  }
-
-  .dropdown-popover-item.active {
-    background: rgba(56, 189, 248, 0.18);
-    color: #38bdf8;
-    font-weight: 700;
-  }
-
-  .m-count-pill {
-    font-size: var(--type-caption);
-    color: var(--text-muted);
-    background: rgba(255, 255, 255, 0.05);
-    padding: 1px 5px;
-    border-radius: 3px;
-  }
-
-  .quick-month-pills {
-    display: flex;
-    align-items: center;
-    gap: 3px;
-  }
-
-  .month-pill-btn {
-    background: transparent;
-    border: 1px solid transparent;
-    color: var(--text-secondary);
-    padding: 2px 6px;
-    font-size: var(--type-caption);
-    font-variant-numeric: tabular-nums;
-    font-weight: 500;
-    border-radius: calc(var(--radius-sm) - 2px);
-    cursor: pointer;
-    transition: all var(--transition-fast);
-    white-space: nowrap;
-  }
-
-  .month-pill-btn:hover {
-    color: #38bdf8;
-    background: rgba(56, 189, 248, 0.1);
-  }
-
-  .month-pill-btn.active {
-    background: rgba(56, 189, 248, 0.18);
-    color: #38bdf8;
-    border-color: rgba(56, 189, 248, 0.35);
-    font-weight: 700;
-  }
-
-  .reset-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    background: rgba(239, 68, 68, 0.12);
-    border: 1px solid rgba(239, 68, 68, 0.25);
-    color: #f87171;
-    padding: 3px 8px;
-    font-size: 11px;
-    border-radius: calc(var(--radius-sm) - 2px);
-    cursor: pointer;
-    transition: all var(--transition-fast);
-  }
-
-  /* Timeline Interactive Area */
-  .timeline-interactive-area {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    background: #09090d;
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-md);
-    padding: 10px 12px 6px 12px;
-  }
-
-  .timeline-hint-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    height: 18px;
-    font-size: 11px;
-    color: var(--text-muted);
-    overflow: hidden;
-  }
-
-  .hint-text {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    flex: 1;
-  }
-
-  .hover-stat {
-    font-size: 11px;
-    white-space: nowrap;
-    flex-shrink: 0;
-    margin-left: 10px;
-  }
-
-  .svg-canvas-container {
-    position: relative;
-    width: 100%;
-    height: 130px;
-    user-select: none;
-  }
-
-  .timeline-svg {
-    width: 100%;
-    height: 100%;
-    display: block;
-    overflow: visible;
-  }
-
-  /* ── Native-like Dual Calendar Cards & Matrix Popover ── */
-  .calendar-inputs-row {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 12px;
-    position: relative;
-  }
-
-  @media (max-width: 640px) {
-    .calendar-inputs-row {
-      grid-template-columns: 1fr;
-    }
-  }
-
-  .cal-input-container {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-  }
-
-  .input-label-row {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 11.5px;
-    font-weight: 500;
-    color: var(--text-secondary);
-  }
-
-  .custom-picker-trigger {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    background: #0a0a0f;
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    border-radius: var(--radius-sm);
-    padding: 8px 12px;
-    cursor: pointer;
-    transition: all var(--transition-fast);
-    text-align: left;
-    width: 100%;
-    color: #ffffff;
-  }
-
-  .custom-picker-trigger:hover {
-    border-color: rgba(255, 230, 0, 0.4);
-    background: #121218;
-  }
-
-  .custom-picker-trigger.active {
-    border-color: #ffe600;
-    box-shadow: 0 0 12px rgba(255, 230, 0, 0.2);
-    background: #14141c;
-  }
-
-  .trigger-left {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .cal-badge {
-    font-size: 9.5px;
-    font-weight: 700;
-    background: rgba(255, 230, 0, 0.18);
-    color: #ffe600;
-    padding: 1px 5px;
-    border-radius: 3px;
-    border: 1px solid rgba(255, 230, 0, 0.35);
-  }
-
-  .cal-badge.cal-badge-to {
-    background: rgba(56, 189, 248, 0.18);
-    color: #38bdf8;
-    border-color: rgba(56, 189, 248, 0.35);
-  }
-
-  .trigger-date-text {
-    font-size: 13px;
-    font-weight: 600;
-    letter-spacing: -0.2px;
-  }
-
-  /* ── Floating Native Calendar Modal / Popover ── */
-  .calendar-matrix-popover {
-    position: absolute;
-    bottom: calc(100% + 8px);
-    left: 50%;
-    transform: translateX(-50%);
-    width: 320px;
-    background: #111116;
-    border: 1px solid rgba(255, 230, 0, 0.35);
-    border-radius: var(--radius-md);
-    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.85), 0 0 20px rgba(255, 230, 0, 0.12);
-    z-index: 120;
-    padding: 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-
-  .cal-popover-top-bar {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    border-bottom: 1px solid var(--border-subtle);
-    padding-bottom: 8px;
-  }
-
-  .cal-mode-tabs {
-    display: inline-flex;
-    align-items: center;
-    background: #09090d;
-    padding: 2px;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border-subtle);
-    gap: 2px;
-  }
-
-  .cal-mode-tab {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    background: transparent;
-    border: 1px solid transparent;
-    color: var(--text-muted);
-    font-size: 11px;
-    font-weight: 500;
-    padding: 3px 8px;
-    border-radius: calc(var(--radius-sm) - 2px);
-    cursor: pointer;
-    transition: all var(--transition-fast);
-  }
-
-  .cal-mode-tab:hover {
-    color: var(--text-main);
-  }
-
-  .cal-mode-tab.active {
-    background: #1a1a24;
-    color: #ffffff;
-    font-weight: 600;
-    border-color: rgba(255, 255, 255, 0.1);
-  }
-
-  .cal-tab-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-  }
-
-  .dot-from {
-    background: #ffe600;
-  }
-
-  .dot-to {
-    background: #38bdf8;
-  }
-
-  .cal-month-nav-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 0 4px;
-  }
-
-  .cal-nav-btn {
-    background: transparent;
-    border: none;
-    color: var(--text-secondary);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 24px;
-    height: 24px;
-    border-radius: var(--radius-sm);
-    cursor: pointer;
-    transition: all var(--transition-fast);
-  }
-
-  .cal-nav-btn:hover:not(:disabled) {
-    background: #20202c;
-    color: #ffffff;
-  }
-
-  .cal-nav-btn:disabled {
-    opacity: 0.35;
-    cursor: default;
-  }
-
-  .cal-month-heading {
-    font-size: 12.5px;
-    color: #ffffff;
-    min-width: 110px;
-    text-align: center;
-  }
-
-  .cal-close-btn {
-    background: transparent;
-    border: none;
-    color: var(--text-muted);
-    cursor: pointer;
-    padding: 4px;
-    border-radius: 3px;
-  }
-
-  .cal-close-btn:hover {
-    color: #ffffff;
-    background: rgba(255, 255, 255, 0.1);
-  }
-
-  .cal-weekdays-row {
-    display: grid;
-    grid-template-columns: repeat(7, 1fr);
-    text-align: center;
-    font-size: var(--type-caption);
-    font-weight: 600;
-    color: var(--text-muted);
-  }
-
-  .cal-grid {
-    display: grid;
-    grid-template-columns: repeat(7, 1fr);
-    gap: 2px;
-  }
-
-  .cal-day-cell {
-    aspect-ratio: 1;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: transparent;
-    border: 1px solid transparent;
-    border-radius: 4px;
-    color: #ffffff;
-    font-size: 11.5px;
-    font-weight: 500;
-    cursor: pointer;
-    transition: all var(--transition-fast);
-    padding: 0;
-  }
-
-  .cal-day-cell:hover:not(:disabled) {
-    background: #252533;
-    border-color: rgba(255, 230, 0, 0.4);
-  }
-
-  .cal-day-cell.other-month {
-    color: rgba(255, 255, 255, 0.2);
-  }
-
-  .cal-day-cell.in-range {
-    background: rgba(255, 230, 0, 0.14);
-    color: #ffe600;
-    border-radius: 0;
-  }
-
-  .cal-day-cell.is-start {
-    background: #ffe600 !important;
-    color: #0a0a0f !important;
-    font-weight: 700;
-    border-radius: 4px 0 0 4px;
-    box-shadow: 0 0 8px rgba(255, 230, 0, 0.5);
-  }
-
-  .cal-day-cell.is-end {
-    background: #ffe600 !important;
-    color: #0a0a0f !important;
-    font-weight: 700;
-    border-radius: 0 4px 4px 0;
-    box-shadow: 0 0 8px rgba(255, 230, 0, 0.5);
-  }
-
-  .cal-day-cell.is-start.is-end {
-    border-radius: 4px !important;
-  }
-
-  .cal-popover-footer {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    border-top: 1px solid var(--border-subtle);
-    padding-top: 8px;
-    margin-top: 2px;
-  }
-
-  .cal-footer-actions {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-
-  .btn-cal-action {
-    background: transparent;
-    border: 1px solid var(--border-subtle);
-    color: var(--text-secondary);
-    padding: 3px 8px;
-    font-size: 11px;
-    border-radius: var(--radius-sm);
-    cursor: pointer;
-    transition: all var(--transition-fast);
-  }
-
-  .btn-cal-action:hover {
-    background: #1f1f2a;
-    color: #ffffff;
-  }
-
-  .btn-cal-action-done {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    background: #ffe600;
-    color: #0a0a0f;
-    border-color: #ffe600;
-    font-weight: 700;
-  }
-
-  .btn-cal-action-done:hover {
-    background: #e6cf00;
-    color: #000000;
-  }
-
-  /* ── Purple Visual Identity Theme Overrides ── */
-  .theme-purple .preset-btn.active {
-    background: rgba(168, 85, 247, 0.2);
-    color: #c084fc;
-    border-color: rgba(168, 85, 247, 0.4);
-  }
-
-  .theme-purple .preset-btn.preset-recap {
-    color: #d8b4fe;
-  }
-
-  .theme-purple .preset-btn.preset-recap.active {
-    background: rgba(168, 85, 247, 0.28);
-    border-color: rgba(168, 85, 247, 0.55);
-    box-shadow: 0 0 10px rgba(168, 85, 247, 0.28);
-  }
-
-  .theme-purple .cal-badge {
-    background: rgba(168, 85, 247, 0.2);
-    color: #c084fc;
-    border-color: rgba(168, 85, 247, 0.4);
-  }
-
-  .theme-purple .custom-picker-trigger:hover {
-    border-color: rgba(168, 85, 247, 0.45);
-  }
-
-  .theme-purple .custom-picker-trigger.active {
-    border-color: #c084fc;
-    box-shadow: 0 0 12px rgba(168, 85, 247, 0.25);
-  }
-
-  .theme-purple .calendar-matrix-popover {
-    border-color: rgba(168, 85, 247, 0.45);
-    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.85), 0 0 20px rgba(168, 85, 247, 0.18);
-  }
-
-  .theme-purple .dot-from {
-    background: #c084fc;
-  }
-
-  .theme-purple .cal-day-cell:hover:not(:disabled) {
-    border-color: rgba(168, 85, 247, 0.5);
-  }
-
-  .theme-purple .cal-day-cell.in-range {
-    background: rgba(168, 85, 247, 0.18);
-    color: #c084fc;
-  }
-
-  .theme-purple .cal-day-cell.is-start,
-  .theme-purple .cal-day-cell.is-end {
-    background: #c084fc !important;
-    color: #0a0a0f !important;
-    box-shadow: 0 0 8px rgba(192, 132, 252, 0.65);
-  }
-
-  .theme-purple .btn-cal-action-done {
-    background: #c084fc;
-    color: #0a0a0f;
-    border-color: #c084fc;
-  }
-
-  .theme-purple .btn-cal-action-done:hover {
-    background: #a855f7;
-    color: #000000;
-  }
 </style>
