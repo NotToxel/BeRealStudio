@@ -45,7 +45,7 @@
     <SocialAvatar {user} {size} own={photo}/>
   </button>
   <dialog bind:this={dialog} aria-label={'Profile photo of @' + user} on:close={() => { visible = false; drag = undefined; }}>
-    
+
     <div role="group" aria-label="Photo preview" class="frame" class:enlarged={zoom > 1}
       on:wheel|preventDefault={(e) => scale(zoom - Math.sign(e.deltaY) * .25)}
       on:pointerdown|preventDefault={(e) => {

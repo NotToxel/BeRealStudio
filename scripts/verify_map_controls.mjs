@@ -384,4 +384,3 @@ try {
 } finally {
   await closeBrowser();
 }
-

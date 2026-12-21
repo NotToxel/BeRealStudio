@@ -2,13 +2,17 @@
 
 This page highlights changes people will notice when using BeReal Studio. For the full story behind a release, see its [release notes](docs/releases/).
 
-## Through 2.24.0 — Highlights since 2.9.0
+## 3.0.0 — Search, offline browsing and export controls
 
 - **Find a BeReal faster.** Combine photo and text search with dates, places, camera choices and retake counts.
 - **Explore your connections.** See interactions in People and jump from a reaction to the original post.
 - **Review photos at your own pace.** Resume orientation reviews, mirror either camera and undo changes for individual posts.
 - **Follow your exports.** Browse Activity by month or open the detailed log for a job.
 - **Check for updates in Studio.** Review release notes and verify signed update packages before installation.
+- **Browse offline.** Open the local map and keep exploring when detailed tiles are unavailable.
+- **Choose export names.** Use compact dates and camera labels across photo formats.
+
+[Read the complete v3.0.0 release notes](docs/releases/v3.0.0.md)
 
 ## 2.9.0 — Calendar previews, flexible exports & refreshed workflows
 
