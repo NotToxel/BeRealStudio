@@ -44,7 +44,7 @@
 
   function handleInput(e: Event) {
     isMissing = false;
-    dispatch('change', value);
+    dispatch('change', (e.currentTarget as HTMLInputElement).value);
   }
 
   function handleKeyDown(e: KeyboardEvent) {

@@ -77,18 +77,8 @@ jobs:
             const path = require('path');
             const tagName = '${{ steps.get-tag.outputs.tag }}';
             
-            let releaseBody = '';
-            const candidates = [
-              path.join(process.env.GITHUB_WORKSPACE, `docs/releases/${tagName}.md`),
-              path.join(process.env.GITHUB_WORKSPACE, `docs/releases/RELEASE_NOTES_${tagName}.md`),
-              path.join(process.env.GITHUB_WORKSPACE, `docs/RELEASE_NOTES_${tagName}.md`),
-            ];
-            for (const candidate of candidates) {
-              if (fs.existsSync(candidate)) {
-                releaseBody = fs.readFileSync(candidate, 'utf8');
-                break;
-              }
-            }
+            const notesPath = path.join(process.env.GITHUB_WORKSPACE, `docs/releases/${tagName}.md`);
+            let releaseBody = fs.existsSync(notesPath) ? fs.readFileSync(notesPath, 'utf8') : '';
             if (!releaseBody) {
               releaseBody = `## 🚀 BeReal Studio ${tagName}\n\nOne-click desktop application to browse, composite, and recap BeReal GDPR archives.`;
             }

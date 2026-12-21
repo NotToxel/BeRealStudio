@@ -14,7 +14,7 @@ import { launchTestBrowser } from './launch-test-browser.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
-const SCREENSHOT_DIR = path.resolve(ROOT_DIR, 'docs', 'screenshots');
+const SCREENSHOT_DIR = path.resolve(ROOT_DIR, 'scratch', 'screenshots');
 
 const VIEWS = [
   { name: '01_home_dashboard.png', view: 'home', label: 'Home Dashboard' },
@@ -194,7 +194,7 @@ async function main() {
   }
 
   if (captured !== views.length) throw new Error(`Captured ${captured} of ${views.length} showcase screenshots.`);
-  console.log(`\n🎉 All ${views.length} showcase screenshots successfully captured into docs/screenshots/!\n`);
+  console.log(`\n🎉 All ${views.length} showcase screenshots successfully captured into scratch/screenshots/!\n`);
 }
 
 main().catch((error) => { console.error(error); process.exitCode = 1; });

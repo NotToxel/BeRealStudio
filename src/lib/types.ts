@@ -97,6 +97,7 @@ export interface RecapPhoto {
 }
 
 export interface RecapSourceInfo {
+  namingDates?: string[];
   dailyCounts?: Record<string, number>;
   entryCount: number;
   portraitFallbackCount: number;
@@ -281,6 +282,8 @@ export interface ActiveJob {
 }
 
 export interface ProcessingResult {
+  outputsWritten?: number;
+  unchanged?: number;
   entriesProcessed: number;
   filesConverted: number;
   combinedCreated: number;
@@ -316,6 +319,7 @@ export interface AudioWaveformBin {
 }
 
 export interface AudioAnalysis {
+  title?: string | null;
   duration: number;
   sampleRate: number;
   channels: number;
@@ -523,6 +527,7 @@ export interface BatchZipExportOptions {
 }
 
 export interface BatchExportResult {
+  unchanged?: number;
   cancelled?: boolean;
   totalRequested: number;
   successCount: number;

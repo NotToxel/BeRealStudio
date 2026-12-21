@@ -3,6 +3,7 @@ pub mod pipeline;
 pub mod recapper;
 pub mod state;
 mod updates;
+mod export_output;
 mod job_output;
 mod ort_session;
 mod photo_search;
@@ -75,7 +76,6 @@ pub fn run() {
             commands::explorer::export_selected_memories_zip,
             commands::toolkit::start_toolkit,
             commands::toolkit::cancel_toolkit,
-            commands::toolkit::check_toolkit_conflicts,
             commands::recapper::start_recapper,
             commands::recapper::render_recap_overlays,
             commands::recapper::cancel_recapper,

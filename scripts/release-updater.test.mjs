@@ -37,12 +37,24 @@ test('stable release requires all packages and maps both Mac architectures', () 
   const files = new Map();
   for (const name of ['BeReal.Studio_1.2.3_x64-setup.exe', 'BeReal.Studio_1.2.3_amd64.AppImage', 'BeReal-Studio-macOS.app.tar.gz']) {
     files.set(name, null);
-    files.set(name + '.sig', 'test-signature');
+    files.set(name + '.sig', 'signature-for-' + name);
   }
   const generate = () => manifest('NotToxel/BeRealStudio', 'v1.2.3', 'Notes', files);
   const { platforms, version } = generate();
   assert.equal(version, '1.2.3');
-  assert.equal(Object.keys(platforms).length, 4);
+  const expected = {
+    'windows-x86_64': 'BeReal.Studio_1.2.3_x64-setup.exe',
+    'linux-x86_64': 'BeReal.Studio_1.2.3_amd64.AppImage',
+    'darwin-aarch64': 'BeReal-Studio-macOS.app.tar.gz',
+    'darwin-x86_64': 'BeReal-Studio-macOS.app.tar.gz',
+  };
+  assert.deepEqual(Object.keys(platforms).sort(), Object.keys(expected).sort());
+  for (const [platform, asset] of Object.entries(expected)) {
+    assert.deepEqual(platforms[platform], {
+      url: 'https://github.com/NotToxel/BeRealStudio/releases/download/v1.2.3/' + asset,
+      signature: 'signature-for-' + asset,
+    });
+  }
   assert.deepEqual(platforms['darwin-aarch64'], platforms['darwin-x86_64']);
   files.delete('BeReal.Studio_1.2.3_amd64.AppImage.sig');
   assert.throws(generate);

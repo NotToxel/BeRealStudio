@@ -30,6 +30,8 @@ Do not commit the private key or password. Tauri update signatures are separate 
 
 ## Release pipeline
 
+Keep one release note per tag in [releases/](releases/), named `vX.Y.Z.md`. The release workflow uses that file as the GitHub release description and falls back to a generic description if it is missing or empty.
+
 A stable version tag runs the signing check before draft creation. The release build injects the public key via a temporary Tauri configuration. The ordinary development configuration intentionally leaves it empty. Each runner verifies its signed bundle before upload. The publish job requires all installers and signatures, maps both Mac architectures to the same universal archive and uploads `latest.json` before publishing.
 
 The first signed release must be installed manually. Test a subsequent upgrade from an older signed installation on Windows NSIS, macOS .app and Linux AppImage. Verify that a running export blocks immediate restart and that closing a queued restart cancels it. Standalone binaries and Debian packages use the GitHub download link.

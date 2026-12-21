@@ -11,6 +11,9 @@ const browserPath = [
 
 if (!browserPath) throw new Error('Edge or Chrome is required for the map smoke check.');
 
+const screenshotDir = path.resolve(process.env.MAP_SCREENSHOT_DIR || 'scratch/screenshots');
+fs.mkdirSync(screenshotDir, { recursive: true });
+
 // Optional. Supply the key through the capture runner's environment.
 const mapTilerKey = process.env.MAPTILER_API_KEY?.trim();
 const redactKey = (text) => mapTilerKey
@@ -57,7 +60,7 @@ try {
     canvasWidth: document.querySelector('.maplibregl-canvas')?.clientWidth,
     canvasHeight: document.querySelector('.maplibregl-canvas')?.clientHeight,
   }));
-  const screenshot = path.resolve(process.env.MAP_SCREENSHOT_DIR || 'docs/screenshots', '06_memories_map.png');
+  const screenshot = path.join(screenshotDir, '06_memories_map.png');
   await page.screenshot({ path: screenshot });
   if (errors.length || !result.canvasWidth || !result.mapped?.includes('5 mapped') || !result.resultRows || result.rowCameraImages < 10) {
     throw new Error(JSON.stringify({ result, errors }));
@@ -132,7 +135,7 @@ try {
   await new Promise((resolve) => setTimeout(resolve, 750));
   const markerAfterPan = await page.evaluate(() => document.querySelector('.memory-map-pin')?.style.transform);
   if (!markerAfterPan || markerAfterPan === markerBeforePan.transform) throw new Error('Photo pin did not move with the map pan.');
-  const detailScreenshot = path.resolve(process.env.MAP_SCREENSHOT_DIR || 'docs/screenshots', '07_memories_map_detail.png');
+  const detailScreenshot = path.join(screenshotDir, '07_memories_map_detail.png');
   await page.screenshot({ path: detailScreenshot });
   await page.evaluate(() => document.querySelector('.memory-map-pin')?.click());
   const selected = await page.evaluate(() => document.querySelector('.selected-head')?.textContent?.trim() || '');
@@ -181,7 +184,7 @@ try {
   });
   await page.waitForFunction(() => document.querySelector('.map-topline')?.textContent?.includes('125 mapped'));
   await new Promise((resolve) => setTimeout(resolve, 1800));
-  const densityScreenshot = path.resolve(process.env.MAP_SCREENSHOT_DIR || 'docs/screenshots', '09_memories_map_density.png');
+  const densityScreenshot = path.join(screenshotDir, '09_memories_map_density.png');
   await page.screenshot({ path: densityScreenshot });
   let clusterGalleryCount = 0;
   for (let attempt = 0; attempt < 8 && clusterGalleryCount < 120; attempt++) {
@@ -223,7 +226,7 @@ try {
     throw new Error('Gallery cards do not show both BeReal cameras.');
   }
   await new Promise((resolve) => setTimeout(resolve, 1000));
-  const denseScreenshot = path.resolve(process.env.MAP_SCREENSHOT_DIR || 'docs/screenshots', '08_memories_map_dense_gallery.png');
+  const denseScreenshot = path.join(screenshotDir, '08_memories_map_dense_gallery.png');
   await page.screenshot({ path: denseScreenshot });
   await page.evaluate(() => document.querySelector('.show-more')?.click());
   if (await page.evaluate(() => document.querySelectorAll('.group-gallery .gallery-card').length) !== 80) throw new Error('Dense gallery pagination failed.');

@@ -15,7 +15,8 @@
 </script>
 
 <script lang="ts">
-  import { refreshRecapPath } from '$lib/exportDefaults';
+  import { videoDir, downloadDir } from "@tauri-apps/api/path";
+  import { recapName, automaticRecapPath, refreshRecapPath } from '$lib/exportDefaults';
   import { fade, slide } from 'svelte/transition';
   import { prefersReducedMotion } from 'svelte/motion';
   import { listenWithDeadline, withDeadline } from '$lib/jobCancellation';
@@ -75,9 +76,7 @@
     downloadOfflineGeoDb,
     onDownloadProgress,
     analyzeAudio,
-    checkDestinationStatus,
   } from '$lib/tauri';
-  import Modal from '$components/Modal.svelte';
   import type { RecapPhoto, SpeedMode } from '$lib/types';
   import { defaultPhotoEdits } from '$lib/photoEdits';
   import { getSafeImageSrc } from '$lib/memoriesStore';
@@ -401,6 +400,10 @@
   ];
 
   onMount(async () => {
+    if (isTauri() && $recapPhotos.length && !$recapperConfig.outputPath) {
+      const folder = await videoDir().catch(() => downloadDir()).catch(() => '');
+      if (folder && !$recapperConfig.outputPath) $recapperConfig.outputPath = getSensibleRecapOutputPath(folder);
+    }
     try {
       const status = await checkOfflineGeoDb();
       offlineGeoDbStatus.set(status);
@@ -486,12 +489,26 @@
     return 'Full Timeline';
   })();
 
-  let showOverwriteModal = false;
+  $: automaticName = automaticRecapPath($recapperConfig.outputPath);
+  $: namingDates = $recapPhotos.length
+    ? memorySource?.namingDates ?? selectedRecapPhotos.map(p => p.takenAt.slice(0, 10))
+    : (recapperArchiveMeta?.namingDates ?? []).filter(day =>
+        (!$recapperConfig.dateRangeStart || day >= $recapperConfig.dateRangeStart) &&
+        (!$recapperConfig.dateRangeEnd || day <= $recapperConfig.dateRangeEnd));
+  $: suggestedName = recapName(namingDates, soundtrackPath, audioStatus?.analysis?.title);
+  $: videoPath = refreshRecapPath($recapperConfig.outputPath, suggestedName);
+  $: waitingForName = automaticName && (soundtrackLoading || ($recapPhotos.length ? memoryScanPending : folderLoading));
 
-  let checkingDestination = false;
+  function selectVideoPath(path: string) {
+    if (automaticName && path.split(/[\\/]/).at(-1) === suggestedName) {
+      $recapperConfig.outputPath = path.slice(0, -suggestedName.length) + recapName();
+    } else {
+      $recapperConfig.outputPath = path;
+    }
+  }
 
-  async function handleStartRecapper() {
-    if (checkingDestination || sourceUnavailable) return;
+  function handleStartRecapper() {
+    if (waitingForName || sourceUnavailable) return;
     missingInputFolder = !$recapPhotos.length && !$recapperConfig.inputFolder.trim();
     missingMusicPath = !$recapperConfig.musicPath || $recapperConfig.musicPath.trim() === '';
     missingOutputPath = !$recapperConfig.outputPath || $recapperConfig.outputPath.trim() === '';
@@ -512,37 +529,14 @@
       return;
     }
 
-    $recapperConfig.outputPath = refreshRecapPath($recapperConfig.outputPath);
-    const checkedConfig = JSON.stringify([$recapperConfig, selectedRecapPhotos]);
-    checkingDestination = true;
-    try {
-      const destStatus = await withDeadline(checkDestinationStatus($recapperConfig.outputPath), 15000, "The destination check did not respond.");
-      if (checkedConfig !== JSON.stringify([$recapperConfig, selectedRecapPhotos])) {
-        activeError.set({ title: 'Settings Changed', message: 'Check the current settings, then start again.' });
-        return;
-      }
-      if (destStatus.exists) {
-        showOverwriteModal = true;
-        return;
-      }
-    } catch (error) {
-      activeError.set({
-        title: 'Could not check destination',
-        message: 'Check that the destination is available, then try again.',
-        details: String(error),
-      });
-      return;
-    } finally {
-      checkingDestination = false;
-    }
-
     executeRecapperStart();
   }
 
   async function executeRecapperStart() {
-    showOverwriteModal = false;
     const config = { ...$recapperConfig, fontSize: normalizeRecapFontSize($recapperConfig.fontSize) };
-    const finalOutputPath = config.outputPath;
+    const finalOutputPath = videoPath;
+    config.outputPath = finalOutputPath;
+    const useAutomaticName = automaticName;
     const photos = selectedRecapPhotos.length ? selectedRecapPhotos : undefined;
     if (photos) config.inputFolder = "";
     const jobDateRange = photos ? undefined : dateRangeLabel;
@@ -596,7 +590,7 @@
         if (previewActive) recapRenderPreviews.update((previews) => ({ ...previews, [job.id]: preview }));
       })).catch(() => undefined);
 
-      return startRecapper(config, job.id, photos);
+      return startRecapper(config, job.id, photos, useAutomaticName);
     })()
       .then(async (res) => {
         completeActiveJob(job.id, res);
@@ -624,6 +618,11 @@
         }
       })
       .catch(async (e: unknown) => {
+        if (String(e) === "Existing recap opened.") {
+          cancelActiveJobById(job.id);
+          if (get(currentView) === "processing" && get(progressState).jobId === job.id) currentView.set("recapper-config");
+          return;
+        }
         if (String(e) === JOB_CANCELLED) {
           cancelActiveJobById(job.id);
           recordActivity({
@@ -955,9 +954,9 @@
           required={true}
           accentColor="purple"
           isMissing={missingOutputPath}
-          bind:value={$recapperConfig.outputPath}
+          value={videoPath} on:change={event => selectVideoPath(event.detail)}
         />
-        <p class="text-secondary text-sm">The suggested name updates with the local time when you start rendering. Enter a custom name to keep it fixed.</p>
+        <p class="text-secondary text-sm">Suggested names use photo dates and the soundtrack. Matching names get a number. Enter a custom name to keep it fixed.</p>
       </section>
 
       <!-- 2. Date Range & Timeline Filter -->
@@ -1524,11 +1523,11 @@
             type="button"
             class="btn btn-accent-violet btn-lg w-full"
             class:btn-disabled-look={!isConfigValid}
-            disabled={checkingDestination || sourceUnavailable}
+            disabled={waitingForName || sourceUnavailable}
             on:click={handleStartRecapper}
           >
             <Play size={16} fill="currentColor" />
-            <span>{checkingDestination ? "Checking destination…" : "Generate recap video"}</span>
+            <span>{waitingForName ? "Preparing filename…" : "Generate recap video"}</span>
           </button>
         </div>
       </div>
@@ -1536,41 +1535,6 @@
   </div>
 </div>
 
-<!-- Overwrite Confirmation Modal -->
-<Modal
-  bind:open={showOverwriteModal}
-  title="Overwrite existing video?"
-  maxWidth="460px"
->
-  <div class="overwrite-modal-content">
-    <div class="overwrite-modal-icon-wrap">
-      <AlertTriangle size={26} class="text-purple-400" />
-    </div>
-    <div class="overwrite-modal-text">
-      <p class="text-white font-semibold">
-        A video file already exists at the specified export destination:
-      </p>
-      <p class="text-secondary text-xs tabular-nums path-preview-box">
-        {$recapperConfig.outputPath}
-      </p>
-      <p class="text-muted text-xs">
-        Would you like to overwrite and replace the existing video?
-      </p>
-    </div>
-  </div>
-
-  <svelte:fragment slot="footer">
-    <div class="modal-actions-row">
-      <button type="button" class="btn btn-secondary btn-sm" on:click={() => (showOverwriteModal = false)}>
-        Cancel
-      </button>
-      <button type="button" class="btn btn-accent-violet btn-sm" on:click={executeRecapperStart}>
-        <RotateCcw size={14} />
-        <span>Overwrite video</span>
-      </button>
-    </div>
-  </svelte:fragment>
-</Modal>
 
 <style>
   .custom-pattern-active {
@@ -2792,48 +2756,7 @@
 
   /* Font Class Bindings */
 
-  .overwrite-modal-content {
-    display: flex;
-    gap: 16px;
-    align-items: flex-start;
-  }
 
-  .overwrite-modal-icon-wrap {
-    width: 44px;
-    height: 44px;
-    border-radius: var(--radius-md);
-    background: rgba(168, 85, 247, 0.12);
-    border: 1px solid rgba(168, 85, 247, 0.35);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-  }
-
-  .overwrite-modal-text {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    min-width: 0;
-  }
-
-  .path-preview-box {
-    background: #09090d;
-    padding: 8px 10px;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border-subtle);
-    word-break: break-all;
-    max-height: 80px;
-    overflow-y: auto;
-  }
-
-  .modal-actions-row {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: 10px;
-    width: 100%;
-  }
 
   @media (max-width: 860px), (max-height: 700px) {
     .main-layout {

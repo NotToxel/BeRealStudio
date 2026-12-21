@@ -31,11 +31,29 @@ export function exportStamp(now = new Date()) {
     + '_' + [now.getHours(), now.getMinutes(), now.getSeconds()].map(pad).join('-');
 }
 
-export function recapName(now = new Date()) {
-  return 'BeReal_Recap_' + exportStamp(now) + '.mp4';
+export function recapName(dates: string[] = [], musicPath = '', title?: string | null) {
+  const days = dates.filter(day => /^\d{4}-\d{2}-\d{2}$/.test(day)).sort();
+  const first = days[0], last = days.at(-1);
+  let period = 'Recap';
+  if (first && last) {
+    if (first === last) period = first;
+    else if (first.slice(0, 7) === last.slice(0, 7)) period = first.slice(0, 7);
+    else if (first.slice(0, 4) === last.slice(0, 4)) period = first.slice(0, 4);
+    else period = first.slice(0, 4) + '-' + last.slice(0, 4);
+  }
+  const filename = musicPath.split(/[\\/]/).at(-1)?.replace(/\.[^.]+$/, '') ?? '';
+  const clean = (value: string) => Array.from(value.normalize('NFC').replace(/[\p{Cc}<>:"/\\|?*\s]+/gu, '-'))
+    .slice(0, 55).join('').replace(/^[-.]+|[-.]+$/g, '');
+  const song = clean(title ?? '') || clean(filename);
+  return 'BeReal_' + period + (song ? '_' + song : '') + '.mp4';
 }
 
-export function refreshRecapPath(path: string, now = new Date()) {
-  return path.replace(/(^|[\\/])BeReal_Recap(?:_\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d)?\.mp4$/i,
-    (_, separator) => separator + recapName(now));
+// Keep the automatic template in settings, separate from the displayed filename.
+// Also recognise timestamp-based defaults saved by earlier releases.
+export function automaticRecapPath(path: string) {
+  return /(^|[\\/])BeReal_Recap(?:_\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d)?\.mp4$/i.test(path);
+}
+
+export function refreshRecapPath(path: string, name: string) {
+  return automaticRecapPath(path) ? path.slice(0, Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1) + name : path;
 }

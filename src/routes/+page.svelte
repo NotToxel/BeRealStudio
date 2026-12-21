@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ExportDecision from "$components/ExportDecision.svelte";
   import UpdatePrompt from '$components/UpdatePrompt.svelte';
   import { initializeUpdates } from '$lib/updates';
   import ViewRecovery from '$components/ViewRecovery.svelte';
@@ -280,6 +281,7 @@
 {/if}
 
 <UpdatePrompt />
+<ExportDecision />
 
 <style>
   /* Animate incoming roots without retaining two sets of navigation handlers. */

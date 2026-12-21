@@ -51,11 +51,8 @@
     onToolkitLog,
     onJobProgress,
     onJobLog,
-    checkDestinationStatus,
-    checkToolkitConflicts,
     listCommonTimezones,
   } from '$lib/tauri';
-  import Modal from '$components/Modal.svelte';
   import FolderArchive from 'lucide-svelte/icons/folder-archive';
   import Sliders from 'lucide-svelte/icons/sliders';
   import Layers from 'lucide-svelte/icons/layers';
@@ -441,13 +438,7 @@
   $: isArchiveValid = Boolean($archiveMetadata && $archiveMetadata.isValid && $archiveMetadata.entryCount > 0);
   $: isConfigValid = Boolean($toolkitConfig.inputPath && $toolkitConfig.outputPath && isArchiveValid && !scanning);
 
-  let showOverwriteModal = false;
-  let overwriteFileCount = 0;
-
-  let checkingDestination = false;
-
-  async function handleStartProcessing() {
-    if (checkingDestination) return;
+  function handleStartProcessing() {
     missingInputPath = !$toolkitConfig.inputPath || $toolkitConfig.inputPath.trim() === '';
     missingOutputPath = !$toolkitConfig.outputPath || $toolkitConfig.outputPath.trim() === '';
 
@@ -471,35 +462,10 @@
       return;
     }
 
-    const checkedConfig = JSON.stringify($toolkitConfig);
-    checkingDestination = true;
-    try {
-      const destStatus = await withDeadline(checkToolkitConflicts($toolkitConfig), 15000, "The destination check did not respond.");
-      if (checkedConfig !== JSON.stringify($toolkitConfig)) {
-        activeError.set({ title: 'Settings Changed', message: 'Check the current settings, then start again.' });
-        return;
-      }
-      if (destStatus.exists && destStatus.fileCount > 0) {
-        overwriteFileCount = destStatus.fileCount;
-        showOverwriteModal = true;
-        return;
-      }
-    } catch (error) {
-      activeError.set({
-        title: 'Could not check destination',
-        message: 'Check that the destination is available, then try again.',
-        details: String(error),
-      });
-      return;
-    } finally {
-      checkingDestination = false;
-    }
-
     executeToolkitStart();
   }
 
   async function executeToolkitStart() {
-    showOverwriteModal = false;
     const targetCount = selectedMemoriesCount || $archiveMetadata?.entryCount || 0;
     const config = { ...$toolkitConfig };
     const finalOutputPath = config.outputPath;
@@ -552,7 +518,7 @@
       .then(async (res) => {
         completeActiveJob(job.id, res);
         toolkitResult.set(res);
-        const savedCount = res.filesConverted + res.combinedCreated + res.reversedCreated
+        const savedCount = res.outputsWritten ?? res.filesConverted + res.combinedCreated + res.reversedCreated
           + res.motionPhotosCreated + (res.livePhotosCreated ?? 0);
         recordActivity({
           type: 'toolkit',
@@ -566,7 +532,7 @@
           dateRange: jobDateRange,
           captureRange: res.captureRange,
           photoExport: { settings, photosExported: res.photosExported },
-          details: `${savedCount} ${savedCount === 1 ? 'output' : 'outputs'} saved · ${res.filesSkipped} skipped · ${res.errors.length} errors`,
+          details: `${savedCount} ${savedCount === 1 ? 'output' : 'outputs'} saved · ${res.unchanged ?? 0} unchanged · ${res.filesSkipped} skipped · ${res.errors.length} errors`,
         });
         if (get(currentView) === 'processing' && get(progressState).jobId === job.id) {
           await animateJobResults(() => {
@@ -1492,11 +1458,10 @@
             type="button"
             class="btn btn-accent-yellow btn-lg w-full"
             class:btn-disabled-look={!isConfigValid}
-            disabled={checkingDestination}
             on:click={handleStartProcessing}
           >
             <Play size={16} fill="currentColor" />
-            <span>{checkingDestination ? "Checking destination…" : "Start processing archive"}</span>
+            <span>Start processing archive</span>
           </button>
         </div>
       </div>
@@ -1504,41 +1469,6 @@
   </div>
 </div>
 
-<!-- Overwrite Confirmation Modal -->
-<Modal
-  bind:open={showOverwriteModal}
-  title="Overwrite existing export?"
-  maxWidth="460px"
->
-  <div class="overwrite-modal-content">
-    <div class="overwrite-modal-icon-wrap">
-      <AlertTriangle size={26} class="text-amber-400" />
-    </div>
-    <div class="overwrite-modal-text">
-      <p class="text-white font-semibold">
-        The destination folder already contains <strong class="text-amber-400 tabular-nums">{overwriteFileCount}</strong> existing files:
-      </p>
-      <p class="text-secondary text-xs tabular-nums path-preview-box">
-        {$toolkitConfig.outputPath}
-      </p>
-      <p class="text-muted text-xs">
-        Would you like to overwrite and replace existing files with this new export?
-      </p>
-    </div>
-  </div>
-
-  <svelte:fragment slot="footer">
-    <div class="modal-actions-row">
-      <button type="button" class="btn btn-secondary btn-sm" on:click={() => (showOverwriteModal = false)}>
-        Cancel
-      </button>
-      <button type="button" class="btn btn-accent-yellow btn-sm" on:click={executeToolkitStart}>
-        <Repeat size={14} />
-        <span>Overwrite existing files</span>
-      </button>
-    </div>
-  </svelte:fragment>
-</Modal>
 
 <style>
   .option-note { color: var(--text-secondary); font-size: var(--type-support); line-height: 1.6; margin: 10px 0; }
@@ -2710,40 +2640,6 @@
     text-align: center;
   }
 
-  .overwrite-modal-content {
-    display: flex;
-    gap: 16px;
-    align-items: flex-start;
-  }
-
-  .overwrite-modal-icon-wrap {
-    width: 44px;
-    height: 44px;
-    border-radius: var(--radius-md);
-    background: rgba(245, 158, 11, 0.12);
-    border: 1px solid rgba(245, 158, 11, 0.3);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-  }
-
-  .overwrite-modal-text {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    min-width: 0;
-  }
-
-  .path-preview-box {
-    background: #09090d;
-    padding: 8px 10px;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border-subtle);
-    word-break: break-all;
-    max-height: 80px;
-    overflow-y: auto;
-  }
 
   .media-filter-row {
     display: flex;

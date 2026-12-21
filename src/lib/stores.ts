@@ -271,6 +271,7 @@ export function completeActiveJob(jobId: string, result: ProcessingResult) {
       return {
         ...j,
         status: 'completed',
+        outputPath: result.outputPath,
         percentage: 100,
         stage: 'Complete',
         result,

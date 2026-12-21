@@ -1,342 +1,190 @@
-# BeReal Studio 📸 🎬
+<p align="center">
+  <img src="src-tauri/icons/128x128.png" width="88" alt="" />
+</p>
 
-<div align="center">
-  <h3>Unified, Local-First Desktop Suite for BeReal GDPR Data Exports</h3>
-  <p>Explore your memories in a feed, calendar, and map; restore and export photos; and create music-synchronized recap videos on your own computer.</p>
-  <p>
-    <a href="https://github.com/NotToxel/BeRealStudio/releases/latest"><img src="https://img.shields.io/github/v/release/NotToxel/BeRealStudio?label=Latest%20Release&logo=github&color=blue" alt="Latest Release" /></a>
-    <a href="https://github.com/NotToxel/BeRealStudio/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/NotToxel/BeRealStudio/release.yml?label=Release%20Build&logo=github" alt="Release Build Status" /></a>
-    <a href="https://github.com/NotToxel/BeRealStudio/blob/master/LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--or--later-blue?style=flat&logo=gnu" alt="License" /></a>
-    <img src="https://img.shields.io/badge/Windows-0078D6?style=flat&logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYgMjU2Ij48cGF0aCBmaWxsPSIjZmZmZmZmIiBkPSJNMCAwaDEyMS4zMjl2MTIxLjMyOUgwem0xMzQuNjcxIDBIMjU2djEyMS4zMjlIMTM0LjY3MXpNMCAxMzQuNjcxaDEyMS4zMjlWMjU2SDB6bTEzNC42NzEgMEgyNTZWMjU2SDEzNC42NzF6Ii8+PC9zdmc+" alt="Windows" />
-    <img src="https://img.shields.io/badge/macOS-000000?style=flat&logo=apple&logoColor=white" alt="macOS" />
-    <img src="https://img.shields.io/badge/Linux-FCC624?style=flat&logo=linux&logoColor=black" alt="Linux" />
-    <img src="https://img.shields.io/badge/Privacy-100%25%20Local-emerald?style=flat" alt="Privacy" />
-  </p>
-</div>
+<h1 align="center">BeReal Studio</h1>
 
----
+<p align="center">
+  Browse your BeReal archive, restore photo dates and locations, and make a recap set to your music.<br />
+  Free and open source for Windows, macOS and Linux.
+</p>
 
-## 📥 Downloads & Installation
+<p align="center">
+  <a href="https://github.com/NotToxel/BeRealStudio/releases/latest"><img src="https://img.shields.io/github/v/release/NotToxel/BeRealStudio?label=release&amp;color=3478c8" alt="Latest release" /></a>
+  <a href="https://github.com/NotToxel/BeRealStudio/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/NotToxel/BeRealStudio/ci.yml?label=build" alt="Build status" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL-7655b5" alt="GNU GPL license" /></a>
+  <a href="#privacy"><img src="https://img.shields.io/badge/local--first-22755e" alt="Local-first" /></a>
+  <br />
+  <a href="#installation"><img src="https://img.shields.io/badge/Windows-0078D4" alt="Windows" /></a>
+  <a href="#installation"><img src="https://img.shields.io/badge/macOS-222222?logo=apple&amp;logoColor=white" alt="macOS" /></a>
+  <a href="#installation"><img src="https://img.shields.io/badge/Linux-353535?logo=linux&amp;logoColor=FCC624" alt="Linux" /></a>
+  <a href="#development"><img src="https://img.shields.io/badge/built_with-Tauri-206b80?logo=tauri&amp;logoColor=white" alt="Built with Tauri" /></a>
+</p>
 
-Download the official standalone release for your platform from the [Latest Release Page](https://github.com/NotToxel/BeRealStudio/releases/latest):
+<p align="center">
+  <strong><a href="https://github.com/NotToxel/BeRealStudio/releases/latest">Download BeReal Studio</a></strong> ·
+  <a href="#features">Features</a> ·
+  <a href="#installation">Installation</a> ·
+  <a href="#open-your-archive">Open your archive</a> ·
+  <a href="CHANGELOG.md">Changelog</a> ·
+  <a href="https://github.com/NotToxel/BeRealStudio/issues">Report a bug</a>
+</p>
 
-| Platform | Format / Architecture | Direct Download Link |
-| :--- | :--- | :--- |
-| <img src="docs/icons/windows.svg" height="15" width="15" alt="Windows" style="vertical-align: middle;" /> **Windows** | `.exe` (64-bit NSIS Setup) | [⬇️ **Download for Windows (Installer)**](https://github.com/NotToxel/BeRealStudio/releases/download/v2.9.0/BeReal.Studio_2.9.0_x64-setup.exe) |
-| <img src="docs/icons/windows.svg" height="15" width="15" alt="Windows" style="vertical-align: middle;" /> **Windows** | `.exe` (64-bit Standalone) | [⬇️ **Download for Windows (Portable)**](https://github.com/NotToxel/BeRealStudio/releases/download/v2.9.0/bereal-studio.exe) |
-| <img src="docs/icons/apple.svg" height="15" width="15" alt="macOS" style="vertical-align: middle;" /> **macOS** | `.dmg` (Apple Silicon and Intel) | [⬇️ **Download for macOS (Universal .dmg)**](https://github.com/NotToxel/BeRealStudio/releases/download/v2.9.0/BeReal.Studio_2.9.0_universal.dmg) |
-| <img src="docs/icons/apple.svg" height="15" width="15" alt="macOS" style="vertical-align: middle;" /> **macOS** | `.app.tar.gz` (Universal .app Bundle) | [⬇️ **Download for macOS (.app Bundle)**](https://github.com/NotToxel/BeRealStudio/releases/download/v2.9.0/BeReal-Studio-macOS.app.tar.gz) |
-| <img src="docs/icons/linux.svg" height="15" width="15" alt="Linux" style="vertical-align: middle;" /> **Linux** | `.AppImage` (x86_64 Universal) | [⬇️ **Download for Linux (.AppImage)**](https://github.com/NotToxel/BeRealStudio/releases/download/v2.9.0/BeReal.Studio_2.9.0_amd64.AppImage) |
-| <img src="docs/icons/linux.svg" height="15" width="15" alt="Linux" style="vertical-align: middle;" /> **Linux** | `.deb` (Debian / Ubuntu x86_64) | [⬇️ **Download for Linux (.deb)**](https://github.com/NotToxel/BeRealStudio/releases/download/v2.9.0/BeReal.Studio_2.9.0_amd64.deb) |
+![Memories grid showing both cameras, dates and locations for posts from August 2024](docs/screenshots/memories.jpg)
 
-> 💡 *Looking for earlier releases, source archives, or release notes? Explore all [GitHub Releases](https://github.com/NotToxel/BeRealStudio/releases).*
+*Screenshots use a demo archive.*
 
-Read the [plain-language changelog](CHANGELOG.md) or the [full v2.9.0 release notes](docs/releases/v2.9.0.md).
+## Features
 
----
+### Find a memory, even without a caption
 
-## ⚡ Prerequisites & External Tools
+Remember a dog in the park but not the date? Turn on **AI Search** and try `dog in London in summer`. Narrow the results by camera, retakes or time of day. For a specific time, use `weekday:Friday hour:18` to see Friday posts taken between 6 and 7 pm.
 
-BeReal Studio is engineered with native Rust algorithms to minimize dependencies. Depending on the features you use:
+Switch between the grid, calendar and map without losing your filters. Preview every post from a day, open a group of photos on the map or draw a boundary around a neighborhood.
 
-| Tool | Status | Purpose | Installation |
-| :--- | :--- | :--- | :--- |
-| **FFmpeg** | **Required for Videos** | Rendering recap videos (`.mp4`), audio sync, and video PIP compositing. | • <img src="docs/icons/windows.svg" height="13" width="13" alt="Windows" style="vertical-align: middle;" /> **Windows**: `winget install Gyan.FFmpeg`<br>• <img src="docs/icons/apple.svg" height="13" width="13" alt="macOS" style="vertical-align: middle;" /> **macOS**: `brew install ffmpeg`<br>• <img src="docs/icons/linux.svg" height="13" width="13" alt="Linux" style="vertical-align: middle;" /> **Linux**: `sudo apt install ffmpeg` |
-| **ExifTool** | **Optional / Recommended** | Extended photo and video metadata. Apple Live Photo pairing metadata does not require ExifTool; FFmpeg is required to create its paired `.mov`. | • <img src="docs/icons/windows.svg" height="13" width="13" alt="Windows" style="vertical-align: middle;" /> **Windows**: `winget install OliverBetz.ExifTool`<br>• <img src="docs/icons/apple.svg" height="13" width="13" alt="macOS" style="vertical-align: middle;" /> **macOS**: `brew install exiftool`<br>• <img src="docs/icons/linux.svg" height="13" width="13" alt="Linux" style="vertical-align: middle;" /> **Linux**: `sudo apt install libimage-exiftool-perl` |
+| Calendar · switch between posts from the same day | Map · explore photos around a street or landmark |
+| :---: | :---: |
+| ![August calendar with two photos from the selected Saturday and a day preview](docs/screenshots/calendar.jpg) | ![Detailed London street map with a pin and six nearby BeReals](docs/screenshots/streets.jpg) |
 
-> 🔍 *You can check and verify your system's FFmpeg and ExifTool status anytime inside BeReal Studio under **Settings ⚙️ &rarr; System & Dependencies**.*
+### See both cameras and the conversation
 
----
+Open a post to swap cameras, move the selfie inset or play a behind-the-scenes clip. Save the view you like, put both cameras side by side or export each shot separately.
 
-## 🖼️ Application Showcase
+With [Morphe metadata](docs/experimental-import.md), you can also read comments and see RealMojis alongside the photo. Open **People** to browse a friend’s reactions and jump back to the post that prompted one.
 
-| 🏠 Home | 📱 Memories |
-|:---:|:---:|
-| ![Home Dashboard](docs/screenshots/01_home_dashboard.png) | ![Memories Explorer](docs/screenshots/02_memories_explorer.png) |
+| A post in the feed | The same post ready to export |
+| :---: | :---: |
+| ![Flower market BeReal with a selfie inset, reactions and comments](docs/screenshots/feed.jpg) | ![Export dialog showing the flower market and selfie side by side](docs/screenshots/export.jpg) |
 
-| 📅 Memories calendar | 🗺️ Map overview |
-|:---:|:---:|
-| ![Memories Calendar](docs/screenshots/10_memories_calendar.png) | ![Offline Memories map](docs/screenshots/06_memories_map.png) |
+### Bring your photos back to your camera roll
 
-| 📍 Photo pins on the map | 🖼️ Gallery for a busy place |
-|:---:|:---:|
-| ![Detailed London map with a photo pin](docs/screenshots/07_memories_map_detail.png) | ![Map gallery for a busy location](docs/screenshots/08_memories_map_dense_gallery.png) |
+Restore capture dates, captions and GPS coordinates from the archive so photos appear in the right place on your timeline. Review suggested rotations, mirror either camera and undo edits on individual posts.
 
-![Memories map density](docs/screenshots/09_memories_map_density.png)
+Export a month or your entire archive to a folder or ZIP. Save multiple layouts in one pass, choose how files are named and follow progress in **Activity**. With a behind-the-scenes clip, you can also create Samsung or Google motion photos and Apple Live Photo packages for Mac Photos.
 
-| 📸 Photo processing | 🎬 Recap videos |
-|:---:|:---:|
-| ![Photo Processing](docs/screenshots/03_photo_toolkit_config.png) | ![Recap Video Generator](docs/screenshots/04_recap_video_config.png) |
+Repeat batch exports leave identical files untouched. When a filename matches but the contents differ, choose **Keep both** for numbered copies or **Replace existing** for the listed files.
 
-![Activity history and active jobs](docs/screenshots/05_activity_history.png)
+### Make a recap that fits your music
 
----
+Start with selected memories or a folder of photos. Choose a track and use the waveform and average time per photo to plan the cut. Keep a steady pace, build speed through the middle or linger on the first and last shots. Preview dates and place names before exporting an MP4.
 
-## ✨ Key Features
+Studio suggests a filename from the photo dates and song title. If you’ve already made the same recap, you can open it or render a new copy.
 
-### 📱 Memories Explorer
+| Photos · preview the layout before a batch export | Recap · adjust the pace to your soundtrack |
+| :---: | :---: |
+| ![Photo processing with an archive summary and picture-in-picture preview](docs/screenshots/photos.jpg) | ![Recap timing curves, soundtrack timeline and portrait preview](docs/screenshots/recap.jpg) |
 
-- Browse your archive as photo cards, a monthly calendar, or a continuous feed.
-- Swap the two cameras, move the selfie inset, and play behind-the-scenes clips.
-- Search by caption, date, or place; filter by media type and location.
-- In Memories or Calendar, open **Filters** to choose one or more weekdays and hours. The filters use the date and time displayed on each post. You can also type `weekday:Friday hour:18` to find Friday posts from 18:00 through 18:59, or combine these terms with a search.
-- Turn on **Visual search** beside the Memories search field. Try `dogs in London in summer`, `computer screen in 2024`, or `blue in December`. The grid, calendar and map share the same results and filters. Setup downloads the [CLIP models](https://huggingface.co/Xenova/clip-vit-base-patch32) once and can be paused. Windows can use the GPU through DirectML, with a CPU fallback. Photos and queries stay on your device.
-- Save one memory as a combined photo or video, an individual camera view, or a motion photo.
+<details>
+<summary>More screenshots — People and Activity</summary>
 
----
+| People · explore interactions by month | Activity · follow exports and reopen results |
+| :---: | :---: |
+| ![Monthly interactions, comments and RealMoji counts in People](docs/screenshots/insights.jpg) | ![Photo batch in progress alongside completed jobs](docs/screenshots/activity.jpg) |
 
-### 🗺️ Map Viewer
+</details>
 
-- See memories with saved locations as photo pins, nearby groups, and a density view. Open a place to browse its photos.
-- Start from a location label on a memory to jump to its spot on the map.
-- Studio checks GitHub for stable releases at startup by default, waiting 24 hours after a successful check. No archive data is sent. In **Settings → App updates**, you can disable checks or opt into background downloads. Manual checks remain available in About.
-- Windows installer, macOS app and Linux AppImage releases support signed updates. Installation always requires approval. Debian packages and standalone binaries use GitHub downloads. See the [release signing guide](docs/updater.md) for maintainer setup.
-- The world map works offline. Detailed street tiles are optional with your own MapTiler key; MapTiler receives the viewed area and your IP address, while your photos stay on your device.
+## Installation
 
----
+Open the [latest release](https://github.com/NotToxel/BeRealStudio/releases/latest) and choose a file under **Assets**.
 
-### 📸 Photo Processing Suite
+- **Windows x64** — Run the installer ending in `x64-setup.exe`, or download `bereal-studio.exe` for a portable copy.
+- **macOS** — Open the universal `.dmg` for Apple silicon and Intel. Drag **BeReal Studio** into **Applications** and launch it from there. [Blocked by macOS?](#if-macos-cannot-verify-the-developer)
+- **Linux x64** — Download the `.AppImage`, allow it to run as a program in file properties and open it. On Debian or Ubuntu, you can also open the `.deb` in your software installer.
 
-- Restore capture dates, locations, and captions; keep late posts with their correct BeReal day.
-- Export both cameras in picture-in-picture or side-by-side layouts, with the main or selfie camera as the background.
-- Make Samsung or Google motion photos, or Apple Live Photo packages for Mac Photos. Live Photo export needs a behind-the-scenes clip and FFmpeg; see the [Mac import guide](docs/releases/v2.6.0.md#apple-live-photos-for-mac-photos).
-- Choose a date range and process a batch of photos together.
+### If macOS cannot verify the developer
 
----
+After copying BeReal Studio from the [official release](https://github.com/NotToxel/BeRealStudio/releases/latest) into **Applications**, open **Terminal** and run these two commands to remove the quarantine flag for this app and launch it.
 
-### 🎬 Recap Video Generator
+```sh
+xattr -d com.apple.quarantine "/Applications/BeReal Studio.app"
+open "/Applications/BeReal Studio.app"
+```
 
-- Turn selected memories into a video paced to your music, with adjustable timing and a waveform preview.
-- Add dates and locations to slides and preview the sequence before rendering.
-- Keep photo batches and video renders running in the background.
+## Open your archive
 
----
+1. **Request your data.** In BeReal, go to **Profile → ⋯ → Help → Contact us** and request a copy of your account data. If the menus differ, see [BeReal Support](https://help.bereal.com/hc/en-us/articles/7285146266269-Contact-us).
+2. **Download the ZIP** from the link BeReal sends you. Keep a copy of the original archive.
+3. On the Studio home screen, click **Open an archive**. Select the ZIP or its extracted folder, then open a photo in **Memories** to see both cameras.
 
-## 📋 How to Download Your Archive from BeReal
- 
-1. Open the **BeReal** mobile app and tap your **Profile icon** (bottom-right).
-2. Tap the **Settings icon** (top-right).
-3. Tap **Help** &rarr; Select **Contact Us**.
-4. Select **Ask a Question** &rarr; Tap **Troubleshooting** &rarr; Tap **Other**.
-5. Tap **Contact Us** at the bottom &rarr; Select the **Topic** dropdown.
-6. Select **"I'd like to request a copy of my data"**.
-7. Type a message with at least **10 characters** (e.g., *"Please provide a copy of my account data"*) and submit.
-8. BeReal will deliver a secure download link via email containing your official archive ZIP (including `posts.json` and all media).
-9. Once downloaded, select the ZIP or unzipped folder directly in **BeReal Studio**.
+Already have an Android Morphe backup? Enable **Settings → Experimental → Morphe backup support** and follow the [experimental import guide](docs/experimental-import.md).
 
----
+### Video and metadata tools
 
-### Experimental Morphe backup
+Browsing and basic photo exports work without extra tools. Install **FFmpeg** for recaps, video compositing and Apple Live Photos. Live Photos also require a behind-the-scenes clip and JPEG output. **ExifTool** is optional for additional metadata fields.
 
-Creating this unofficial backup requires Android. You can use an Android device or emulator. Keep a copy of your source files in case the backup format changes.
+<details>
+<summary>Install commands for Windows, macOS and Linux</summary>
 
-1. Download [Morphe Manager](https://github.com/MorpheApp/morphe-manager/releases) and the [HX Reborn patches](https://github.com/hxreborn/morphe-patches/releases). Apply the patches to BeReal in Morphe Manager and install the patched app.
-2. In BeReal, open **Settings → HX Reborn patches → Backup** and select **Backup Memories**. Wait for the backup to finish.
-3. Copy all JSON files and photos from **Downloads/BeReal** and **Pictures/BeReal** into one folder on your computer. Keep the original file names.
-4. In BeReal Studio, enable **Settings → Experimental → Morphe backup support**. In **Memories**, open the folder directly or choose **Link Morphe metadata** in an existing archive. Profile and reaction photos download separately.
+Run the first command for FFmpeg and the second if you also want ExifTool.
 
-## 🛠️ Prerequisites (For Building from Source)
+**Windows · WinGet**
 
-1. **Rust Toolchain:**
-   - Install via [rustup.rs](https://rustup.rs) (Rust 1.78+ recommended).
-2. **Package Manager & JavaScript Runtime:**
-   - **Bun (Recommended for ultra-fast startup):** Install via [bun.sh](https://bun.sh) (`powershell -c "irm bun.sh/install.ps1 | iex"`).
-   - **NPM / PNPM / Yarn (Fully Supported):** Standard Node.js v18+ environment works out-of-the-box.
-3. **FFmpeg (For Recap Video & Apple Live Photos):**
-   - Required for video slideshow encoding, dual-video PIP overlays, and Apple Live Photo MOV creation.
-   - **Windows:** `winget install Gyan.FFmpeg` or download from [ffmpeg.org](https://ffmpeg.org/download.html).
-   - **macOS:** `brew install ffmpeg`
-   - **Linux:** `sudo apt install ffmpeg`
+```powershell
+winget install Gyan.FFmpeg
+winget install OliverBetz.ExifTool
+```
 
----
+**macOS · Homebrew**
 
-## 🚀 Running Locally
+```sh
+brew install ffmpeg
+brew install exiftool
+```
 
-You can use **Bun** (recommended) or **NPM / PNPM / Yarn**:
+**Debian or Ubuntu**
 
-### Option A: Using Bun (Fastest)
-```bash
-# Install dependencies
+```sh
+sudo apt install ffmpeg
+sudo apt install libimage-exiftool-perl
+```
+
+</details>
+
+Restart Studio and check **Settings → System & encoders** to confirm detection.
+
+## Privacy
+
+Studio reads your archive and processes photos and videos on your computer. AI Search and automatic orientation review download models once, then run locally.
+
+- **Maps and labels.** Optional MapTiler street maps reveal the viewed area and your IP address to MapTiler. Online place labels for recaps send coordinates to Nominatim.
+- **People.** Fetching missing profile pictures or reactions contacts BeReal. Profile lookups send the selected usernames.
+- **Updates.** Studio checks GitHub for releases by default. Change this in **Settings → App updates**. Installation requires your approval.
+
+See [network requests and offline behavior](docs/offline.md) for details.
+
+## Development
+
+Install [Tauri prerequisites](https://tauri.app/start/prerequisites/) for your platform, stable [Rust](https://rustup.rs/), [Node.js with npm](https://nodejs.org/) and [Bun](https://bun.sh/).
+
+```sh
+git clone https://github.com/NotToxel/BeRealStudio.git
+cd BeRealStudio
 bun install
-
-# Start local desktop development server
 bun run tauri dev
 ```
 
-### Option B: Using NPM
-```bash
-# Install dependencies
-npm install
+<details>
+<summary>Developer tools, checks and build outputs</summary>
 
-# Start local desktop development server
-npm run tauri dev
+Start with `bun run tauri dev -- -- --developer` to show developer tools in Settings. Run `node scripts/preflight.js` for version checks, frontend diagnostics, tests, the production web build and Rust release checks.
+
+Build for the current platform with `bun run tauri build`. For a universal Mac build, install both Rust targets with `rustup target add aarch64-apple-darwin x86_64-apple-darwin` and run `bun run tauri build --target universal-apple-darwin` on macOS.
+
+```text
+src-tauri/target/release/bundle/nsis/
+src-tauri/target/universal-apple-darwin/release/bundle/dmg/
+src-tauri/target/release/bundle/deb/
+src-tauri/target/release/bundle/appimage/
 ```
 
-To enable Developer tools in Settings, start a fresh development session with
-`bun run tauri dev -- -- --developer`. Normal launches hide the inspector even
-if you enabled it in a previous session.
+See [signed updates](docs/updater.md) for release configuration.
 
----
+</details>
 
-## 📦 Building & Packaging
+## Credits and license
 
-To compile a self-contained release executable and installer for your operating system:
+[NotToxel](https://github.com/NotToxel) maintains BeReal Studio under the [GNU General Public License](LICENSE).
 
-```bash
-# With Bun
-bun run tauri build
+Thanks to [BeReel](https://github.com/theOneAndOnlyOne/BeReel) for the recap idea, [BeReal GDPR Photo Toolkit](https://github.com/hatobi/bereal-gdpr-photo-toolkit) for archive processing and [makelive](https://github.com/RhetTbull/makelive) for Live Photo pairing guidance.
 
-# With NPM
-npm run tauri build
-```
-
-### Build Artifact Locations:
-- **Windows:** `src-tauri/target/release/bundle/nsis/BeReal Studio_3.0.0_x64-setup.exe` or `src-tauri/target/release/bereal-studio.exe`
-- **macOS Universal:** Build with `bun run tauri build --target universal-apple-darwin`. The outputs are `src-tauri/target/universal-apple-darwin/release/bundle/dmg/BeReal Studio_3.0.0_universal.dmg` and `src-tauri/target/universal-apple-darwin/release/bundle/macos/BeReal Studio.app`.
-- **Linux:** `src-tauri/target/release/bundle/deb/BeReal Studio_3.0.0_amd64.deb` or `appimage/BeReal Studio_3.0.0_amd64.AppImage`
-
----
-
-## 🧪 Testing & Verification
-
-```bash
-# Run Svelte & TypeScript diagnostics
-bun run check
-# or: npm run check
-
-# Run Rust unit tests and benchmark suite
-cargo test --manifest-path src-tauri/Cargo.toml
-```
-
----
-
-## 🏗️ Architecture & Directory Structure
-
-```
-BeRealStudio/
-├── src/                                    # Frontend (SvelteKit SPA + TypeScript)
-│   ├── app.html                            # Root HTML & Inter font imports
-│   ├── styles/global.css                   # Custom dark design system tokens & font-faces
-│   ├── lib/
-│   │   ├── types.ts                        # TypeScript models & IPC interfaces
-│   │   ├── tauri.ts                        # Tauri IPC bridge & typed event listeners
-│   │   ├── stores.ts                       # Svelte reactive state stores
-│   │   ├── memoriesStore.ts                # Memories explorer state & live compound filtering
-│   │   └── fonts.ts                        # Curated built-in font definitions
-│   ├── components/                         # Reusable UI Component Suite
-│   │   ├── NavBar.svelte                   # Top navigation bar (Home, Photos, Recap, Settings, About)
-│   │   ├── Toggle.svelte                   # Animated on/off switch
-│   │   ├── Slider.svelte                   # Value range slider with value pill
-│   │   ├── FilePicker.svelte               # Native folder & file dialog wrapper
-│   │   ├── DateRangePicker.svelte          # Dual date pickers with monthly density histogram
-│   │   ├── ProgressBar.svelte              # Streaming progress indicator
-│   │   ├── LogConsole.svelte               # Color-coded live terminal log
-│   │   ├── ErrorModal.svelte               # Categorized error overlay
-│   │   ├── FontPicker.svelte               # Curated 7-font dropdown selector
-│   │   ├── RuleEditor.svelte               # Reverse geocoding rules editor
-│   │   └── memories/                       # Memories & Explorer Component Suite
-│   │       ├── MemoriesGrid.svelte         # Responsive memory card grid & full-height scrubber
-│   │       ├── CalendarGrid.svelte         # Interactive monthly calendar with sticky navigation
-│   │       ├── DualCameraFrame.svelte      # Dual-camera frame with click-to-swap & movable PIP
-│   │       ├── MemoryFeedModal.svelte      # Fullscreen continuous vertical scroll feed
-│   │       ├── MemoryFilterBar.svelte      # Live compound search & dimension filters
-│   │       ├── MemoryActionMenu.svelte     # Memory 3-dot dropdown menu
-│   │       ├── MemoryContextMenu.svelte    # Right-click context menu
-│   │       └── ExportMemoryModal.svelte    # Single-memory export dialog (Apple Live Photo & Motion Photo)
-│   ├── views/                              # Application Primary Views
-│   │   ├── Home.svelte                     # Main dashboard with hero & feature cards
-│   │   ├── MemoriesView.svelte             # Native Memories & Calendar Explorer View
-│   │   ├── ToolkitConfig.svelte            # Photo processing configuration view
-│   │   ├── RecapperConfig.svelte           # Recap video configuration view with live preview
-│   │   ├── Activity.svelte                 # Parallel active operations & generation history
-│   │   ├── Processing.svelte               # Real-time progress & live streaming log view
-│   │   ├── Complete.svelte                 # Summary metrics, output opener & log exporter
-│   │   ├── Settings.svelte                 # Global defaults, FFmpeg detection & inspector tools
-│   │   └── About.svelte                    # Privacy manifesto, authoring & open source credits
-│   └── routes/+page.svelte                 # SPA root page router
-│
-├── src-tauri/                              # Rust Backend (Tauri v2)
-│   ├── Cargo.toml                          # Native dependencies (image, img-parts, symphonia, rayon, etc.)
-│   ├── tauri.conf.json                     # Desktop window & plugin configuration
-│   ├── capabilities/default.json           # Tauri v2 security capabilities
-│   ├── tests/
-│   │   └── benchmark_suite.rs              # End-to-end performance benchmarking harness
-│   └── src/
-│       ├── main.rs & lib.rs                # Tauri entry & command registration
-│       ├── state.rs                        # Global state, ProgressEmitter & log buffer
-│       ├── commands/                       # IPC Command Handlers
-│       │   ├── archive.rs                  # scan_archive, extract_zip (streaming)
-│       │   ├── toolkit.rs                  # start_toolkit, cancel_toolkit (Rayon multi-core)
-│       │   ├── recapper.rs                 # start_recapper, cancel_recapper
-│       │   ├── explorer.rs                 # load_memories, export_single_memory (Live Photo & Motion Photo)
-│       │   ├── settings.rs                 # load_settings, save_settings, reset_settings
-│       │   ├── system.rs                   # show_in_folder, check_ffmpeg, offline geodb, analyze_audio
-│       │   └── debug.rs                    # export_debug_log, get_debug_logs
-│       ├── pipeline/                       # Photo Processing Logic
-│       │   ├── parser.rs                   # Authoritative dataset fusion & moment registry
-│       │   ├── image_ops.rs                # Format conversion, PIP & Side-by-Side compositing
-│       │   ├── exif_writer.rs              # Lossless EXIF & IPTC JPEG segment injection
-│       │   ├── live_photo.rs               # Apple Photos Live Photo pair (.jpg + .mov) generator
-│       │   ├── motion_photo.rs             # Samsung SEFH/SEFT binary muxer & GCamera XMP
-│       │   ├── video_ops.rs                # FFmpeg dual-video PIP overlay
-│       │   ├── date_filter.rs              # Range filtering & density distribution
-│       │   └── cleanup.rs                  # Intermediate artifact cleanup
-│       └── recapper/                       # Recap Video Engine
-│           ├── audio.rs                    # Symphonia audio decoding & waveform analysis
-│           ├── timing.rs                   # Quadratic ramp / even timing curves
-│           ├── geocoder.rs                 # Nominatim reverse geocoding & offline GeoDB
-│           ├── location_rules.rs           # Country-specific location formatting engine
-│           ├── font_resolver.rs            # Built-in font resolver & disk loader
-│           ├── frame_renderer.rs           # Image resize & text overlay with shadows
-│           └── video_encoder.rs            # Zero-copy raw RGB frame piping to FFmpeg stdin
-├── package.json                            # App manifest & dependencies (v2.6.0)
-└── README.md                               # User documentation & GDPR guide
-```
-
----
-
-## 🗺️ Future Roadmap & Upcoming Features
-
-- [x] **📅 Native BeReal-Style Memories & Calendar Viewer** *(Completed in v2.0.0 & v2.3.0)*:
-  - Monthly Memories Calendar Matrix with day thumbnails, late badges, and retake counters.
-  - Interactive Feed & Lightbox with front/back camera click-to-swap and movable PIP.
-  - Multi-dimensional search, hierarchical location drawers, and single-memory exports.
-  - Smooth 1:1 pointer drag panning and zoom controls for high-res photo and video exploration.
-  - Full Video BeReal support with synchronized dual-video playback and Side-by-Side MP4 combining.
-- [x] **🍏 Apple Photos Live Photos Compatibility**:
-  - Export paired still image (`.jpg`) and video (`.mov`) files with matching Apple Content Identifier UUID (`MakerApple:17` and `com.apple.quicktime.content.identifier`). A packaged export imported as one Live Photo on macOS 26.
-- [ ] **🎬 Recap Video Library & Gallery Viewer**:
-  - In-app gallery indexing all rendered recap MP4s with playback preview, waveform scrubber, and quick actions ("Open in Player", "Show in Explorer").
-
----
-
-## 💖 Credits & Open Source Lineage
-
-**BeReal Studio** is authored and maintained by **[NotToxel](https://github.com/NotToxel)** ([GitHub Repository](https://github.com/NotToxel/BeRealStudio)).
-
-### Projects that shaped BeReal Studio
-
-- **[BeReel](https://github.com/theOneAndOnlyOne/BeReel)** by theOneAndOnlyOne inspired the music-synced recap workflow.
-- **[BeReal GDPR Photo Toolkit](https://github.com/hatobi/bereal-gdpr-photo-toolkit)** by hatobi informed archive processing, metadata restoration, and picture-in-picture compositing.
-- **[makelive](https://github.com/RhetTbull/makelive)** by RhetTbull served as a reference for pairing still photos and videos in Apple Live Photos.
-
-### Maps and location data
-
-- **[Natural Earth](https://www.naturalearthdata.com/about/)** — Country outlines for the offline map.
-- **[MapLibre GL JS](https://maplibre.org/maplibre-gl-js/docs/)** — Renders the interactive Memories map.
-- **[MapTiler](https://www.maptiler.com/)** — Optional online street maps and place labels.
-- **[Nominatim](https://nominatim.org/)** uses data from [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright) for optional online location labels in recaps.
-
-### Photo orientation
-
-Local photo orientation uses [Duarte Barbosa’s EfficientNetV2 model](https://github.com/duartebarbosadev/deep-image-orientation-detection), with ONNX Runtime and ort. See the [orientation model and runtime notices](src/lib/licenses/orientation-model.txt).
-
----
-
-## 📜 License
-
-Copyright &copy; 2026 **NotToxel**.
-
-BeReal Studio is licensed under the GNU General Public License v3.0 or later (GPL-3.0-or-later). See the [full license](LICENSE).
-
-You can use, share, and modify the app under that license.
+Maps use [MapLibre](https://maplibre.org/maplibre-gl-js/docs/), [Natural Earth](https://www.naturalearthdata.com/about/) and optional [MapTiler](https://www.maptiler.com/) tiles. [Nominatim](https://nominatim.org/) uses data from [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright). AI Search uses [CLIP](https://huggingface.co/Xenova/clip-vit-base-patch32). See the [orientation model and runtime notices](src/lib/licenses/orientation-model.txt) for Duarte Barbosa’s model and ONNX Runtime.

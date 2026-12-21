@@ -3,6 +3,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use crate::export_output::{self, Published, Prompt};
 use anyhow::{Context, Result};
 use tauri::{AppHandle, Manager, State};
 use serde::{Deserialize, Serialize};
@@ -61,20 +62,12 @@ pub async fn run(
     job_id: Option<String>,
     feature: &'static str,
     paths: JobPaths,
-    process: impl FnOnce(String, ProgressEmitter) -> Result<ProcessingResult> + Send + 'static,
+    process: impl FnOnce(&mut JobOutput, ProgressEmitter) -> Result<ProcessingResult> + Send + 'static,
 ) -> Result<ProcessingResult, String> {
     let JobPaths { destination, input, is_directory } = paths;
     let logs = state.log_buffer.clone();
     let abort = state.abort_flag.clone();
-    let Some(job_id) = job_id else {
-        state.clear_abort();
-        return tauri::async_runtime::spawn_blocking(move || {
-            process(destination, ProgressEmitter::new(app, logs, abort, feature))
-        })
-        .await
-        .map_err(|error| error.to_string())?
-        .map_err(|error| error.to_string());
-    };
+    let job_id = job_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let emitter = ProgressEmitter::with_job(
         app.clone(),
         logs,
@@ -87,7 +80,7 @@ pub async fn run(
     let worker_id = job_id.clone();
 
     let joined = tauri::async_runtime::spawn_blocking(move || {
-        let output = JobOutput::new(Path::new(&destination), is_directory)?;
+        let mut output = JobOutput::new(Path::new(&destination), is_directory)?;
         let journals = journal_dir(&app)?;
         fs::create_dir_all(&journals).context("Could not prepare job recovery")?;
         let journal_file = journals.join(output.directory.file_name().unwrap()).with_extension("json");
@@ -99,7 +92,7 @@ pub async fn run(
             .context("Could not record job recovery")?;
         let staging = output.directory.clone();
         let result = (|| {
-            let result = process(output.path.to_string_lossy().into_owned(), emitter.clone());
+            let mut result = process(&mut output, emitter.clone());
             let cancellation = worker_state.seal_job(&worker_id);
             if (cancellation.is_none() && result.is_ok()) || cancellation == Some(Cancellation::KeepOutput) {
                 emitter.emit_progress(&ProgressEvent {
@@ -110,21 +103,41 @@ pub async fn run(
             match cancellation {
                 Some(Cancellation::DiscardOutput) => output.discard()?,
                 Some(Cancellation::KeepOutput) if is_directory => {
-                    let kept_files = count_output_files(&output.path)?;
-                    output.publish()?;
+                    let kept_files = output.publish(|prompt| prompt.ask(&app))?.written;
                     if kept_files > 0 {
                         anyhow::bail!("{CANCELLED} {kept_files}");
                     }
                 }
                 Some(Cancellation::KeepOutput) => output.discard()?,
-                None if result.is_ok() => output.publish()?,
+                None if result.is_ok() => {
+                    let photo_cache = output.photo_cache.take();
+                    let video = output.path.clone();
+                    let cache = output.recap_cache.clone();
+                    let saved = output.publish(|prompt| prompt.ask(&app))?;
+                    if let Ok(done) = &mut result {
+                        done.unchanged += saved.unchanged;
+                        if is_directory {
+                            done.outputs_written = Some(saved.written);
+                            done.output_path = destination.clone();
+                            if let Some(cache) = photo_cache.filter(|_| done.errors.is_empty() && done.files_skipped == 0) {
+                                let _ = cache.save(done, saved.paths.values().cloned());
+                            }
+                            emitter.info(format!("Saved {} outputs, {} unchanged.", saved.written, done.unchanged));
+                        } else if let Some(actual) = saved.paths.get(&video) {
+                            done.output_path = actual.to_string_lossy().into_owned();
+                            if let Some(cache) = cache.filter(|_| done.errors.is_empty()) {
+                                let _ = export_output::remember_video(&cache, actual);
+                            }
+                        }
+                    }
+                },
                 None => {}
             }
             if cancellation.is_some() {
                 anyhow::bail!(CANCELLED);
             }
             result.map(|mut result| {
-                result.output_path = destination;
+                if is_directory { result.output_path = destination; }
                 result
             })
         })();
@@ -143,6 +156,7 @@ pub async fn run(
         .map_err(|error| format!("{error:#}"))
 }
 
+#[cfg(test)]
 fn count_output_files(path: &Path) -> std::io::Result<usize> {
     let entries = match fs::read_dir(path) {
         Ok(entries) => entries,
@@ -165,7 +179,10 @@ fn count_output_files(path: &Path) -> std::io::Result<usize> {
 pub(crate) struct JobOutput {
     pub(crate) directory: PathBuf,
     pub(crate) path: PathBuf,
-    destination: PathBuf,
+    pub(crate) destination: PathBuf,
+    pub(crate) automatic_video: bool,
+    pub(crate) photo_cache: Option<export_output::Receipt>,
+    pub(crate) recap_cache: Option<PathBuf>,
     preserve: bool,
 }
 
@@ -190,6 +207,9 @@ impl JobOutput {
             directory,
             path,
             destination: destination.to_path_buf(),
+            automatic_video: false,
+            recap_cache: None,
+            photo_cache: None,
             preserve: false,
         })
     }
@@ -199,24 +219,14 @@ impl JobOutput {
             .context("Could not remove the cancelled job's staged files")
     }
 
-    pub(crate) fn publish(mut self) -> Result<()> {
-        if self
-            .path
-            .symlink_metadata()
-            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
-        {
-            return Ok(());
+    pub(crate) fn publish(mut self, ask: impl FnOnce(Prompt) -> Result<String>) -> Result<Published> {
+        if !self.path.try_exists()? { return Ok(Published::default()); }
+        let result = export_output::publish(&self.path, &self.destination, self.automatic_video, ask);
+        if let Err(error) = &result {
+            if error.to_string() == CANCELLED { return result; }
+            self.preserve = true;
         }
-        self.preserve = true;
-        let mut published = 0;
-        publish_path(&self.path, &self.destination, &mut published).with_context(|| {
-            format!(
-                "Could not finish writing output. Published {published} output entries to {} before the error. Remaining files are in {}",
-                self.destination.display(), self.directory.display()
-            )
-        })?;
-        self.preserve = false;
-        Ok(())
+        result.with_context(|| format!("Could not finish writing output to {}. Remaining files are in {}", self.destination.display(), self.directory.display()))
     }
 }
 
@@ -228,18 +238,6 @@ impl Drop for JobOutput {
     }
 }
 
-fn publish_path(staged: &Path, destination: &Path, published: &mut usize) -> std::io::Result<()> {
-    if staged.is_dir() && destination.is_dir() {
-        for entry in fs::read_dir(staged)? {
-            let entry = entry?;
-            publish_path(&entry.path(), &destination.join(entry.file_name()), published)?;
-        }
-        return Ok(());
-    }
-    fs::rename(staged, destination)?;
-    *published += 1;
-    Ok(())
-}
 
 #[cfg(test)]
 mod tests {
@@ -261,7 +259,7 @@ mod tests {
 
         let staged = JobOutput::new(&destination, false).unwrap();
         fs::write(&staged.path, b"finished archive").unwrap();
-        staged.publish().unwrap();
+        staged.publish(|_| Ok("replace".into())).unwrap();
         assert_eq!(fs::read(&destination).unwrap(), b"finished archive");
         fs::remove_dir_all(root).unwrap();
     }
@@ -301,7 +299,7 @@ mod tests {
         fs::create_dir_all(kept.path.join("singles")).unwrap();
         fs::write(kept.path.join("singles/new.jpg"), b"new export").unwrap();
         assert_eq!(count_output_files(&kept.path).unwrap(), 1);
-        kept.publish().unwrap();
+        kept.publish(|_| unreachable!()).unwrap();
         assert!(destination.join("singles/old.jpg").is_file());
         assert!(destination.join("singles/new.jpg").is_file());
         fs::remove_dir_all(root).unwrap();

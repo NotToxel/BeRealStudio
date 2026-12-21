@@ -638,6 +638,10 @@ impl CaptureDateRange {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProcessingResult {
+    #[serde(default)]
+    pub unchanged: usize,
+    #[serde(default)]
+    pub outputs_written: Option<usize>,
     pub entries_processed: usize,
     pub files_converted: usize,
     pub combined_created: usize,

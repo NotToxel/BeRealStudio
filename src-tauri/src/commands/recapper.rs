@@ -9,7 +9,7 @@ use base64::Engine;
 use chrono::{DateTime, Utc};
 use rayon::prelude::*;
 use std::fmt::Write as _;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::{
     pipeline::{
@@ -154,6 +154,7 @@ pub struct RecapSourceInfo {
     latest_date: Option<String>,
     monthly_histogram: Vec<MonthCount>,
     daily_counts: BTreeMap<String, usize>,
+    naming_dates: Vec<String>,
     preview: Option<RecapPreview>,
 }
 
@@ -278,6 +279,10 @@ fn prepare_images(images: Vec<RecapImage>) -> (Vec<RecapImage>, RecapSourceInfo)
         *months.entry(date.format("%Y-%m").to_string()).or_insert(0) += 1;
     }
     summary.monthly_histogram = months.into_iter().map(|(month, count)| MonthCount { month, count }).collect();
+    summary.naming_dates = images.iter().filter_map(|image| {
+        let date = image.captured?;
+        Some(date.with_timezone(&image.timezone.unwrap_or(chrono_tz::UTC)).format("%Y-%m-%d").to_string())
+    }).collect();
     summary.entry_count = images.len();
     summary.preview = images.first().map(|image| RecapPreview {
         index: image.source_index,
@@ -294,7 +299,13 @@ fn prepare_images(images: Vec<RecapImage>) -> (Vec<RecapImage>, RecapSourceInfo)
 pub async fn scan_recap_folder(path: PathBuf) -> Result<RecapSourceInfo, String> {
     tauri::async_runtime::spawn_blocking(move || {
         folder_images(&path, None, None)
-            .map(|images| prepare_images(images).1)
+            .map(|images| {
+                let (images, mut info) = prepare_images(images);
+                // Ignore modification times when choosing the name of a folder recap.
+                info.naming_dates = images.iter().filter_map(|image| date_filter::extract_date_from_path(&image.path))
+                    .map(|date| date.format("%Y-%m-%d").to_string()).collect();
+                info
+            })
             .map_err(|error| error.to_string())
     }).await.map_err(|error| error.to_string())?
 }
@@ -310,6 +321,7 @@ pub async fn scan_recap_selection(photos: Vec<RecapPhoto>) -> Result<RecapSource
 pub async fn start_recapper(
     mut config: RecapperConfig,
     job_id: Option<String>,
+    automatic_name: Option<bool>,
     photos: Option<Vec<RecapPhoto>>,
     app: AppHandle,
     state: State<'_, AppState>,
@@ -321,8 +333,9 @@ pub async fn start_recapper(
         app, state.inner().clone(), job_id, "recapper",
         crate::job_output::JobPaths { destination, input: config.input_folder.clone(), is_directory: false },
         move |output_path, emitter| {
-            config.output_path = output_path;
-            run_recapper(config, photos, emitter)
+            config.output_path = output_path.path.to_string_lossy().into_owned();
+            output_path.automatic_video = automatic_name.unwrap_or(false);
+            run_recapper(config, photos, emitter, output_path)
         },
     ).await
 }
@@ -360,6 +373,7 @@ fn run_recapper(
     config: RecapperConfig,
     photos: Option<Vec<RecapPhoto>>,
     emitter: ProgressEmitter,
+    output: &mut crate::job_output::JobOutput,
 ) -> anyhow::Result<ProcessingResult> {
     let start = Instant::now();
     emitter.info("Starting BeReal Recapper...");
@@ -571,6 +585,36 @@ fn run_recapper(
         font_resolver::load_font("inter")
     })?;
 
+    // The output path below is private staging and changes on every run.
+    // Match the intended destination, render settings and actual input bytes instead.
+    if let Ok(cache_dir) = emitter.app.path().app_local_data_dir() {
+        use sha2::{Digest, Sha256};
+        use crate::export_output::{digest, matching_video, Prompt};
+        let mut recipe = config.clone();
+        recipe.output_path = output.destination.to_string_lossy().into_owned();
+        let mut hash = Sha256::new();
+        hash.update(serde_json::to_vec(&(&recipe, &location_strings))?);
+        hash.update(digest(Path::new(&config.music_path))?);
+        if Path::new(&config.font_path).is_file() { hash.update(digest(Path::new(&config.font_path))?); }
+        for image in &images {
+            anyhow::ensure!(!emitter.is_aborted(), "Rendering cancelled");
+            hash.update(serde_json::to_vec(&(
+                &image.path, &image.secondary_path, image.captured, image.timezone.map(|tz|tz.name()),
+                image.edits, &image.location,
+            ))?);
+            hash.update(digest(&image.path)?);
+            if let Some(path) = &image.secondary_path { hash.update(digest(path)?); }
+        }
+        let cache = cache_dir.join("recap-exports").join(format!("{:x}.json", hash.finalize()));
+        if let Some(existing) = matching_video(&cache, &output.destination) {
+            match Prompt::new("recap", &existing).ask(&emitter.app)?.as_str() {
+                "open" => anyhow::bail!("Existing recap opened."),
+                "again" => output.automatic_video = true,
+                _ => anyhow::bail!(crate::job_output::CANCELLED),
+            }
+        }
+        output.recap_cache = Some(cache);
+    }
     let out_path = Path::new(&config.output_path);
     if let Some(parent) = out_path.parent() {
         std::fs::create_dir_all(parent)
@@ -730,6 +774,7 @@ fn run_recapper(
 
 fn make_result(entries: usize, output_path: &str, duration: f64, errors: Vec<String>) -> ProcessingResult {
     ProcessingResult {
+        unchanged: 0, outputs_written: None,
         entries_processed: entries,
         files_converted: entries.saturating_sub(errors.len()),
         combined_created: 0,

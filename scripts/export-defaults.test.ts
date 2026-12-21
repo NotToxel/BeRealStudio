@@ -18,10 +18,20 @@ test('optional naming controls preserve the unknown date marker', () => {
   expect(mediaStem('2024-07-14T18-32-05', 'secondary_only', false, prefs)).toBe('BeReal_20240714T183205_selfie');
 });
 
-test('recaps refresh suggested local times while preserving custom names and folders', () => {
-  const now = new Date(2024, 6, 14, 18, 32, 5);
-  expect(recapName(now)).toBe('BeReal_Recap_2024-07-14_18-32-05.mp4');
-  expect(refreshRecapPath('D:\\Photos\\BeReal_Recap.mp4', now)).toBe('D:\\Photos\\' + recapName(now));
-  expect(refreshRecapPath('/exports/BeReal_Recap_2023-03-22_01-02-03.mp4', now)).toBe('/exports/' + recapName(now));
-  expect(refreshRecapPath('/exports/My_BeReal_Recap.mp4', now)).toBe('/exports/My_BeReal_Recap.mp4');
+test('recap filenames describe the capture period and soundtrack without a photo count', () => {
+  const dates = ['2024-08-15', '2024-08-21', '2024-11-15', '2022-12-31'];
+  const song = 'D:\\Music\\Golden Hour.mp3';
+  expect(recapName([], song)).toBe('BeReal_Recap_Golden-Hour.mp4');
+  expect(recapName(dates.slice(0,1), song)).toBe('BeReal_2024-08-15_Golden-Hour.mp4');
+  expect(recapName(dates.slice(0,2), song)).toBe('BeReal_2024-08_Golden-Hour.mp4');
+  expect(recapName(dates.slice(0,3), song)).toBe('BeReal_2024_Golden-Hour.mp4');
+  expect(recapName(dates, song, 'My: Song / Title?')).toBe('BeReal_2022-2024_My-Song-Title.mp4');
+  expect(recapName([], song, '...')).toBe('BeReal_Recap_Golden-Hour.mp4');
+});
+
+test('automatic recap names update without changing custom names or directories', () => {
+  const name = recapName([], '/music/Track.flac');
+  expect(refreshRecapPath('D:\\Photos\\BeReal_Recap.mp4', name)).toBe('D:\\Photos\\' + name);
+  expect(refreshRecapPath('/exports/BeReal_Recap_2023-03-22_01-02-03.mp4', name)).toBe('/exports/' + name);
+  expect(refreshRecapPath('/exports/My_BeReal_Recap.mp4', name)).toBe('/exports/My_BeReal_Recap.mp4');
 });

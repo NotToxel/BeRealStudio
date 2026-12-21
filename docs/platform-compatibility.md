@@ -1,35 +1,17 @@
 # Desktop compatibility matrix
 
-| Platform | Changes and expected behavior | Native checks still needed |
+| Platform | Changes and expected behavior | Native checks |
 | --- | --- | --- |
 | Windows | DirectML stays enabled. The log includes ONNX Runtime's DmlExecutionProvider name. Open and reveal use the Tauri opener. | Test Explorer selection, a locked model file, DirectML inference and CPU retry on a machine without a usable adapter. |
 | macOS | Both architectures enable CoreML. Finder launches can locate FFmpeg and FFprobe in Homebrew and MacPorts directories. Reveal selects a file or opens its parent. | Launch the universal app from Finder on Apple silicon and Intel. Check CoreML registration, real inference, the CPU path, permissions for Photos and external volumes, and WKWebView input. |
 | Linux | CPU is the default. The optional linux-cuda feature selects the CUDA runtime and copies its shared libraries for local builds. Reveal falls back to opening the parent directory. | Run the default build on a CPU-only host. Test the CUDA variant with and without usable NVIDIA drivers and libraries. Check WebKitGTK on Wayland and X11, including a desktop without FileManager1. |
 
-## What changed across platforms
+## Cross-platform behavior
 
 - The shared ONNX loader probes the platform provider, requests strict registration, logs the selected provider and rebuilds a CPU session on initialization failure. Vision and orientation retry failed accelerated inference on CPU. Text encoding uses the CPU. An enabled provider can still assign individual operations to CPU. Provider enumeration alone cannot confirm a usable GPU.
 - Imports normalize Windows ZIP separators before validating relative paths. Folder metadata lookup prefers exact names, accepts a unique case variant and avoids guessing between ambiguous variants. Toolkit extraction uses a temporary directory scoped to the job. Verified model files replace their siblings with one rename. A failed replacement leaves the existing file in place.
 - Video metadata uses an explicit UTC offset. File timestamps are applied after remuxing. The Rust image build includes JPEG, PNG and WebP. HEIC has no dedicated decoder in this build. Convert HEIC inputs before import. Recap rendering uses seven embedded fonts.
 - Memories supports Ctrl+F or Cmd+F for search and Ctrl+C or Cmd+C for image copying inside a memory action menu. Editing already handles Ctrl+Z and Cmd+Z. Determinate progress bars have explicit WebKit styling. Production CSS targets Safari 15 for prefixing.
-
-## Windows verification on 18 December 2026
-
-`node scripts/preflight.js` completed all five stages with exit code 0 on Windows.
-
-| Stage | Result |
-| --- | --- |
-| Manifest checks | Passed for v2.24.0 |
-| Frontend diagnostics | Svelte reported 0 errors and 0 warnings. All 86 Bun tests passed. |
-| Production frontend | Vite and the SvelteKit static adapter built successfully. |
-| Rust tests | 95 unit tests and 4 benchmark tests passed. 10 tests were ignored. The import roundtrip also passed five consecutive standalone runs. |
-| Rust release check | `cargo check --release` passed. |
-
-The avatar timeout fixture in `import_roundtrip` could reply immediately after accepting the connection. A loopback probe reproduced Hyper's `UnexpectedMessage` error before the client read the body. The fixture now reads through the end of the HTTP headers before sending one byte and stalling. The original 300 ms read timeout and the assertion requiring a timeout are unchanged. Production error handling is unchanged.
-
-WebKit reported a ResizeObserver loop when a width update reflowed the virtual grid and changed scrollbar visibility. The grid now measures once per animation frame, ignores zero width while hidden and cancels pending measurements on teardown.
-
-Headless WebKit and Chromium ran the production demo on Windows. Both completed four alternating passes at 960 × 460 and 1520 × 960, followed by 12 rapid resizes each, with no page errors or ResizeObserver warnings. Each pass checked search focus, empty results, grid restoration, right-edge menu bounds, End scrolling and Escape dismissal. A first WebKit run timed out waiting three seconds for the menu during concurrent builds. The repeat used a 15-second test wait. Native WKWebView and WebKitGTK checks remain open.
 
 ## Build and check locally
 

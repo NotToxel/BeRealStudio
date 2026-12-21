@@ -50,5 +50,15 @@ combined_reversed/
 # Archive directory
 /archive/
 
-# Histoire build output
-/.histoire/dist/
+# Local tools, working notes and test captures
+/AGENTS.md
+/.impeccable/
+/.histoire/
+/scratch/
+/docs/wip-*.md
+/docs/*-plan.md
+/docs/*_PLAN.md
+
+# Mobile icon sets generated alongside the desktop icons
+/src-tauri/icons/android/
+/src-tauri/icons/ios/

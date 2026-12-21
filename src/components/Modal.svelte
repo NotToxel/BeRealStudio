@@ -8,6 +8,7 @@
   export let title: string = '';
   export let maxWidth: string = '480px';
   export let showCloseButton: boolean = true;
+  export let trackNavigation = true;
   export let withinView = false;
 
   function handleBackdropClick(e: MouseEvent) {
@@ -23,7 +24,9 @@
   }
 </script>
 
-<NavigationState name="modal:{title}" bind:value={open} initial={false} layer={true} />
+{#if trackNavigation}
+  <NavigationState name="modal:{title}" bind:value={open} initial={false} layer={true} />
+{/if}
 
 <svelte:window on:keydown={handleKeyDown} />
 

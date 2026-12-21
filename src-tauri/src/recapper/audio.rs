@@ -9,6 +9,7 @@ use symphonia::core::{
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioAnalysis {
+    pub title: Option<String>,
     pub duration: f64,
     pub sample_rate: u32,
     pub channels: u32,
@@ -37,11 +38,17 @@ pub fn analyze_audio(path: &Path, buckets: usize) -> Result<AudioAnalysis> {
     let meta_opts = MetadataOptions::default();
     let fmt_opts = FormatOptions::default();
 
-    let probed = symphonia::default::get_probe()
+    let mut probed = symphonia::default::get_probe()
         .format(&hint, mss, &fmt_opts, &meta_opts)
         .context("Unsupported audio format. Supported: MP3, WAV, M4A, AAC, FLAC, OGG")?;
 
     let mut format = probed.format;
+    let read_title = |rev: &symphonia::core::meta::MetadataRevision| {
+        rev.tags().iter().find(|t| t.std_key == Some(symphonia::core::meta::StandardTagKey::TrackTitle))
+            .map(|t| t.value.to_string()).filter(|s| !s.trim().is_empty())
+    };
+    let title = probed.metadata.get().and_then(|meta| meta.current().and_then(read_title))
+        .or_else(|| format.metadata().current().and_then(read_title));
     let track = format
         .tracks()
         .first()
@@ -138,6 +145,7 @@ pub fn analyze_audio(path: &Path, buckets: usize) -> Result<AudioAnalysis> {
     let bpm = estimate_tempo(&tempo_levels, sample_rate as f64 / block_frames as f64);
 
     Ok(AudioAnalysis {
+        title,
         duration,
         sample_rate,
         channels,

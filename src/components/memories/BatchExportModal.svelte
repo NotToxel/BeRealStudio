@@ -214,7 +214,7 @@
         exportResult = res;
       }
     } catch (e: any) {
-      errorMessage = String(e?.message || e);
+      errorMessage = String(e) === 'Job cancelled.' ? 'Export cancelled. No files were replaced.' : String(e?.message || e);
     } finally {
       isExporting = false;
       exportId = "";
@@ -223,7 +223,7 @@
   }
 
   function handleOpenOutput() {
-    const target = outputMode === 'zip' ? outputZipPath : outputFolder;
+    const target = exportingMode === 'zip' ? exportResult?.exportedPaths[0] ?? outputZipPath : outputFolder;
     if (target) {
       showInFolder(target);
     }
@@ -277,7 +277,8 @@
           </div>
           <h3 class="complete-title">{exportResult.cancelled ? 'Export stopped' : !exportResult.successCount ? 'No files exported' : exportResult.errorCount ? 'Export finished with issues' : 'Export complete'}</h3>
           <p class="complete-stats">
-            Saved {exportResult.successCount} of {exportResult.totalRequested} items.
+            Saved {exportResult.successCount - (exportResult.unchanged ?? 0)} of {exportResult.totalRequested} items.
+            {#if exportResult.unchanged}{exportResult.unchanged} unchanged.{/if}
             {#if exportResult.errorCount > 0}
               <span class="text-rose-400">({exportResult.errorCount} failed)</span>
             {/if}

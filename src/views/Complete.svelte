@@ -137,6 +137,8 @@
           {result.filesSkipped} skipped · {result.errors.length} {result.errors.length === 1 ? 'error' : 'errors'}
         {:else if !hasOutput}
           No files matched the selected filters.
+        {:else if result.unchanged}
+          {result.outputsWritten ?? 0} saved · {result.unchanged} unchanged
         {:else if isRecapper}
           Your recap MP4 is ready to play.
         {:else}
@@ -235,10 +237,12 @@
       <div class="metric-card card">
         <div class="metric-head">
           <Camera size={16} class="text-amber-400" />
-          <span class="text-secondary">Files converted</span>
+          <span class="text-secondary">{result.outputsWritten == null ? 'Files converted' : 'Outputs saved'}</span>
         </div>
-        <strong class="metric-val">{result.filesConverted}</strong>
-        {#if result.combinedCreated || result.reversedCreated}
+        <strong class="metric-val">{result.outputsWritten ?? result.filesConverted}</strong>
+        {#if result.unchanged}
+          <span class="text-muted text-xs">{result.unchanged} unchanged</span>
+        {:else if result.combinedCreated || result.reversedCreated}
           <span class="text-muted text-xs">{result.combinedCreated + result.reversedCreated} composites</span>
         {/if}
       </div>

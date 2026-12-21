@@ -908,6 +908,8 @@ pub struct BatchZipExportOptions {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BatchExportResult {
+    #[serde(default)]
+    pub unchanged: usize,
     pub cancelled: bool,
     pub total_requested: usize,
     pub success_count: usize,
@@ -1286,6 +1288,7 @@ fn export_batch_compositions(
     // Finish each composition before starting the next one. Live Photo pairs and
     // packages can share a name stem, and every export goes to the same destination.
     let mut result = BatchExportResult {
+        unchanged: 0,
         cancelled: false,
         total_requested: 0,
         success_count: 0,
@@ -1353,18 +1356,41 @@ async fn run_batch_export(
     result.map_err(|error| error.to_string())?
 }
 
+fn batch_receipt(app: &AppHandle, items: &[BatchExportItem], settings: &impl Serialize, observer: &BatchExportObserver)
+    -> Option<crate::export_output::Receipt> {
+    let sources = items.iter().flat_map(|item| [Some(&item.primary_path), item.secondary_path.as_ref(), item.bts_path.as_ref()])
+        .flatten().map(PathBuf::from);
+    crate::export_output::Receipt::for_inputs(app,(settings, exif_writer::detect_exiftool()),sources,|| observer.cancelled())
+}
+
+fn previous_batch(cache: &Option<crate::export_output::Receipt>, observer: &BatchExportObserver) -> Option<BatchExportResult> {
+    let mut previous = cache.as_ref()?.verified::<BatchExportResult>(|| observer.cancelled())?;
+    previous.unchanged = previous.success_count;
+    Some(previous)
+}
+
+fn remember_batch(cache: Option<crate::export_output::Receipt>, result: &BatchExportResult) {
+    if let Some(cache) = cache.filter(|_| !result.cancelled && result.error_count == 0 && result.success_count > 0) {
+        let _ = cache.save(result, result.exported_paths.iter().map(PathBuf::from));
+    }
+}
+
 #[tauri::command]
 pub async fn export_selected_memories(
     opts: BatchExportOptions,
+    app: AppHandle,
     state: State<'_, AppState>,
     export_id: Option<String>,
     progress: Channel<Option<usize>>,
 ) -> Result<BatchExportResult, String> {
     run_batch_export(state.inner().clone(), export_id, Some(progress), move |observer, state, id| {
+        let cache = batch_receipt(&app, &opts.items, &opts, observer);
+        if let Some(previous) = previous_batch(&cache, observer) { return Ok(previous); }
         let out_dir = Path::new(&opts.output_dir);
-        fs::create_dir_all(out_dir).map_err(|error| error.to_string())?;
+        let output = crate::job_output::JobOutput::new(out_dir, true).map_err(|e| e.to_string())?;
+        fs::create_dir_all(&output.path).map_err(|e| e.to_string())?;
         let mut result = export_batch_compositions(
-            &opts.items, out_dir, &opts.export_type, &opts.export_types,
+            &opts.items, &output.path, &opts.export_type, &opts.export_types,
             BatchRenderOptions {
                 naming: &opts.naming,
                 format: &opts.format, quality: opts.quality, embed_exif: opts.embed_exif,
@@ -1373,6 +1399,21 @@ pub async fn export_selected_memories(
             Some(observer),
         );
         result.cancelled |= id.and_then(|id| state.seal_job(id)).is_some();
+        if result.success_count > 0 {
+            // Failed conversions may have left incomplete files. Publish only completed items.
+            let complete: HashSet<_> = result.exported_paths.iter().map(PathBuf::from).collect();
+            for entry in fs::read_dir(&output.path).map_err(|e| e.to_string())? {
+                let path = entry.map_err(|e| e.to_string())?.path();
+                if !complete.contains(&path) {
+                    if path.is_dir() { fs::remove_dir_all(path) } else { fs::remove_file(path) }.map_err(|e| e.to_string())?;
+                }
+            }
+            let saved = output.publish(|prompt| prompt.ask(&app)).map_err(|e| format!("{e:#}"))?;
+            result.unchanged = saved.unchanged;
+            result.exported_paths = result.exported_paths.iter().filter_map(|p| saved.paths.get(Path::new(p)))
+                .map(|path| path.to_string_lossy().into_owned()).collect();
+        }
+        remember_batch(cache, &result);
         Ok(result)
     }).await
 }
@@ -1380,12 +1421,17 @@ pub async fn export_selected_memories(
 #[tauri::command]
 pub async fn export_selected_memories_zip(
     opts: BatchZipExportOptions,
+    app: AppHandle,
     state: State<'_, AppState>,
     export_id: Option<String>,
     progress: Channel<Option<usize>>,
 ) -> Result<BatchExportResult, String> {
     run_batch_export(state.inner().clone(), export_id, Some(progress), move |observer, state, id| {
-        export_selected_memories_zip_inner(opts, observer, state, id)
+        let cache = batch_receipt(&app, &opts.items, &opts, observer);
+        if let Some(previous) = previous_batch(&cache, observer) { return Ok(previous); }
+        let result = export_selected_memories_zip_inner(opts, observer, state, id, &app)?;
+        remember_batch(cache, &result);
+        Ok(result)
     }).await
 }
 
@@ -1394,6 +1440,7 @@ fn export_selected_memories_zip_inner(
     observer: &BatchExportObserver,
     state: &AppState,
     id: Option<&str>,
+    app: &AppHandle,
 ) -> Result<BatchExportResult, String> {
     let output = crate::job_output::JobOutput::new(Path::new(&opts.output_zip_path), false)
         .map_err(|error| format!("{error:#}"))?;
@@ -1415,9 +1462,10 @@ fn export_selected_memories_zip_inner(
         }
         let mut writer = zip::ZipWriter::new(File::create(&output.path)?);
         let options = zip::write::SimpleFileOptions::default()
+            .last_modified_time(zip::DateTime::default())
             .compression_method(zip::CompressionMethod::Deflated);
         for path in &result.exported_paths {
-            for entry in walkdir::WalkDir::new(path) {
+            for entry in walkdir::WalkDir::new(path).sort_by_file_name() {
                 let entry = entry?;
                 if !entry.file_type().is_file() {
                     continue;
@@ -1449,8 +1497,10 @@ fn export_selected_memories_zip_inner(
         return Ok(result);
     }
     archive.map_err(|error| error.to_string())?;
-    output.publish().map_err(|error| format!("{error:#}"))?;
-    result.exported_paths = vec![opts.output_zip_path];
+    let zip_path = output.path.clone();
+    let saved = output.publish(|prompt| prompt.ask(app)).map_err(|error| format!("{error:#}"))?;
+    if saved.unchanged > 0 { result.unchanged = result.success_count; }
+    result.exported_paths = vec![saved.paths[&zip_path].to_string_lossy().into_owned()];
     Ok(result)
 }
 

@@ -40,199 +40,10 @@ pub async fn start_toolkit(
         app, state.inner().clone(), job_id, "toolkit",
         crate::job_output::JobPaths { destination, input: config.input_path.clone(), is_directory: true },
         move |output_path, emitter| {
-            config.output_path = output_path;
-            run_toolkit(config, emitter)
+            config.output_path = output_path.path.to_string_lossy().into_owned();
+            run_toolkit(config, emitter, output_path)
         },
     ).await
-}
-
-/// Check whether running this toolkit export will actually overwrite any existing files on disk.
-#[tauri::command]
-pub async fn check_toolkit_conflicts(config: ToolkitConfig) -> Result<DestinationStatus, String> {
-    let out_base = Path::new(&config.output_path);
-    if !out_base.exists() {
-        return Ok(DestinationStatus {
-            exists: false,
-            is_directory: true,
-            is_file: false,
-            file_count: 0,
-        });
-    }
-
-    let input_path = Path::new(&config.input_path);
-    if !input_path.exists() {
-        return Ok(DestinationStatus {
-            exists: false,
-            is_directory: true,
-            is_file: false,
-            file_count: 0,
-        });
-    }
-
-    let is_zip = input_path.is_file()
-        || input_path.extension().map(|e| e.eq_ignore_ascii_case("zip")).unwrap_or(false);
-
-    let all_posts = if is_zip {
-        if let Ok(file) = File::open(input_path) {
-            if let Ok(mut archive) = ZipArchive::new(file) {
-                let mut memories_posts = Vec::new();
-                let mut posts_json_posts = Vec::new();
-
-                for i in 0..archive.len() {
-                    if let Ok(mut entry) = archive.by_index(i) {
-                        let name = entry.name().to_lowercase();
-                        if name.ends_with("memories.json") {
-                            let mut buf = Vec::new();
-                            if std::io::Read::read_to_end(&mut entry, &mut buf).is_ok() {
-                                if let Ok(root_val) = serde_json::from_slice::<serde_json::Value>(&buf) {
-                                    let raw_posts: Vec<serde_json::Value> = match root_val {
-                                        serde_json::Value::Array(arr) => arr,
-                                        serde_json::Value::Object(map) => {
-                                            if let Some(serde_json::Value::Array(arr)) = map.get("memories").or_else(|| map.get("posts")).or_else(|| map.get("data")) {
-                                                arr.clone()
-                                            } else {
-                                                Vec::new()
-                                            }
-                                        }
-                                        _ => Vec::new(),
-                                    };
-                                    for val in raw_posts {
-                                        let raw_str = serde_json::to_string(&val).unwrap_or_default();
-                                        if let Ok(p) = serde_json::from_value::<BeRealPost>(val) {
-                                            memories_posts.push((p, raw_str));
-                                        }
-                                    }
-                                }
-                            }
-                        } else if name.ends_with("posts.json") {
-                            let mut buf = Vec::new();
-                            if std::io::Read::read_to_end(&mut entry, &mut buf).is_ok() {
-                                if let Ok(root_val) = serde_json::from_slice::<serde_json::Value>(&buf) {
-                                    let raw_posts: Vec<serde_json::Value> = match root_val {
-                                        serde_json::Value::Array(arr) => arr,
-                                        serde_json::Value::Object(map) => {
-                                            if let Some(serde_json::Value::Array(arr)) = map.get("memories").or_else(|| map.get("posts")).or_else(|| map.get("data")) {
-                                                arr.clone()
-                                            } else {
-                                                Vec::new()
-                                            }
-                                        }
-                                        _ => Vec::new(),
-                                    };
-                                    for val in raw_posts {
-                                        let raw_str = serde_json::to_string(&val).unwrap_or_default();
-                                        if let Ok(p) = serde_json::from_value::<BeRealPost>(val) {
-                                            posts_json_posts.push((p, raw_str));
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                let merged = parser::merge_posts_and_memories(memories_posts, posts_json_posts);
-                merged.into_iter().map(|(p, _)| p).collect()
-            } else {
-                Vec::new()
-            }
-        } else {
-            Vec::new()
-        }
-    } else {
-        let memories_json = parser::archive_metadata_file(input_path, "memories.json");
-        let posts_json = parser::archive_metadata_file(input_path, "posts.json");
-        let memories_posts: Vec<(BeRealPost, String)> = if memories_json.exists() {
-            parser::parse_posts(&memories_json).unwrap_or_default().into_iter().map(|p| (p, String::new())).collect()
-        } else {
-            Vec::new()
-        };
-        let posts_json_posts: Vec<(BeRealPost, String)> = if posts_json.exists() {
-            parser::parse_posts(&posts_json).unwrap_or_default().into_iter().map(|p| (p, String::new())).collect()
-        } else {
-            Vec::new()
-        };
-
-        if !memories_posts.is_empty() || !posts_json_posts.is_empty() {
-            let merged = parser::merge_posts_and_memories(memories_posts, posts_json_posts);
-            merged.into_iter().map(|(p, _)| p).collect()
-        } else if let Ok(found_p) = parser::find_posts_json(input_path) {
-            parser::parse_posts(&found_p).unwrap_or_default()
-        } else {
-            Vec::new()
-        }
-    };
-
-    let filtered_posts = date_filter::filter_by_media_type(all_posts, &config.media_filter);
-    let posts = date_filter::filter_by_date_range(
-        filtered_posts,
-        config.date_range_start.as_deref(),
-        config.date_range_end.as_deref(),
-    );
-
-    let dir_singles = out_base.join("singles");
-    let dir_combined = out_base.join("combined");
-    let dir_reversed = out_base.join("combined_reversed");
-    let dir_live_photos = out_base.join("live_photos");
-
-    let mut conflicting_files_count = 0;
-    let ext = config.convert_format.extension();
-
-    for post in &posts {
-        let dt = match DateTime::parse_from_rfc3339(&post.taken_at) {
-            Ok(d) => d.with_timezone(&chrono::Utc),
-            Err(_) => match chrono::NaiveDateTime::parse_from_str(&post.taken_at, "%Y-%m-%dT%H:%M:%S%.fZ") {
-                Ok(ndt) => DateTime::<chrono::Utc>::from_naive_utc_and_offset(ndt, chrono::Utc),
-                Err(_) => continue,
-            },
-        };
-        let capture_timezone = capture_timezone_for_post(&config, post);
-        let localized = timezone::localize_post_time_with_fallback(&dt, post.location.as_ref(), config.adjust_timezone, capture_timezone.or(config.fallback_timezone.as_deref()));
-        let time_str = &localized.filename_prefix;
-
-        // 1. Singles
-        if post.primary.is_some() {
-            let p_ext = if post.primary.as_ref().map(|p| p.is_video()).unwrap_or(false) { "mp4" } else { ext };
-            if dir_singles.join(format!("{}.{}", config.naming.stem(time_str, "primary", false), p_ext)).exists() {
-                conflicting_files_count += 1;
-            }
-        }
-        if post.secondary.is_some() {
-            let s_ext = if post.secondary.as_ref().map(|s| s.is_video()).unwrap_or(false) { "mp4" } else { ext };
-            if dir_singles.join(format!("{}.{}", config.naming.stem(time_str, "secondary", false), s_ext)).exists() {
-                conflicting_files_count += 1;
-            }
-        }
-        if post.bts_media.is_some()
-            && dir_singles.join(format!("{}.mp4", config.naming.stem(time_str, "bts", false))).exists()
-        {
-            conflicting_files_count += 1;
-        }
-
-        let video = [&post.primary, &post.secondary].iter().any(|asset| asset.as_ref().is_some_and(|a| a.is_video()));
-        for (enabled, reversed, folder) in [
-            (config.create_combined, false, &dir_combined),
-            (config.create_reversed, true, &dir_reversed),
-        ] {
-            if !enabled { continue; }
-            let stem = composite_stem(&config, time_str, reversed, video);
-            if folder.join(format!("{stem}.{}", if video { "mp4" } else { ext })).exists() {
-                conflicting_files_count += 1;
-            }
-            if config.create_live_photos {
-                if ["jpg", "mov", "pvt"].iter().any(|ext| dir_live_photos.join(format!("{stem}.{ext}")).exists()) {
-                    conflicting_files_count += 1;
-                }
-            }
-        }
-    }
-
-    Ok(DestinationStatus {
-        exists: conflicting_files_count > 0,
-        is_directory: true,
-        is_file: false,
-        file_count: conflicting_files_count,
-    })
 }
 
 /// Cancel an in-progress toolkit run.
@@ -245,6 +56,7 @@ pub async fn cancel_toolkit(state: State<'_, AppState>) -> Result<(), String> {
 fn run_toolkit(
     config: ToolkitConfig,
     emitter: ProgressEmitter,
+    output: &mut crate::job_output::JobOutput,
 ) -> anyhow::Result<ProcessingResult> {
     let start = Instant::now();
     emitter.info("Starting BeReal Studio photo processing...");
@@ -375,6 +187,7 @@ fn run_toolkit(
     if posts.is_empty() {
         emitter.warn("No entries matched the selected filters.");
         return Ok(ProcessingResult {
+            unchanged: 0, outputs_written: None,
             entries_processed: 0,
             files_converted: 0,
             combined_created: 0,
@@ -389,6 +202,23 @@ fn run_toolkit(
             video_duration_secs: None,
             photos_exported: Some(0),
         });
+    }
+
+    let mut recipe = config.clone();
+    recipe.output_path = output.destination.to_string_lossy().into_owned();
+    let edits = config.photo_edits.iter().collect::<std::collections::BTreeMap<_,_>>();
+    let timezones = config.capture_timezones.iter().collect::<std::collections::BTreeMap<_,_>>();
+    let sources = posts.iter().flat_map(|post| [&post.primary, &post.secondary, &post.bts_media])
+        .flatten().map(|asset| parser::resolve_media_path(asset, &media_base).unwrap_or_default());
+    output.photo_cache = crate::export_output::Receipt::for_inputs(&emitter.app,
+        (&recipe, &config.naming, &posts, edits, timezones, config.embed_exif.then(exif_writer::detect_exiftool)),
+        sources, || emitter.is_aborted());
+    if let Some(mut previous) = output.photo_cache.as_ref()
+        .and_then(|cache| cache.verified::<ProcessingResult>(|| emitter.is_aborted())) {
+        previous.unchanged += previous.outputs_written.unwrap_or_default();
+        previous.outputs_written = Some(0);
+        previous.duration_secs = start.elapsed().as_secs_f64();
+        return Ok(previous);
     }
 
     // ── Stage 3: Set up output directories ───────────────────────────────────
@@ -446,7 +276,16 @@ fn run_toolkit(
     });
 
     // Process in parallel with Rayon
-    posts.par_iter().for_each(|post| {
+    let mut timestamps = std::collections::HashMap::new();
+    let stamps: Vec<_> = posts.iter().map(|post| {
+        let dt = parser::parse_taken_at(&post.taken_at)?;
+        let tz = capture_timezone_for_post(&config, post).or(config.fallback_timezone.as_deref());
+        let stamp = timezone::localize_post_time_with_fallback(&dt, post.location.as_ref(), config.adjust_timezone, tz).filename_prefix;
+        let n = timestamps.entry(stamp.clone()).or_insert(0usize);
+        *n += 1;
+        Some(if *n == 1 { stamp } else { format!("{stamp}_{n}") })
+    }).collect();
+    posts.par_iter().zip(stamps.par_iter()).for_each(|(post, stamp)| {
         if emitter.is_aborted() { return; }
 
         let taken_at_str = &post.taken_at;
@@ -461,8 +300,7 @@ fn run_toolkit(
             }
         };
         let capture_timezone = capture_timezone_for_post(&config, post);
-        let localized = timezone::localize_post_time_with_fallback(&dt, post.location.as_ref(), config.adjust_timezone, capture_timezone.or(config.fallback_timezone.as_deref()));
-        let time_str = &localized.filename_prefix;
+        let Some(time_str) = stamp else { return; };
 
         let edit_key = post.primary.as_ref().and_then(|p| Path::new(&p.path).file_name()).and_then(|n| n.to_str()).unwrap_or("");
         let edits = config.photo_edits.get(edit_key).copied().unwrap_or_default();
@@ -551,7 +389,7 @@ fn run_toolkit(
         if let (Some(p), Some(s)) = (prim_out, sec_out) {
             if let Ok(mut pairs_lock) = pairs.lock() {
                 pairs_lock.push(PhotoPair {
-                    primary: p, secondary: s, dt, location: post.location.as_ref(),
+                    primary: p, secondary: s, dt, timestamp: time_str.clone(), location: post.location.as_ref(),
                     caption: post.caption.as_deref(), bts_path: bts_out,
                     edits: PhotoEdits { primary_rotation: 0, secondary_rotation: 0, primary_flip: false, secondary_flip: false, ..edits },
                     capture_timezone,
@@ -602,8 +440,7 @@ fn run_toolkit(
             }
 
             let fallback_timezone = capture_timezone.or(config.fallback_timezone.as_deref());
-            let localized = timezone::localize_post_time_with_fallback(dt, location, config.adjust_timezone, fallback_timezone);
-            let timestamp = &localized.filename_prefix;
+            let timestamp = &pair.timestamp;
             let video = [prim_path, sec_path].iter().any(|path| path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mp4") || ext.eq_ignore_ascii_case("mov")));
 
             if config.create_combined {
@@ -726,6 +563,7 @@ fn run_toolkit(
 
 
     let mut result = ProcessingResult {
+            unchanged: 0, outputs_written: None,
         entries_processed: counter.load(Ordering::Relaxed),
         files_converted: files_converted.load(Ordering::Relaxed),
         combined_created: combined_created.load(Ordering::Relaxed),
@@ -832,6 +670,7 @@ impl ToolkitMetadata<'_> {
 }
 
 struct PhotoPair<'a> {
+    timestamp: String,
     primary: PathBuf,
     secondary: PathBuf,
     dt: DateTime<chrono::Utc>,

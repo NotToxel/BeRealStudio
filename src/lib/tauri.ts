@@ -148,7 +148,7 @@ export async function exportSelectedMemories(opts: BatchExportOptions, exportId?
 export async function exportSelectedMemoriesZip(opts: BatchZipExportOptions, exportId?: string, onProgress?: (completed: number | null) => void): Promise<BatchExportResult> {
   const snapshot = { ...opts, naming: get(exportNaming), items: opts.items.map(item => ({ ...item, photoEdits: item.photoEdits ?? getPhotoEdits(item.primaryPath) })) };
   const result = await safeInvoke<BatchExportResult>('export_selected_memories_zip', { opts: snapshot, ...batchExportProgress(exportId, onProgress) });
-  recordBatchExport(result, opts.outputZipPath, 'file', opts.items, 'ZIP');
+  recordBatchExport(result, result.exportedPaths[0] ?? opts.outputZipPath, 'file', opts.items, 'ZIP');
   return result;
 }
 
@@ -178,9 +178,9 @@ function recordBatchExport(
     inputPath: '',
     durationSecs: 0,
     status: result.cancelled ? 'cancelled' : !result.successCount ? 'error' : result.errorCount ? 'warning' : 'success',
-    itemCount: result.successCount,
+    itemCount: result.successCount - (result.unchanged ?? 0),
     dateRange: formatActivityDateRange(dates[0], dates.at(-1)),
-    details: [format, `${result.successCount} of ${result.totalRequested} memories exported`].filter(Boolean).join(' · '),
+    details: [format, `${result.successCount - (result.unchanged ?? 0)} saved`, result.unchanged ? `${result.unchanged} unchanged` : "", result.errorCount ? `${result.errorCount} failed` : ""].filter(Boolean).join(' · '),
   });
 }
 
@@ -269,18 +269,12 @@ export async function startToolkit(config: ToolkitConfig, jobId?: string): Promi
   });
 }
 
-export async function checkToolkitConflicts(config: ToolkitConfig): Promise<DestinationStatus> {
-  return await safeInvoke<DestinationStatus>('check_toolkit_conflicts', {
-    config: { ...config, naming: get(exportNaming), captureTimezones: captureTimezonesForArchive(config.inputPath) },
-  });
-}
-
 export async function cancelToolkit(): Promise<void> {
   return await safeInvoke<void>('cancel_toolkit');
 }
 
-export async function startRecapper(config: RecapperConfig, jobId?: string, photos?: RecapPhoto[]): Promise<ProcessingResult> {
-  return await safeInvoke<ProcessingResult>('start_recapper', { config, jobId, photos });
+export async function startRecapper(config: RecapperConfig, jobId?: string, photos?: RecapPhoto[], automaticName = false): Promise<ProcessingResult> {
+  return await safeInvoke<ProcessingResult>('start_recapper', { config, jobId, photos, automaticName });
 }
 
 export function scanRecapFolder(path: string): Promise<RecapSourceInfo> {

@@ -100,15 +100,15 @@ async function main() {
       errors += missingIcons;
     }
 
-    // Build paths describe this checkout; download links describe the latest published release.
+    // Document stable output directories so releases don't require README edits.
     const readmePath = path.join(ROOT_DIR, 'README.md');
     if (fs.existsSync(readmePath)) {
       const readmeContent = fs.readFileSync(readmePath, 'utf8');
       const buildPaths = [
-        `src-tauri/target/release/bundle/nsis/BeReal Studio_${pkgVer}_x64-setup.exe`,
-        `src-tauri/target/universal-apple-darwin/release/bundle/dmg/BeReal Studio_${pkgVer}_universal.dmg`,
-        `src-tauri/target/release/bundle/deb/BeReal Studio_${pkgVer}_amd64.deb`,
-        `appimage/BeReal Studio_${pkgVer}_amd64.AppImage`
+        'src-tauri/target/release/bundle/nsis/',
+        'src-tauri/target/universal-apple-darwin/release/bundle/dmg/',
+        'src-tauri/target/release/bundle/deb/',
+        'src-tauri/target/release/bundle/appimage/'
       ];
       for (const buildPath of buildPaths) {
         if (!readmeContent.includes(buildPath)) {
@@ -117,7 +117,7 @@ async function main() {
         }
       }
       if (buildPaths.every((buildPath) => readmeContent.includes(buildPath))) {
-        success(`README.md build artifact locations verified (v${pkgVer})`);
+        success('README.md build output directories verified');
       }
     }
   } catch (err) {
