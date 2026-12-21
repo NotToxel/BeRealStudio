@@ -1,11 +1,12 @@
 <script lang="ts">
   import Modal from './Modal.svelte';
+  import ReleaseNotes from './ReleaseNotes.svelte';
   import ExternalLink from 'lucide-svelte/icons/external-link';
   import { installingUpdate, openUrl } from '$lib/tauri';
   import { APP_VERSION } from '$lib/version';
   import {
     availableUpdate, releasesUrl, setStartupUpdates, updatePromptOpen, releaseNotes,
-    downloadUpdate, installUpdate, progress as transfer, downloading, downloaded, installable,
+    cancelManualDownload, downloadUpdate, installUpdate, progress as transfer, downloading, downloaded, installable,
     restartBlocked, updateMessage, checkingUpdates, startupUpdates,
   } from '$lib/updates';
 
@@ -22,7 +23,10 @@
       }, 3000);
     }
   }
-  $: if (!$updatePromptOpen) error = '';
+  $: if (!$updatePromptOpen) {
+    error = '';
+    cancelManualDownload();
+  }
   $: percent = $transfer.total ? Math.min(100, Math.round(100 * $transfer.received / $transfer.total)) : 0;
 
   async function viewRelease() {
@@ -47,8 +51,7 @@
   {#if $releaseNotes}
     <section>
       <h4 class="text-sm text-white font-bold">What’s new</h4>
-      <!-- svelte-ignore a11y_no_noninteractive_tabindex (keyboard scrolling for long release notes) -->
-      <div class="notes text-sm" tabindex="0" role="region" aria-label="Release notes">{$releaseNotes}</div>
+      <ReleaseNotes notes={$releaseNotes} />
     </section>
   {/if}
   <div>
@@ -97,7 +100,6 @@
 </Modal>
 
 <style>
-  .notes { margin-top: 6px; max-height: min(25vh, 220px); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
   progress { width: 100%; accent-color: var(--accent-yellow, #ffe600); display: block; }
   .actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; width: 100%; }
   .actions .btn-ghost { margin-right: auto; }

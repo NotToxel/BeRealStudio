@@ -1,7 +1,7 @@
 import { mainPost, resolveMemoryDays } from './memoryDays';
 import { savedAvatarDirectory } from './avatars';
 import { isDev } from './developer';
-import { DEFAULT_IMAGE_QUALITY } from './exportDefaults';
+import { DEFAULT_IMAGE_QUALITY, exportNaming, mediaStem, savedPreference } from './exportDefaults';
 import { clearExportLayouts, exportLayout } from './viewerLayout';
 import { countryLabel } from './countryFlags';
 import { experimentalMorpheImport, matching, readCache, restoreOwner, socialFilter, profile, details, setting } from './morphe';
@@ -11,7 +11,7 @@ import { getSystemTimezone } from './timezones';
 import { writable, derived, get } from 'svelte/store';
 import { join } from '@tauri-apps/api/path';
 import type { ExplorerData, ExplorerMemory, ExplorerFilterState, PipCorner } from './types';
-import { loadExplorerMemories, scanArchive, readMediaFileDataUrl, convertFileSrc, isTauri } from './tauri';
+import { loadExplorerMemories, scanArchive, readMediaFileDataUrl, convertFileSrc, isTauri, checkDestinationStatus, type ImportPreview } from './tauri';
 import { lastScannedArchivePath, currentArchive } from './stores';
 import { captureTimezoneMemoryKey, captureTimezonesForArchive, localizeMemoryTimezone, rememberCaptureTimezones } from './memoryTimezones';
 import { matchesMemoryQuery, parseMemoryQuery, parseCaptureTime } from './memorySearch';
@@ -56,10 +56,12 @@ explorerData.subscribe(data => {
   previousArchiveData = data;
 });
 export const isLoadingMemories = writable<boolean>(false);
+export const importPreviews = writable<ImportPreview[]>([]);
 let memoriesLoadRequest = 0;
 
 export function leaveMemoriesLoad() {
   memoriesLoadRequest++;
+  importPreviews.set([]);
   isLoadingMemories.set(false);
 }
 export const memoriesLoadError = writable<string | null>(null);
@@ -83,7 +85,7 @@ export const explorerFilter = navigation.store<ExplorerFilterState & { lateOnly?
 
 const noPhotoMatches: ReadonlyMap<string, number> = new Map();
 export const visualQuery = derived([explorerData, explorerFilter, photoSearchMode], ([$data, filter, enabled]) =>
-  enabled && filter.searchQuery.trim() ? parseMemoryQuery(filter.searchQuery, $data) : null);
+  enabled && !$data?.demo && filter.searchQuery.trim() ? parseMemoryQuery(filter.searchQuery, $data) : null);
 export const photoContentRanks = derived([explorerData, visualQuery, photoSearchMatches], ([$data, query, matches]) =>
   query && matches?.archive === $data?.mediaBasePath && matches?.phrase === JSON.stringify(query)
     ? matches?.ranks ?? null : query?.phrase ? noPhotoMatches : null);
@@ -107,7 +109,7 @@ function matchesMemorySearch(memory: ExplorerMemory, query: string): boolean {
     const isoDate = `${memory.year}-${String(memory.month).padStart(2, '0')}-${String(memory.day).padStart(2, '0')}`;
     const isoDateTime = memory.takenAt.replace(/(\.\d{3})?Z$/, '').replace(/([+-]\d{2}:?\d{2})$/, '');
     fields = [
-      memory.caption, memory.suburb, memory.city, memory.country,
+      memory.demoTags, memory.caption, memory.suburb, memory.city, memory.country,
       hasSearchableLocationName(memory.locationName) ? memory.locationName : null,
       memory.dateFormatted, memory.monthKey, isoDate, isoDateTime, memory.takenAt, memory.timeFormatted,
     ].flatMap(value => value ? [value.toLowerCase()] : []);
@@ -124,7 +126,7 @@ export interface GlobalAudioSettings {
   volume: number; // 0.0 to 1.0
 }
 
-const DEFAULT_AUDIO_SETTINGS: GlobalAudioSettings = {
+export const DEFAULT_AUDIO_SETTINGS: GlobalAudioSettings = {
   autoplayOnHover: true,
   defaultMuted: true,
   volume: 0.8,
@@ -314,14 +316,17 @@ export function selectMemoryRange(targetId: string, currentList: ExplorerMemory[
 }
 
 export function toggleMonthSelection(monthKey: string, memoriesInMonth: ExplorerMemory[]) {
-  if (memoriesInMonth.length === 0) return;
+  toggleMemoryGroup(memoriesInMonth);
+}
+
+export function toggleMemoryGroup(memories: ExplorerMemory[]) {
+  if (!memories.length) return;
   selectedMemoryIds.update((ids) => {
     const next = new Set(ids);
-    const allSelected = memoriesInMonth.every((m) => next.has(m.id));
-    if (allSelected) {
-      for (const m of memoriesInMonth) next.delete(m.id);
-    } else {
-      for (const m of memoriesInMonth) next.add(m.id);
+    const allSelected = memories.every(memory => ids.has(memory.id));
+    for (const memory of memories) {
+      if (allSelected) next.delete(memory.id);
+      else next.add(memory.id);
     }
     return next;
   });
@@ -329,16 +334,7 @@ export function toggleMonthSelection(monthKey: string, memoriesInMonth: Explorer
 
 export function toggleDateSelection(dateStr: string, memoriesOnDate: ExplorerMemory[]) {
   if (memoriesOnDate.length === 0) return;
-  selectedMemoryIds.update((ids) => {
-    const next = new Set(ids);
-    const allSelected = memoriesOnDate.every((m) => next.has(m.id));
-    if (allSelected) {
-      for (const m of memoriesOnDate) next.delete(m.id);
-    } else {
-      for (const m of memoriesOnDate) next.add(m.id);
-    }
-    return next;
-  });
+  toggleMemoryGroup(memoriesOnDate);
   lastSelectedCalendarDate.set(dateStr);
   if (memoriesOnDate.length > 0) {
     lastSelectedMemoryId.set(memoriesOnDate[0].id);
@@ -524,6 +520,9 @@ const explorerResults = derived([explorerData, explorerFilter, photoContentRanks
   };
 
   const { phrase: query, weekday: searchDay, hour: searchHour } = parseCaptureTime(filter.searchQuery);
+  // Sample scenes use curated words, never model inference or a persistent index.
+  const demoQuery = $data?.demo && query ? parseMemoryQuery(query, $data) : null;
+  const demoWords = demoQuery?.phrase.split(/\s+/).filter(Boolean) ?? [];
   const locationFilter = filter.locationFilter ?? (filter.hasLocationOnly ? 'include' : 'all');
   const btsFilter = filter.btsFilter ?? (filter.hasBtsOnly ? 'include' : 'all');
   const captionFilter = filter.captionFilter ?? (filter.hasCaptionOnly ? 'include' : 'all');
@@ -536,7 +535,10 @@ const explorerResults = derived([explorerData, explorerFilter, photoContentRanks
     if (activityIds && !activityIds.has(memory.id)) continue;
     const matchesSocial = !$data?.enhanced || matching(memory.social, social);
     if (photoRanks && !photoRanks.has(memory.id)) continue;
-    if (visual ? !matchesMemoryQuery(memory, visual) : !matchesMemorySearch(memory, query)) continue;
+    if (visual ? !matchesMemoryQuery(memory, visual) : !matchesMemorySearch(memory, query)) {
+      if (!demoQuery || !matchesMemoryQuery(memory, demoQuery) ||
+          !demoWords.every(word => matchesMemorySearch(memory, word))) continue;
+    }
 
     // A facet includes records that fail only that facet's own filter.
     let excludedBy = 0;
@@ -692,11 +694,16 @@ export async function loadMemories(path?: string, recordImport = false): Promise
   }
 
   if (get(isLoadingMemories)) return false;
+  importPreviews.set([]);
   isLoadingMemories.set(true);
   memoriesLoadError.set(null);
   const request = ++memoriesLoadRequest;
   try {
-    const data = await loadExplorerMemories(targetPath);
+    const data = await loadExplorerMemories(targetPath, item => {
+      if (request === memoriesLoadRequest && get(isLoadingMemories)) {
+        importPreviews.update(items => [...items, item]);
+      }
+    });
     if (request !== memoriesLoadRequest) return false;
     lastScannedArchivePath.set(targetPath);
     timezoneArchive = { path: targetPath, mediaBasePath: data.mediaBasePath, userName: data.userName };
@@ -748,7 +755,10 @@ export async function loadMemories(path?: string, recordImport = false): Promise
     memoriesLoadError.set(err?.message || String(err));
     return false;
   } finally {
-    if (request === memoriesLoadRequest) isLoadingMemories.set(false);
+    if (request === memoriesLoadRequest) {
+      isLoadingMemories.set(false);
+      importPreviews.set([]);
+    }
   }
 }
 
@@ -760,7 +770,7 @@ const safeImageSrcCache = new Map<string, string>();
  */
 export function getSafeImageSrc(filePath?: string): string {
   if (!filePath) return '';
-  if (filePath.startsWith('http://') || filePath.startsWith('https://') || filePath.startsWith('data:')) {
+  if (filePath.startsWith('/demo/') || filePath.startsWith('http://') || filePath.startsWith('https://') || filePath.startsWith('data:')) {
     return filePath;
   }
   if (safeImageSrcCache.has(filePath)) {
@@ -779,7 +789,7 @@ export function getSafeImageSrc(filePath?: string): string {
  */
 export async function getMediaDataUrl(filePath?: string): Promise<string> {
   if (!filePath) return '';
-  if (filePath.startsWith('http://') || filePath.startsWith('https://') || filePath.startsWith('data:')) {
+  if (filePath.startsWith('/demo/') || filePath.startsWith('http://') || filePath.startsWith('https://') || filePath.startsWith('data:')) {
     return filePath;
   }
   if (mediaDataUrlCache.has(filePath)) {
@@ -845,7 +855,14 @@ export function resetFilters() {
 }
 
 // ─── Custom Context Menu State ────────────────────────────────────────────────
+interface PlaceMenuTarget {
+  name: string;
+  memories: ExplorerMemory[];
+}
+
 export interface ContextMenuState {
+  place?: PlaceMenuTarget;
+  day?: { date: string; memories: ExplorerMemory[] };
   isOpen: boolean;
   x: number;
   y: number;
@@ -859,7 +876,7 @@ export const contextMenuState = navigation.store<ContextMenuState>('context-menu
   memory: null,
 }, true);
 
-export function openContextMenu(e: MouseEvent, memory: ExplorerMemory) {
+export function openContextMenu(e: MouseEvent, target: ExplorerMemory | PlaceMenuTarget, day?: ContextMenuState['day']) {
   e.preventDefault();
   e.stopPropagation();
 
@@ -867,7 +884,7 @@ export function openContextMenu(e: MouseEvent, memory: ExplorerMemory) {
     isOpen: true,
     x: e.clientX,
     y: e.clientY,
-    memory,
+    ...('memories' in target ? { place: target, memory: null } : { memory: target, day }),
   });
 }
 
@@ -899,6 +916,9 @@ export interface BtsExportPreferences {
 }
 
 export type ExportPreferences = PhotoExportPreferences;
+
+export const directSaveDefaults = { quality: DEFAULT_IMAGE_QUALITY, embedExif: true, embedGps: true };
+export const directSavePreferences = savedPreference('bereal_direct_save', directSaveDefaults);
 
 export const defaultPhotoPreferences: PhotoExportPreferences = {
   exportType: 'combined_pip',
@@ -985,7 +1005,18 @@ if (typeof window !== 'undefined') memoryExportFolders.subscribe(folders => {
 
 export async function memoryExportSavePath(filename: string, destination: keyof typeof exportFolderDefaults = 'individual') {
   const folder = get(memoryExportFolders)[destination];
-  return folder && isTauri() ? join(folder, filename) : filename;
+  if (!folder || !isTauri()) return filename;
+  const path = await join(folder, filename);
+  if (destination !== 'individual') return path;
+  const dot = path.lastIndexOf('.');
+  for (let i = 0; i < 100; i++) {
+    const stem = path.slice(0, dot) + (i ? '_' + i : '');
+    const candidate = stem + path.slice(dot);
+    if ((await checkDestinationStatus(candidate)).exists) continue;
+    if (/\.jpg$/i.test(candidate) && (await checkDestinationStatus(stem + '.mov')).exists) continue;
+    return candidate;
+  }
+  return path;
 }
 
 if (typeof window !== 'undefined') {
@@ -1110,10 +1141,10 @@ export function replaceLocationPlaceholders(template: string, memory: ExplorerMe
  * Returns true if this memory is the first BeReal taken on that day / moment cycle.
  * Subsequent posts on the same date are Bonus BeReals and do not highlight late status.
  */
-export function isFirstBeRealOfDay(memory: ExplorerMemory): boolean {
+export function isFirstBeRealOfDay(memory: ExplorerMemory, days = get(rawMemoriesByDate)): boolean {
   if (!memory) return false;
   const dateStr = `${memory.year}-${String(memory.month).padStart(2, '0')}-${String(memory.day).padStart(2, '0')}`;
-  const posts = get(rawMemoriesByDate).get(dateStr);
+  const posts = days.get(dateStr);
   return posts?.length ? mainPost(posts)?.id === memory.id : memory.social?.isMain !== false;
 }
 
@@ -1247,7 +1278,7 @@ export function closeBatchTimezone() {
  */
 export function getMemoryFilenamePrefix(memory: ExplorerMemory): string {
   // If memory has an explicit timezone override or custom timezone set, localize using Intl
-  const timezone = memory.timezoneOverride ?? memory.timezone;
+  const timezone = memory.timezoneOverride ?? memory.timezone ?? getSystemTimezone();
   if (timezone) {
     try {
       const d = new Date(memory.takenAt);
@@ -1282,21 +1313,7 @@ export function getMemoryFilenamePrefix(memory: ExplorerMemory): string {
     return memory.filenamePrefix;
   }
 
-  // Fallback if takenAt is ISO
-  if (memory.takenAt) {
-    const clean = memory.takenAt.replace(/[:]/g, '-').replace(/\.\d+Z?$/, '').replace(/Z$/, '');
-    if (clean.includes('T')) {
-      return clean;
-    }
-    const time = (memory.timeFormatted || '12:00').replace(':', '-');
-    return `${clean}T${time}-00`;
-  }
-
-  const y = memory.year || 2024;
-  const m = String(memory.month || 1).padStart(2, '0');
-  const d = String(memory.day || 1).padStart(2, '0');
-  const time = (memory.timeFormatted || '12:00').replace(':', '-');
-  return `${y}-${m}-${d}T${time}-00`;
+  return 'unknown-date';
 }
 
 // The calendar fields already use the photo's local date. Keep the host
@@ -1337,16 +1354,21 @@ export function formatMemoryCaptureTime(memory: ExplorerMemory, showWeekday = fa
 export function getFormattedExportFilename(
   memory: ExplorerMemory,
   exportType: string = 'combined_pip',
-  ext: string = 'jpg'
+  ext: string = 'jpg',
+  swapped = false,
 ): string {
   const prefix = getMemoryFilenamePrefix(memory);
-  const typeSuffix = exportType === 'combined_pip' ? 'combined' : exportType;
+  const composite = exportType === 'combined_pip' || exportType === 'combined_sidebyside';
+  const single = exportType === 'primary_only' || exportType === 'secondary_only';
+  const kind = !memory.secondaryPath && exportType !== 'bts_only' ? 'primary_only'
+    : swapped && single ? (exportType === 'primary_only' ? 'secondary_only' : 'primary_only') : exportType;
+  const stem = mediaStem(prefix, kind, composite && swapped && !!memory.secondaryPath, get(exportNaming));
   const extension = exportType === 'apple_live_photo_pvt'
     ? 'pvt'
     : exportType === 'bts_only'
     ? 'mp4'
     : ext.replace(/^\./, '');
 
-  return `${prefix}_${typeSuffix}.${extension}`;
+  return `${stem}.${extension}`;
 }
 

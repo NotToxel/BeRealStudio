@@ -263,7 +263,7 @@ fn scan_progress(
             "Open the original GDPR archive again before merging."
         );
         (username, fullname, avatar, _) = parser::read_directory_profile(base, base);
-        friends = V::Array(super::explorer::read_friends(&base.join("friends.json")));
+        friends = V::Array(super::explorer::read_friends(&parser::archive_metadata_file(base, "friends.json")));
         let mut seen = HashSet::new();
         for (mut p, _) in posts {
             let t = instant(&p.taken_at)?;
@@ -509,7 +509,7 @@ pub fn library(dir: &Path) -> Result<(V, Vec<(BeRealPost, String)>)> {
         events.push(social);
     }
     if let Some(base) = v["base"].as_str() {
-        let friends = super::explorer::read_friends(&Path::new(base).join("friends.json"));
+        let friends = super::explorer::read_friends(&parser::archive_metadata_file(Path::new(base), "friends.json"));
         if !friends.is_empty() {
             v["friends"] = V::Array(friends);
         }
@@ -524,8 +524,8 @@ pub fn is_morphe_folder(folder: String) -> bool {
     }
     let dir = Path::new(&folder);
     if !dir.is_dir()
-        || dir.join("posts.json").exists()
-        || dir.join("memories.json").exists()
+        || parser::archive_metadata_file(dir, "posts.json").exists()
+        || parser::archive_metadata_file(dir, "memories.json").exists()
         || index(dir).is_some()
     {
         return false;
@@ -1273,7 +1273,8 @@ async fn download(key: String, account: Option<String>) -> Result<PathBuf> {
         let c = reqwest::Client::builder()
             .user_agent(concat!("BeRealStudio/", env!("CARGO_PKG_VERSION")))
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(std::time::Duration::from_secs(20))
+            .connect_timeout(std::time::Duration::from_secs(5))
+            .timeout(std::time::Duration::from_secs(10))
             .build()?;
         let _ = CLIENT.set(c.clone());
         c
@@ -1402,8 +1403,8 @@ async fn download(key: String, account: Option<String>) -> Result<PathBuf> {
     .await?
 }
 #[tauri::command]
-pub async fn download_morphe_image(key: String, account: Option<String>) -> Result<PathBuf, V> {
-    download(key, account).await.map_err(|e| {
+pub async fn download_morphe_image(transfer_id: String, key: String, account: Option<String>) -> Result<PathBuf, V> {
+    super::network::transfer(transfer_id, download(key, account)).await.map_err(|e| {
         let fallback = problem("cache", "storage");
         json!(e.downcast_ref::<ImageProblem>().unwrap_or(&fallback))
     })
@@ -1553,6 +1554,44 @@ mod tests {
         assert!(scan(&phone, Some(tmp.path()), None).is_err());
         Ok(())
     }
+    fn stalled_avatar_body_is_retryable() -> Result<()> {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let url = reqwest::Url::parse(&format!("http://{}/avatar", listener.local_addr()?))?;
+        let (stop, hold) = std::sync::mpsc::channel::<()>();
+        let server = std::thread::spawn(move || -> Result<()> {
+            let (mut stream, _) = listener.accept()?;
+            // An early response can be rejected as an unsolicited HTTP message.
+            // Only stall the body after the client has sent its complete request.
+            stream.set_read_timeout(Some(std::time::Duration::from_secs(3)))?;
+            let mut request = BufReader::new(&stream);
+            let mut line = String::new();
+            loop {
+                line.clear();
+                ensure!(request.read_line(&mut line)? > 0, "Incomplete avatar request");
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\na")?;
+            let _ = hold.recv_timeout(std::time::Duration::from_secs(5));
+            Ok(())
+        });
+        tauri::async_runtime::block_on(async {
+            let client = reqwest::Client::builder()
+                .no_proxy()
+                .read_timeout(std::time::Duration::from_millis(300))
+                .timeout(std::time::Duration::from_secs(3))
+                .build()?;
+            let failure = get(&client, url, 100, GENERATION.load(SeqCst), "avatar", None)
+                .await.err().context("expected a timeout")?;
+            assert_eq!(failure.downcast_ref::<ImageProblem>().unwrap().kind, "timeout");
+            Ok::<_, anyhow::Error>(())
+        })?;
+        drop(stop);
+        server.join().unwrap()
+    }
+
     fn conditional_photo_check() -> Result<()> {
         use std::io::{BufRead, BufReader, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
@@ -1618,6 +1657,7 @@ mod tests {
         assert!(check(&dir).is_err());
         ON.store(true, SeqCst);
         conditional_photo_check()?;
+        stalled_avatar_body_is_retryable()?;
         assert!(local_file(&folder, "../bad.jpg").is_err());
         let s = scan(&folder, None, None)?;
         assert_eq!(s.info["duplicates"], 1);
@@ -1629,7 +1669,7 @@ mod tests {
         assert_eq!(parser::parse_posts(&dir.join(DB))?.len(), 1);
         let parsed = parser::scan_archive(dir.to_str().unwrap())?;
         assert!(parsed.is_valid, "{:?}", parsed.validation_errors);
-        let loaded = super::super::explorer::load_explorer_memories_inner(&dir, root, None)?;
+        let loaded = super::super::explorer::load_explorer_memories_inner(&dir, root, None, None)?;
         assert_eq!(loaded.total_count, 1);
         assert!(loaded.memories[0].secondary_path.is_some());
         assert_eq!(loaded.enhanced.unwrap()["events"][0]["id"], "a");

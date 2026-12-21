@@ -27,6 +27,7 @@ interface Setup {
   archiveKey: string;
   id: string;
   phase: 'starting' | 'running' | 'pausing' | 'paused' | 'done' | 'error';
+  metadataReady?: boolean;
   progress?: SearchProgress;
   summary?: Summary;
   error?: string;
@@ -60,6 +61,7 @@ export function pausePhotoSearch(id: string) {
 }
 
 export function startPhotoSearch(archive: ExplorerData, allowGpuDownload = true) {
+  if (archive.demo) return;
   const { mediaBasePath: archiveKey, memories } = archive;
   const previous = active;
   if (previous) {
@@ -78,8 +80,9 @@ export function startPhotoSearch(archive: ExplorerData, allowGpuDownload = true)
         update(id, { phase: 'paused' });
         return;
       }
-      const onProgress = new Channel<SearchProgress>();
-      onProgress.onmessage = progress => update(id, { progress });
+      const onProgress = new Channel<SearchProgress | { stage: 'metadataReady' }>();
+      onProgress.onmessage = progress => update(id,
+        progress.stage === 'metadataReady' ? { metadataReady: true } : { progress });
       task.started = true;
       update(id, { phase: 'running' });
       const result = await safeInvoke<Omit<Summary, 'suggestions'> & { suggestions: SuggestionSeed[] }>('prepare_photo_search', {

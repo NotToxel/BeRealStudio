@@ -13,7 +13,7 @@
     getFormattedExportFilename,
     memoryExportSavePath,
   } from '$lib/memoriesStore';
-  import { exportSingleMemory } from '$lib/tauri';
+  import { saveWithFeedback } from '$lib/downloadMemory';
   import type { PhotoEdits, PipCorner } from '$lib/types';
   import { save } from '@tauri-apps/plugin-dialog';
   import X from 'lucide-svelte/icons/circle-x';
@@ -24,7 +24,6 @@
   import User from 'lucide-svelte/icons/circle-user';
   import Film from 'lucide-svelte/icons/film';
   import Sparkles from 'lucide-svelte/icons/sparkles';
-  import Check from 'lucide-svelte/icons/check';
   import Loader2 from 'lucide-svelte/icons/loader-circle';
   import CircleHelp from 'lucide-svelte/icons/circle-help';
   import ArrowLeftRight from 'lucide-svelte/icons/arrow-left-right';
@@ -40,7 +39,6 @@
   import { defaultPhotoEdits, getPhotoEdits, getSavedPhotoEdit, openOrientationEditor, savedPhotoEdits } from '$lib/photoEdits';
 
   let isExporting = false;
-  let exportSuccess = false;
   let exportError = '';
 
   $: state = $exportModalState;
@@ -106,7 +104,6 @@
   $: if (state?.isOpen && memory && initializedMemoryId !== memory.id) {
     initializedMemoryId = memory.id;
     exportError = '';
-    exportSuccess = false;
     isExporting = false;
     frameOverride = null;
     rotationOpen = false;
@@ -192,13 +189,12 @@
 
     try {
       isExporting = true;
-      exportSuccess = false;
       exportError = '';
 
       const isVideoExport = isVideo || selectedType === 'bts_only';
       const ext = selectedType === 'apple_live_photo_pvt' ? 'pvt' : isVideoExport ? 'mp4' : selectedFormat.toLowerCase() === 'png' ? 'png' : selectedFormat.toLowerCase() === 'webp' ? 'webp' : 'jpg';
       const captureZone = memory.timezoneOverride ?? memory.timezone ?? fallbackTimezone;
-      const defaultFilename = getFormattedExportFilename({ ...memory, timezoneOverride: captureZone }, selectedType, ext);
+      const defaultFilename = getFormattedExportFilename({ ...memory, timezoneOverride: captureZone }, selectedType, ext, exportSwapped);
 
       const filters = isVideoExport
         ? [{ name: 'MP4 Video', extensions: ['mp4'] }]
@@ -219,7 +215,7 @@
         return;
       }
 
-      await exportSingleMemory({
+      await saveWithFeedback({
         memoryIndex: memory.index,
         primaryPath,
         secondaryPath,
@@ -231,12 +227,12 @@
         embedExif: isVideoExport ? true : embedExif,
         takenAt: memory.takenAt,
         fallbackTimezone: captureZone,
-        latitude: embedGps && memory.location ? memory.location.latitude : undefined,
-        longitude: embedGps && memory.location ? memory.location.longitude : undefined,
-        caption: memory.caption,
+        latitude: (isVideoExport || embedExif) && embedGps && memory.location ? memory.location.latitude : undefined,
+        longitude: (isVideoExport || embedExif) && embedGps && memory.location ? memory.location.longitude : undefined,
+        caption: embedExif ? memory.caption : undefined,
         pipCorner: editsSnapshot.pipCorner,
         photoEdits: editsSnapshot,
-      });
+      }, 'export');
 
       if (state !== session) return;
       // A cancelled or failed save must not change one-click download defaults.
@@ -245,22 +241,20 @@
         btsExportPreferences.set({ exportType: 'bts_only', isDefaultSet: makeDefault });
       } else if (isVideo) {
         videoExportPreferences.set({
-          exportType: selectedType as VideoExportPreferences['exportType'], embedGps, isDefaultSet: makeDefault,
+          exportType: makeDefault ? selectedType as VideoExportPreferences['exportType'] : $videoExportPreferences.exportType,
+          embedGps: makeDefault ? embedGps : $videoExportPreferences.embedGps, isDefaultSet: makeDefault,
           pipCorner: makeDefault ? selectedCorner : $videoExportPreferences.pipCorner,
         });
       } else {
         photoExportPreferences.set({
-          exportType: selectedType, format: selectedFormat, quality: imageQuality,
-          embedExif, embedGps, isDefaultSet: makeDefault,
+          exportType: makeDefault ? selectedType : $photoExportPreferences.exportType, format: makeDefault ? selectedFormat : $photoExportPreferences.format,
+          quality: makeDefault ? imageQuality : $photoExportPreferences.quality,
+          embedExif: makeDefault ? embedExif : $photoExportPreferences.embedExif,
+          embedGps: makeDefault ? embedGps : $photoExportPreferences.embedGps, isDefaultSet: makeDefault,
           pipCorner: makeDefault ? selectedCorner : $photoExportPreferences.pipCorner,
         });
       }
-      exportSuccess = true;
-      setTimeout(() => {
-        if (state !== session) return;
-        closeExportModal();
-        exportSuccess = false;
-      }, 600);
+      closeExportModal();
     } catch (err) {
       if (state !== session) return;
       console.error('Failed to export memory:', err);
@@ -675,7 +669,7 @@
 
         <!-- Remember as Default Option -->
         <div class="default-preference-row">
-          <Toggle label="Use for one-click downloads" description="Skip this dialog on future one-click downloads"
+          <Toggle label="Use for one-click downloads" description="Save these defaults for future downloads and skip this dialog. Otherwise changes apply once."
             accentColor="cyan" bind:checked={makeDefault} disabled={isExporting} />
         </div>
       </div>
@@ -704,9 +698,6 @@
           {#if isExporting}
             <Loader2 size={15} class="animate-spin" />
             <span>Exporting...</span>
-          {:else if exportSuccess}
-            <Check size={15} class="text-emerald-400" />
-            <span>Saved!</span>
           {:else}
             <Download size={15} />
             <span>Export &amp; Save...</span>

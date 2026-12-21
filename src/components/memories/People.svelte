@@ -9,6 +9,8 @@
   import ActivityBreakdown from './ActivityBreakdown.svelte';
   import RotateCcw from 'lucide-svelte/icons/rotate-ccw';
   import { friendDirectory, timeline, groupBy, publication, summary, median, type Interaction } from '$lib/interactionStats';
+  import ProfilePhoto from './ProfilePhoto.svelte';
+  import MemoryMapThumbnail from './MemoryMapThumbnail.svelte';
   import SocialAvatar from './SocialAvatar.svelte';
   import FilterSelect from '$components/FilterSelect.svelte';
   import DateRangePicker from '$components/DateRangePicker.svelte';
@@ -16,6 +18,16 @@
   import Toggle from '$components/Toggle.svelte';
   import ArrowLeft from 'lucide-svelte/icons/arrow-left';
   import ChevronRight from 'lucide-svelte/icons/chevron-right';
+  import { onDestroy } from 'svelte';
+  import { currentView } from '$lib/stores';
+  let avatarRequest = new AbortController();
+  function resetAvatarRequest(_user: string, _view: string) {
+    avatarRequest.abort();
+    avatarRequest = new AbortController();
+  }
+  $: resetAvatarRequest($profile, $currentView);
+  onDestroy(() => avatarRequest.abort());
+  import { demoPortraitUrl } from '$lib/demoSidecar';
   import BrowserLink from '$components/BrowserLink.svelte';
   import Loader from 'lucide-svelte/icons/loader-circle';
   import Refresh from 'lucide-svelte/icons/refresh-cw';
@@ -92,6 +104,32 @@
     });
   }
 
+  // Preserve interaction order even when a later comment revisits an older post.
+  function consecutivePosts(items: Interaction[]) {
+    const runs: Interaction[][] = [];
+    for (const row of items) {
+      const last = runs.at(-1);
+      if (last?.[0].memory.id === row.memory.id) last.push(row);
+      else runs.push([row]);
+    }
+    return runs;
+  }
+
+  function responseDelay(ms: number) {
+    if (ms < 86_400_000) return delay(ms);
+    const days = Math.floor(ms / 86_400_000);
+    const hours = Math.floor(ms / 3_600_000) % 24;
+    return days.toLocaleString() + 'd' + (hours ? ' ' + hours + 'h' : '');
+  }
+
+  function previewMode(unit: Interval, individual: boolean) {
+    if (individual && (unit === 'Day' || unit === 'Week')) return 'paired';
+    if (individual ? unit === 'Month' : unit === 'Week') return 'strip';
+    return 'shared';
+  }
+  $: preview = previewMode(interval, !!$profile);
+  let highlightedPost = '';
+
   function toggleCard(key: string) {
     if (collapsed.has(key)) collapsed.delete(key);
     else collapsed.add(key);
@@ -159,6 +197,8 @@
   function groupKey(row: Interaction, by: string) {
     const { event, memory } = row;
     switch (by) {
+      case 'year':
+        return event.postedAt.slice(0,4);
       case 'emoji':
         return 'emoji' in event ? event.emoji : 'Comments';
       case 'hour':
@@ -181,6 +221,23 @@
         return event.postedAt.slice(0, 7);
     }
   }
+  // Reset the breakdown before deriving rows and groups for the new profile.
+  let displayedProfile = $profile;
+  $: if (displayedProfile !== $profile) resetPerson($profile);
+  function resetPerson(user: string) {
+    displayedProfile = user;
+    // History restores the tab, filters and scroll position together with the profile.
+    if (navigation.isRestoring()) return;
+    tab = user && data.enhanced ? 'Activity' : 'Directory';
+    kind = '';
+    emoji = 'all';
+    unique = true;
+    group = 'month';
+    limit = 60;
+    bucket = '';
+    query = '';
+    document.getElementById('people-scroll')?.scrollTo(0, 0);
+  }
   $: owner = me;
   $: reactionsOnly = tab === 'Insights' && group === 'emoji';
   $: rows = all.filter(
@@ -201,7 +258,7 @@
     return (by: string) => {
       if (by === 'post' && rankedPosts) return rankedPosts;
       const result = groupBy(events, r => groupKey(r, by)).sort((a, b) =>
-        ['month', 'hour'].includes(by) ? a[0].localeCompare(b[0]) : b[1].length - a[1].length,
+        ['month', 'year', 'hour'].includes(by) ? a[0].localeCompare(b[0]) : b[1].length - a[1].length,
       );
       if (by === 'post') rankedPosts = result;
       return result;
@@ -213,7 +270,7 @@
   $: filtered = bucket ? rows.filter((e) => groupKey(e, group) === bucket) : rows;
   $: cards = tab === 'Activity' || tab === 'Insights' ? groupedActivity(filtered, interval) : [];
   $: if (cards) {
-    collapsed = new Set();
+    collapsed = new Set(interval === 'Year' ? cards.map(card => card.key) : []);
     rowLimits = {};
     cardLimit = 20;
   }
@@ -267,30 +324,14 @@
     (r) => r.memory.id,
   ).map(([, items]) => Math.min(...items.map((r) => r.delay)));
   $: firstMedian = median(firstResponses);
-  import { getSafeImageSrc, memoryHeaderSettings } from '$lib/memoriesStore';
+  import { memoryHeaderSettings } from '$lib/memoriesStore';
   import { safeInvoke as invokeHistory } from '$lib/tauri';
   $: avatarJob = $avatarJobs[$profile];
   $: checkingPhoto = avatarJob === 'Checking…';
-  $: currentPhoto = $cache['@' + $profile];
+  $: currentPhoto = data.demo ? undefined : $cache['@' + $profile];
   $: portraits = $profile && currentPhoto
     ? invokeHistory<{path:string;seen:number|null}[]>('profile_history', {username:$profile}).catch(() => [])
     : Promise.resolve([]);
-  let displayedProfile = $profile;
-  $: if (displayedProfile !== $profile) resetPerson($profile);
-  function resetPerson(user: string) {
-    displayedProfile = user;
-    // History restores the tab, filters and scroll position together with the profile.
-    if (navigation.isRestoring()) return;
-    tab = user && data.enhanced ? 'Activity' : 'Directory';
-    kind = '';
-    emoji = 'all';
-    unique = true;
-    group = 'month';
-    limit = 60;
-    bucket = '';
-    query = '';
-    document.getElementById('people-scroll')?.scrollTo(0, 0);
-  }
   function open(r: Interaction) {
     resetFilters();
     openFeedAt(r.memory);
@@ -310,19 +351,19 @@
     {#if $profile}
       <button class="back btn btn-secondary btn-sm" on:click={() => profile.set('')}><ArrowLeft size={16} /> Back to All People</button>
       <div class="person">
-        <SocialAvatar user={$profile} size={92} own={$profile === me ? data.profilePictureDataUrl : undefined} />
+        <ProfilePhoto user={$profile} size={92} own={$profile === me ? data.profilePictureDataUrl : data.demo ? demoPortraitUrl($profile) : undefined} />
         <div class="identity">
           {#if friend?.name}<h2>{friend.name}</h2>{/if}
-          <svelte:element this={friend?.name ? 'p' : 'h2'} class:handle={friend?.name}>
-            <BrowserLink href={'https://bere.al/' + encodeURIComponent($profile)} label={'@' + $profile} />
+          <svelte:element this={friend?.name ? 'p' : 'h2'} class="handle">
+            {#if data.demo}@{$profile}{:else}<BrowserLink href={'https://bere.al/' + encodeURIComponent($profile)} label={'@' + $profile} />{/if}
           </svelte:element>
           {#if friend?.since}<p>Friends since {format(friend.since)}</p>{/if}
         </div>
-        {#if data.enhanced}<div class="avatarAction">
+        {#if data.enhanced && !data.demo}<div class="avatarAction">
           <button
             class="btn btn-secondary btn-sm"
             disabled={$downloads.running}
-            on:click={() => fetchAvatar($profile, accounts.get($profile))}
+            on:click={() => fetchAvatar($profile, accounts.get($profile), avatarRequest.signal)}
           >
             {#if checkingPhoto}
               <Loader class="animate-spin" size={14} /> Checking profile…
@@ -348,7 +389,7 @@
           <details class="history">
             <summary class="studio-disclosure">Previous profile photos · {photos.length}</summary>
             <div>{#each photos as photo}
-              <figure><SocialAvatar user={$profile} size={112} own={getSafeImageSrc(photo.path)}/>
+              <figure><ProfilePhoto user={$profile} size={112} previous={photo.path}/>
                 <figcaption>{photo.seen ? new Date(photo.seen).toLocaleDateString() : 'Earlier photo'}</figcaption></figure>
             {/each}</div>
           </details>
@@ -423,7 +464,7 @@
             <div class="name">
               <SocialAvatar user={p.user} size={44} own={p.user === me ? data.profilePictureDataUrl : undefined} />
               <div>
-                <strong>{p.friend?.name || '@' + p.user}</strong>
+                <strong class:handle={!p.friend?.name}>{p.friend?.name || '@' + p.user}</strong>
                 <small>{p.friend?.name ? '@' + p.user : p.friend ? 'In friend export' : 'Seen in activity'}</small>
               </div>
             </div>
@@ -496,7 +537,7 @@
       </div>
       {#if tab === 'Insights' || tab === 'Activity'}
         <dl class="stats">
-          {#each [['RealMojis', stats.reactions.toLocaleString()], ['Comments', stats.comments.toLocaleString()], ['Memories', stats.posts.toLocaleString()], ['Median response', stats.median === undefined ? '—' : delay(stats.median)]] as metric}
+          {#each [['RealMojis', stats.reactions.toLocaleString()], ['Comments', stats.comments.toLocaleString()], ['Memories', stats.posts.toLocaleString()], ['Median response', stats.median === undefined ? '—' : responseDelay(stats.median)]] as metric}
             <div>
               <dt>{metric[0]}</dt>
               <dd>{metric[1]}</dd>
@@ -504,7 +545,7 @@
         </dl>
       {/if}
       {#if tab === 'Insights'}
-        <ActivityBreakdown bind:group bind:bucket {groups} />
+        <ActivityBreakdown individual={!!$profile} bind:group bind:bucket {groups} />
       {/if}
       {#if matchingPosts.length}
         <div class="browse">
@@ -530,7 +571,7 @@
           <dl class="facts">
             <div>
               <dt>First response</dt>
-              <dd>{firstMedian === undefined ? '—' : delay(firstMedian)}</dd>
+              <dd>{firstMedian === undefined ? '—' : responseDelay(firstMedian)}</dd>
               <small>Median per memory</small>
             </div>
             <div>
@@ -616,17 +657,21 @@
       </div>
       {#snippet interaction(row: Interaction)}
         {@const comment = 'text' in row.event}
-        {@const elapsed = row.delay < 0 ? 'Before publication' : delay(row.delay) + ' after posting'}
-        <button type="button" class="event" on:click={() => open(row)}>
+        {@const instant = 'emoji' in row.event && row.event.emoji === '⚡'}
+        {@const elapsed = row.delay < 0 ? 'Before publication' : responseDelay(row.delay) + ' after posting'}
+        <button type="button" class="event" class:highlighted={layout === 'timeline' && preview === 'strip' && highlightedPost === row.memory.id} on:click={() => open(row)}>
           <SocialAvatar user={row.user} reaction={'emoji' in row.event ? row.event : undefined}
             showReactionMark={false} size={layout === 'log' ? 28 : 40} />
+          {#if layout === 'timeline' && preview === 'paired'}
+            <span class="post-preview"><MemoryMapThumbnail memory={row.memory}/></span>
+          {/if}
           <span class="event-copy">
             <strong class="actor" title={'@'+row.user}>@{row.user}</strong>
             <span class="event-body">
-              <span class="event-kind" class:comment>{comment ? 'Commented' : 'emoji' in row.event && row.event.emoji === '⚡' ? 'RealMoji' : 'Reacted'}</span>
-              <span class="message">{'text' in row.event ? row.event.text : row.event.emoji}</span>
+              <span class="event-kind" class:comment class:instant>{comment ? 'Commented' : instant ? 'RealMoji' : 'Reacted'}</span>
+              <span class="message">{'text' in row.event ? (layout === 'log' ? `“${row.event.text}”` : row.event.text) : row.event.emoji}</span>
             </span>
-            <span class="memory-date">{row.memory.dateFormatted}</span>
+            <span class="memory-date">{layout === 'log' ? 'Post from ' : ''}{row.memory.dateFormatted}</span>
           </span>
           <time datetime={row.event.postedAt} title={stamp(row.event.postedAt, row.memory, $memoryHeaderSettings.showWeekdays)}>
             {layout === 'log' || interval !== 'Day' ? eventDate(row, false) + ' · ' : ''}{eventDate(row, true)}
@@ -636,7 +681,7 @@
       {/snippet}
       <div class="event-stack">
         {#key layout}
-          <div class="events" class:timeline={layout === 'timeline'} class:log={layout === 'log'} class:card={layout === 'log'}
+          <div class="events" class:paired={layout === 'timeline' && preview === 'paired'} class:timeline={layout === 'timeline'} class:log={layout === 'log'} class:card={layout === 'log'}
             in:fade={{duration: prefersReducedMotion.current ? 0 : 160}}
             out:fade={{duration: prefersReducedMotion.current ? 0 : 110}}>
             {#if !filtered.length}<p class="empty">No activity in this selection.</p>
@@ -663,7 +708,35 @@
                     </button>
                   </h4>
                   {#if expanded}
-                    {#each card.items.slice(0, visible) as row}{@render interaction(row)}{/each}
+                    {@const shown = card.items.slice(0, visible)}
+                    {#if preview === 'shared'}
+                      {#each consecutivePosts(shown) as run}
+                        {@const first = run[0]}
+                        <div class="post-run">
+                          <div>{#each run as row}{@render interaction(row)}{/each}</div>
+                          <button class="source-post" on:click={() => open(first)} aria-label={'Open BeReal from '+first.memory.dateFormatted}>
+                            <span class="post-preview"><MemoryMapThumbnail memory={first.memory}/></span>
+                            <span><b>BeReal</b>{first.memory.dateFormatted}</span>
+                          </button>
+                        </div>
+                      {/each}
+                    {:else}
+                      {#if preview === 'strip'}
+                        <div class="post-strip">
+                          {#each groupBy(shown, row => row.memory.id) as [id, entries] (id)}
+                            {@const first = entries[0]}
+                            <button class="post-preview" title={first.memory.dateFormatted + ' · ' + first.memory.timeFormatted}
+                              aria-label={'Open BeReal from '+first.memory.dateFormatted+' at '+first.memory.timeFormatted}
+                              on:mouseenter={() => highlightedPost = id} on:mouseleave={() => highlightedPost = ''}
+                              on:focus={() => highlightedPost = id} on:blur={() => highlightedPost = ''}
+                              on:click={() => open(first)}>
+                              <MemoryMapThumbnail memory={first.memory}/>
+                            </button>
+                          {/each}
+                        </div>
+                      {/if}
+                      {#each shown as row}{@render interaction(row)}{/each}
+                    {/if}
                     {#if card.items.length > visible}
                       <button class="btn btn-secondary btn-sm more" on:click={() => rowLimits[card.key] = visible + pageSize}>
                         Show more · {card.items.length - visible} remaining
@@ -819,6 +892,8 @@
     color: #90d5fa;
     font-size: 15px;
   }
+  h2.handle { font-size: 18px; letter-spacing: normal; overflow-wrap: anywhere; }
+  .directory .name strong.handle { font-size: 14px; }
   h3 {
     font-size: 17px;
     font-weight: 660;
@@ -1139,6 +1214,35 @@
     grid-template-areas:'avatar content time';
   }
   .timeline .day .event:not(:last-child)::after { content:''; position:absolute; top:52px; bottom:-12px; left:31px; width:1px; background:var(--border-medium); }
+  .post-preview {
+    display:block; width:33px; aspect-ratio:3/4; border-radius:6px; flex:none;
+    --map-thumbnail-pip-radius:3px; --map-thumbnail-pip-border:1px;
+    box-shadow:0 0 0 1px var(--border-medium);
+  }
+  .timeline.paired .event { grid-template-columns:68px minmax(0,1fr) auto; align-items:center; }
+  .paired .event .post-preview { grid-area:avatar; margin-left:30px; }
+  .paired .event > :global(.portrait) { z-index:1; box-shadow:0 0 0 3px var(--bg-main); }
+  .post-run { display:grid; grid-template-columns:minmax(0,1fr) 195px; align-items:center; }
+  .post-run + .post-run { border-top:1px solid var(--border-subtle); }
+  .source-post {
+    display:flex; gap:10px; align-items:center; padding:0 12px; margin:8px 0;
+    text-align:left; color:var(--text-secondary); font:500 12px/1.5 var(--font-ui);
+    border-left:1px solid var(--border-medium);
+  }
+  .source-post span:last-child { color:var(--text-secondary); font-weight:500; }
+  .source-post b { display:block; color:var(--text-main); }
+  .source-post .post-preview { width:42px; }
+  .source-post:hover b { color:#95d9ff; }
+  .post-run .event .memory-date { display:none; }
+  .post-run .event { align-items:center; }
+  .post-strip { display:flex; gap:9px; overflow-x:auto; padding:10px 14px; border-bottom:1px solid var(--border-subtle); }
+  .post-strip button:hover,.post-strip button:focus-visible { outline:2px solid #95d9ff; }
+  .highlighted { background:#82cfff12; }
+  @container (max-width:720px) {
+    .post-run { grid-template-columns:minmax(0,1fr) 68px; }
+    .source-post span:last-child { display:none; }
+    .post-run .event .memory-date { display:block; }
+  }
   .timeline .event-copy { grid-area:content; line-height:1.5; overflow-wrap:anywhere; }
   .timeline .memory-date { display:block; margin-top:2px; }
   .actor { color:var(--text-main); }
@@ -1149,16 +1253,25 @@
   .event time { grid-area:time; text-align:right; font-variant-numeric:tabular-nums; font-weight:500; }
   .event time small { display:block; margin-top:3px; font:400 12px var(--font-ui); color:var(--text-secondary); }
   .events.log { background:var(--bg-card); border:1px solid var(--border-subtle); border-radius:var(--radius-lg); padding:0; overflow:hidden; }
-  .log .event { padding:9px 12px; gap:10px; grid-template-columns:28px minmax(90px,1fr) minmax(125px,2fr) minmax(96px,1fr) auto; grid-template-areas:'avatar actor body date time'; }
-  .log .event-copy { display:contents; }
-  .log .actor { grid-area:actor; }
-  .log .event-body { grid-area:body; }
-  .log .actor, .log .event-body, .memory-date { min-width:0; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+  .log .event {
+    padding:9px 12px;
+    gap:10px;
+    align-items:center;
+    grid-template-columns:28px minmax(0,1fr) auto;
+    grid-template-areas:'avatar content time';
+  }
+  .log .event-copy { grid-area:content; min-width:0; line-height:1.5; }
+  .log .event-body { margin-left:3px; }
+  .log .event-kind:not(.instant) { text-transform:lowercase; }
+  .log .memory-date { display:block; }
+  .log .event-copy, .memory-date { min-width:0; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
   .log .event + .event { border-top:1px solid var(--border-subtle); }
-  .log time { width:175px; font-size:12px; }
-  @media (max-width:800px) {
-    .log .event { grid-template-columns:28px minmax(0,1fr) auto; grid-template-areas:'avatar actor time' 'avatar body date'; row-gap:2px; }
-    .log .memory-date { text-align:right; }
+  .log time { font-size:12px; }
+  @container (max-width:540px) {
+    .log .event { grid-template-columns:28px minmax(0,1fr); grid-template-areas:'avatar content' '. time'; row-gap:3px; }
+    .log time { text-align:left; }
+    .log time small { display:inline; }
+    .log time small::before { content:' · '; }
   }
   .empty {
     padding: 30px 0;

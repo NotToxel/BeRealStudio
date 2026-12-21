@@ -56,14 +56,14 @@
 
   const workflows = [
     {
-      title: 'Process photos',
+      title: 'Process Photos',
       description: 'Restore metadata, convert formats, and combine both camera angles.',
       icon: Images,
       tone: 'photos',
       open: openToolkit,
     },
     {
-      title: 'Create a recap',
+      title: 'Create a Recap',
       description: 'Turn your photos into a vertical video synced to music.',
       icon: Film,
       tone: 'recap',
@@ -109,13 +109,13 @@
     <section class="home-activity" aria-labelledby="home-activity-title">
       <div class="activity-heading">
         <div class="activity-heading-main">
-          <h2 id="home-activity-title" class="title-md">Recent activity</h2>
+          <h2 id="home-activity-title" class="title-md">Recent Activity</h2>
           {#if runningJobs}
-            <span role="status"><ActivityStatus status="running" label={`${runningJobs} ${runningJobs === 1 ? 'job running' : 'jobs running'}`} /></span>
+            <span role="status"><ActivityStatus status="running" label={`${runningJobs} ${runningJobs === 1 ? 'Job Running' : 'Jobs Running'}`} /></span>
           {/if}
         </div>
         <button type="button" class="btn btn-ghost btn-sm" onclick={() => currentView.set('activity')}>
-          View all activity
+          View All Activity
           <ArrowRight size={14} aria-hidden="true" />
         </button>
       </div>
@@ -130,7 +130,7 @@
                 <Icon size={18} strokeWidth={1.75} aria-hidden="true" />
               </span>
               <div class="activity-copy">
-                <strong>{item.type === 'archive' ? `Archive scan · ${archiveName}` : item.title}</strong>
+                <strong>{item.type === 'archive' ? `Archive Scan · ${archiveName}` : item.title}</strong>
                 {#if (item.type === 'archive' || item.type === 'morphe') && item.memoriesCount !== undefined}
                   <span class="scan-count">· {item.memoriesCount.toLocaleString()} {item.memoriesCount === 1 ? 'memory' : 'memories'}</span>
                 {/if}
@@ -140,7 +140,7 @@
                   {#if date && Number.isFinite(date.getTime())}
                     <time datetime={item.timestamp}>{activityDate.format(date)}</time>
                   {:else}
-                    <span class="activity-date-unavailable">Time unavailable</span>
+                    <span class="activity-date-unavailable">Time Unavailable</span>
                   {/if}
                 </div>
               </div>

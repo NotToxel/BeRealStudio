@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { boundedImage } from '$lib/network';
   import { getCountryFlagImgUrl } from '$lib/countryFlags';
   import Globe from 'lucide-svelte/icons/globe';
 
@@ -13,7 +14,7 @@
 
 {#if flagUrl && !hasError}
   <img
-    src={flagUrl}
+    use:boundedImage={flagUrl}
     alt="{country} flag"
     class="country-flag-badge size-{size}"
     loading="lazy"

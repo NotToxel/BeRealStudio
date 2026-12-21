@@ -181,7 +181,9 @@
       badgeTimer = setTimeout(() => noSuggestion = false, 2800);
     } catch (error) { if (alive) scanError = String(error); }
   }
+  const lifetime = new AbortController();
   onDestroy(() => {
+    lifetime.abort();
     clearTimeout(badgeTimer);
     scanRun++; alive = false; scanningArchive.set(null);
     if (nativeScanId) void cancelOrientationScan(nativeScanId).catch(() => {});
@@ -368,7 +370,7 @@
     let unlisten: (() => void) | undefined;
     try {
       unlisten = await onOrientationModelProgress(progress => { if (alive) downloadPercentage = Math.round(progress.downloaded / progress.total * 100); });
-      await downloadOrientationModel(force);
+      await downloadOrientationModel(lifetime.signal, force);
       if (alive) { modelState = 'ready'; useContent = true; saveContentDetectionPreference(true); }
     } catch (e) {
       if (alive) {
@@ -544,7 +546,7 @@
       <div class="scan-section">
         <div class="section-heading"><h3>Find photos to review</h3><Scan size={16} /></div>
         <p>Check both cameras for sideways, upside-down or landscape photos.</p>
-        <button type="button" class="scan-button" disabled={scanning || !photos.length || modelState === 'checking' || modelState === 'downloading'} on:click={scan}><Scan size={16} /> {scanning ? scanPhase === 'waiting' ? 'Stopping previous scan…' : scanPhase === 'metadata' ? 'Checking metadata…' : 'Checking photo content…' : scanned ? 'Scan again' : $orientationScan && $orientationScan.content === (useContent && modelState === 'ready') ? 'Resume scan' : 'Scan photos'}</button>
+        <button type="button" class="scan-button" disabled={scanning || !photos.length || modelState === 'checking'} on:click={scan}><Scan size={16} /> {scanning ? scanPhase === 'waiting' ? 'Stopping previous scan…' : scanPhase === 'metadata' ? 'Checking metadata…' : 'Checking photo content…' : scanned ? 'Scan again' : $orientationScan && $orientationScan.content === (useContent && modelState === 'ready') ? 'Resume scan' : 'Scan photos'}</button>
         {#if scanning}
           <WorkProgress label="Scan progress" {fresh} stage={scanPhase} {total} done={completed} />
           <small>Close Editing to continue in the background.</small>
@@ -561,7 +563,7 @@
         {:else if modelState === 'downloading'}
           <p role="status">Downloading detector… {downloadPercentage}%</p><progress aria-label="Detector download" max="100" value={downloadPercentage}></progress>
         {:else if modelState === 'missing'}
-          <button type="button" class="download-button" disabled={scanning} on:click={() => installDetector()}>Enable content detection · 81 MB</button>
+          <button type="button" class="download-button" disabled={scanning} on:click={() => installDetector()}>{modelError ? 'Retry download' : 'Enable content detection · 81 MB'}</button>
           <small>One-time download to detect rotation from the photo itself. You can scan image dimensions without it.</small>
         {:else if modelState === 'error'}<button type="button" disabled={scanning} on:click={refreshDetector}>Check detector again</button>
         {:else if modelState === 'checking'}<small role="status">Checking the local detector…</small>
@@ -725,7 +727,7 @@
   .scan-button:hover:not(:disabled) { color: var(--text-main); }
   .scan-summary { color: var(--text-main); font-weight: 500; } .scan-timing { font-variant-numeric: tabular-nums; }
   .download-button { font-size: 12px; }
-  progress { width: 100%; height: 5px; accent-color: var(--status-info); border: 0; border-radius: 3px; }
+  progress { --progress-color: var(--status-info); width: 100%; height: 5px; accent-color: var(--status-info); border: 0; border-radius: 3px; }
   .scan-progress { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
   .review-filters { padding: 16px 18px 10px; flex-shrink: 0; }
   .result-count { font-size: 12px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }

@@ -1,22 +1,46 @@
 <script lang="ts">
+  let guideOpen = false;
   import UpdateControls from '$components/UpdateControls.svelte';
   import { openUrl } from "$lib/tauri";
-  import Cpu from "lucide-svelte/icons/cpu";
-  import Layers from "lucide-svelte/icons/layers";
+  import ArchiveGuide from '$components/ArchiveGuide.svelte';
+  import ReleaseNotes from '$components/ReleaseNotes.svelte';
+  import Modal from '$components/Modal.svelte';
+  import changelog from '../../CHANGELOG.md?raw';
+  import ShieldCheck from 'lucide-svelte/icons/shield-check';
+  import Copy from 'lucide-svelte/icons/copy';
+  import { APP_VERSION } from '$lib/version';
+  import { hwInfoStore, ffmpegInfo, exiftoolStore } from '$lib/stores';
   import Download from "lucide-svelte/icons/download";
   import Award from "lucide-svelte/icons/award";
   import ExternalLink from "lucide-svelte/icons/external-link";
   import Sparkles from "lucide-svelte/icons/sparkles";
-  import Star from "lucide-svelte/icons/star";
   import Bug from "lucide-svelte/icons/bug";
-  import Heart from "lucide-svelte/icons/heart";
-  import Code2 from "lucide-svelte/icons/code-xml";
   import Scale from "lucide-svelte/icons/scale";
   import orientationModelLicense from '$lib/licenses/orientation-model.txt?raw';
 
-  function openLink(url: string) {
+  let showChanges = false;
+  let copyStatus = '';
+
+  async function copyInfo() {
+    const info = [
+      `BeReal Studio v${APP_VERSION}`,
+      `Platform: ${navigator.platform}`,
+      `CPU cores: ${$hwInfoStore?.cpuCores ?? navigator.hardwareConcurrency}`,
+      `Encoder: ${$hwInfoStore?.encoderName || 'Unknown'}`,
+      `FFmpeg: ${$ffmpegInfo.path ? 'Detected' : $ffmpegInfo.checked ? 'Unavailable' : 'Not checked'}`,
+      `ExifTool: ${$exiftoolStore.path ? 'Detected' : $exiftoolStore.checked ? 'Unavailable' : 'Not checked'}`,
+    ];
     try {
-      openUrl(url);
+      await navigator.clipboard.writeText(info.join('\n'));
+      copyStatus = 'System information copied.';
+    } catch {
+      copyStatus = 'Could not access the clipboard.';
+    }
+  }
+
+  async function openLink(url: string) {
+    try {
+      await openUrl(url);
     } catch {
       window.open(url, "_blank");
     }
@@ -31,82 +55,37 @@
     </div>
     <h1 class="font-bold">BeReal Studio</h1>
     <p class="subtitle text-secondary">
-      The all-in-one, privacy-first desktop suite to restore, process,
-      composite, and recap your personal BeReal GDPR archives.
+      Rediscover your BeReal memories. Explore your archive, restore your photos
+      and create music-synced recap videos on your desktop.
     </p>
   </div>
 
   <div class="sections-list">
     <div class="guide-column">
-      <!-- 3. GDPR Data Portability Guide -->
-    <div class="card section-card">
-      <div class="card-title-row">
-        <Download size={20} class="text-sky-400" />
-        <h2 class="title-sm">How to download your archive from BeReal</h2>
-      </div>
-
-      <ol class="gdpr-step-list text-secondary">
-        <li>
-          <span class="step-badge tabular-nums">1</span>
-          <span
-            >Open the <strong>BeReal</strong> mobile app and tap your
-            <strong>Profile icon</strong> in the bottom-right corner.</span
-          >
-        </li>
-        <li>
-          <span class="step-badge tabular-nums">2</span>
-          <span
-            >Tap the <strong>Settings icon</strong> in the top-right corner.</span
-          >
-        </li>
-        <li>
-          <span class="step-badge tabular-nums">3</span>
-          <span
-            >Tap <strong>Help</strong> &rarr; Select
-            <strong>Contact Us</strong>.</span
-          >
-        </li>
-        <li>
-          <span class="step-badge tabular-nums">4</span>
-          <span
-            >Select <strong>Ask a Question</strong> &rarr; Tap
-            <strong>Troubleshooting</strong>
-            &rarr; Select <strong>Other</strong>.</span
-          >
-        </li>
-        <li>
-          <span class="step-badge tabular-nums">5</span>
-          <span
-            >Tap <strong>Contact Us</strong> at the bottom of the article &rarr;
-            Tap the <strong>Topic</strong> dropdown.</span
-          >
-        </li>
-        <li>
-          <span class="step-badge tabular-nums">6</span>
-          <span
-            >Select the topic: <strong
-              >"I'd like to request a copy of my data"</strong
-            >.</span
-          >
-        </li>
-        <li>
-          <span class="step-badge tabular-nums">7</span>
-          <span
-            >Type a short message with at least <strong>10 characters</strong>
-            (e.g., <em>"Please provide a full copy of my account data"</em>) and
-            submit your request.</span
-          >
-        </li>
-        <li>
-          <span class="step-badge tabular-nums">8</span>
-          <span
-            >BeReal support will email you a secure download link containing
-            your raw archive ZIP with <code>posts.json</code> and all full-resolution
-            memories.</span
-          >
-        </li>
-      </ol>
-    </div>
+      <section class="card section-card">
+        <div class="card-title-row">
+          <ShieldCheck size={22} class="text-sky-400" />
+          <h2 class="title-sm">Your privacy</h2>
+        </div>
+        <p class="text-body text-secondary">Studio reads your archive and processes photos and videos on your device. Visual search and orientation detection also run locally after their models download.</p>
+        <details>
+          <summary class="studio-disclosure">When does Studio go online?</summary>
+          <ul class="map-credits text-secondary text-body">
+            <li><strong>Maps and places.</strong> Online maps request tiles from MapTiler. Online recap labels send coordinates to OpenStreetMap’s Nominatim service. Offline labels work without those requests.</li>
+            <li><strong>Profiles and reactions.</strong> Studio may fetch portraits and RealMojis from BeReal and flags from FlagCDN.</li>
+            <li><strong>Downloads.</strong> Studio can download search and orientation models and a more detailed GeoNames database.</li>
+            <li><strong>Updates.</strong> Studio contacts GitHub for update checks and downloads. You can turn off automatic checks in Settings.</li>
+          </ul>
+        </details>
+      </section>
+      <section class="card section-card">
+        <div class="card-title-row">
+          <Download size={20} class="text-sky-400" />
+          <h2 class="title-sm">Get your BeReal archive</h2>
+        </div>
+        <p class="text-body text-secondary">Your archive is a ZIP containing your posts, media and account data. Request a copy from BeReal, then open it in Memories.</p>
+        <div><button type="button" class="btn btn-secondary btn-sm" on:click={() => guideOpen = true}>View download guide</button></div>
+      </section>
 
     <!-- 4. Credits & Acknowledgments -->
     <div class="card section-card">
@@ -234,33 +213,25 @@
     <div class="card section-card author-highlight-card">
       <div class="author-card-header">
         <div class="author-info-left">
-          <div class="repo-badge-icon">
-            <svg
-              class="github-icon"
-              width="22"
-              height="22"
-              viewBox="0 0 24 24"
-              fill="currentColor"
-            >
-              <path
-                d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"
-              />
-            </svg>
-          </div>
+          <img class="repo-badge-icon" src="/favicon.png" alt="" />
           <div class="author-text">
             <div class="repo-name-row">
               <strong class="text-white text-sm font-bold"
-                >NotToxel / BeRealStudio</strong
+                >BeReal Studio</strong
               >
             </div>
-            <UpdateControls />
+            <UpdateControls>
+              <button type="button" class="btn btn-secondary btn-sm" on:click={() => showChanges = true}>
+                <Sparkles size={13} /> What’s new
+              </button>
+            </UpdateControls>
             <p class="text-secondary text-xs author-subline">
-              Authored &amp; maintained by <button
+              Maintained by <button
                 type="button"
                 class="author-inline-link"
                 on:click={() => openLink("https://github.com/NotToxel")}
                 >NotToxel</button
-              > &bull; GPL-3.0 Licensed
+              >
             </p>
           </div>
         </div>
@@ -273,8 +244,7 @@
               openLink("https://github.com/NotToxel/BeRealStudio")}
             title="Open Repository on GitHub"
           >
-            <Star size={13} class="text-amber-400" />
-            <span>Star on GitHub</span>
+            <span>View on GitHub</span>
             <ExternalLink size={11} class="text-secondary" />
           </button>
 
@@ -289,87 +259,28 @@
             <span>Report an issue</span>
             <ExternalLink size={11} class="text-secondary" />
           </button>
+          <button type="button" class="btn btn-secondary btn-sm" on:click={copyInfo}>
+            <Copy size={13} /> Copy system information
+          </button>
+          <span class="text-secondary text-xs" role="status">{copyStatus}</span>
         </div>
       </div>
     </div>
-    <!-- 1. Tech Stack -->
-    <div class="card section-card">
+    <section class="card section-card">
       <div class="card-title-row">
-        <Cpu size={20} class="text-purple-400" />
-        <h2 class="title-sm">Built with</h2>
+        <Scale size={20} class="text-indigo-400" />
+        <h2 class="title-sm">Open-source software</h2>
       </div>
-
-      <p class="text-secondary text-body">
-        Tauri hosts the Svelte interface in a desktop window. Rust handles archive
-        and media processing, and FFmpeg encodes recap videos.
-      </p>
-
-      <div class="tech-grid">
-        <div class="tech-item">
+      <p class="text-secondary text-body">BeReal Studio is free and open source under the GNU General Public License v3.0 or later.</p>
+      <details>
+        <summary class="studio-disclosure">Libraries and model license</summary>
+        <div class="tech-item text-body">
+          <p>Studio uses Tauri, Rust, Svelte, Tailwind CSS, Rayon, Symphonia, img-parts and FFmpeg.</p>
           <strong>Local photo orientation</strong>
           <span class="text-secondary"><a href="https://github.com/duartebarbosadev/deep-image-orientation-detection" target="_blank" rel="noreferrer">Duarte Barbosa’s EfficientNetV2 orientation model</a> (MIT), running locally with ONNX Runtime (MIT) and ort (MIT / Apache-2.0).</span>
           <details><summary class="studio-disclosure">Model license</summary><pre class="model-license">{orientationModelLicense}</pre></details>
         </div>
-        <div class="tech-item">
-          <strong>Tauri v2 + Rust</strong>
-          <span class="text-secondary"
-            >Native window, file dialogs, and access to local archives</span
-          >
-        </div>
-        <div class="tech-item">
-          <strong>Svelte 5 + Tailwind CSS v4</strong>
-          <span class="text-secondary"
-            >Interface components and styling</span
-          >
-        </div>
-        <div class="tech-item">
-          <strong>Rayon Concurrency</strong>
-          <span class="text-secondary"
-            >Processes photos in parallel during batch exports</span
-          >
-        </div>
-        <div class="tech-item">
-          <strong>Symphonia Audio</strong>
-          <span class="text-secondary"
-            >Pure Rust multi-format audio decoding for exact music-synced
-            transitions</span
-          >
-        </div>
-        <div class="tech-item">
-          <strong>img-parts EXIF Muxer</strong>
-          <span class="text-secondary"
-            >Lossless JPEG segment injection for timestamps, GPS, and IPTC
-            captions</span
-          >
-        </div>
-        <div class="tech-item">
-          <strong>FFmpeg streaming pipe</strong>
-          <span class="text-secondary"
-            >Raw video frame streaming for H.264 recap video encoding</span
-          >
-        </div>
-      </div>
-    </div>
-
-    <!-- 5. License & Open Source Manifesto -->
-    <div class="card section-card">
-      <div class="card-title-row">
-        <Scale size={20} class="text-indigo-400" />
-        <h2 class="title-sm">Free &amp; Open Source Software (GPL-3.0)</h2>
-      </div>
-
-      <p class="text-secondary text-body">
-        BeReal Studio is free and open-source software licensed under the
-        <strong
-          >GNU General Public License v3.0 or later (GPL-3.0-or-later)</strong
-        > &copy; 2026 NotToxel and BeReal Studio Contributors.
-      </p>
-      <p class="text-secondary text-body">
-        You are free to use, run, study, modify, and redistribute this software.
-        Any derivative works and modifications must remain open source under the
-        same copyleft license terms.
-      </p>
-
+      </details>
       <div class="license-action-row">
         <button
           type="button"
@@ -381,16 +292,31 @@
           title="View Full GPL-3.0 License on GitHub"
         >
           <Scale size={13} class="text-indigo-400" />
-          <span>View Full License (GPL-3.0)</span>
+          <span>View license (GPL-3.0-or-later)</span>
           <ExternalLink size={11} class="text-secondary" />
         </button>
       </div>
-    </div>
+    </section>
     </aside>
   </div>
+  <footer class="text-secondary text-body">
+    <p>BeReal Studio is an independent project. It is not affiliated with, endorsed by, or sponsored by BeReal.</p>
+    <p>© 2026 NotToxel and BeReal Studio contributors</p>
+  </footer>
 </div>
 
+<Modal bind:open={showChanges} title="What’s new" maxWidth="960px">
+  <div slot="title" class="changes-title">
+    <h3 class="title-sm text-white">What’s new</h3>
+    <span class="badge badge-yellow text-xs tabular-nums">Installed · v{APP_VERSION}</span>
+  </div>
+  <ReleaseNotes expanded notes={changelog.slice(changelog.indexOf('## '))} base="https://github.com/NotToxel/BeRealStudio/blob/master/" />
+</Modal>
+
+<ArchiveGuide bind:open={guideOpen} />
+
 <style>
+  .changes-title { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   .model-license { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; color: var(--text-secondary); font-size: 11px; line-height: 1.6; margin-top: 10px; }
   .about-view {
     display: flex;
@@ -412,8 +338,8 @@
     position: relative;
     overflow: hidden;
     isolation: isolate;
-    min-height: clamp(265px, 38vh, 430px);
-    padding: clamp(28px, 5vw, 78px);
+    min-height: clamp(210px, 30vh, 344px);
+    padding: clamp(24px, 4vw, 62px);
     border-radius: 16px;
     background: #292720;
     color: #f1e9d7;
@@ -435,7 +361,7 @@
     translate: 0 -50%;
     display: grid;
     place-items: center;
-    width: clamp(116px, 24vw, 360px);
+    width: clamp(116px, 20vw, 300px);
     aspect-ratio: 1;
     border: 1px solid #655c45;
     border-radius: 50%;
@@ -488,6 +414,8 @@
 
   @media (max-width: 980px) {
     .sections-list { grid-template-columns: minmax(0, 1fr); }
+    .project-column { display: contents; }
+    .author-highlight-card { order: -1; }
   }
 
   .section-card {
@@ -589,65 +517,11 @@
     line-height: 1.6;
   }
 
-  .tech-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px;
-  }
-
-  .tech-item {
-    background: #0e0e11;
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-md);
-    padding: 12px 14px;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    font-size: 13px;
-  }
-
-  .tech-item strong {
-    color: var(--text-main);
-  }
-
-  .tech-item span {
-    font-size: 11.5px;
-    line-height: 1.4;
-  }
-
-  .gdpr-step-list {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding: 0;
-    margin: 0;
-    list-style: none;
-  }
-
-  .gdpr-step-list li {
-    display: flex;
-    align-items: flex-start;
-    gap: 12px;
-    font-size: 13px;
-    line-height: 1.55;
-    color: var(--text-secondary);
-  }
-
-  .step-badge {
-    width: 22px;
-    height: 22px;
-    border-radius: 50%;
-    background: rgba(56, 189, 248, 0.14);
-    color: #38bdf8;
-    border: 1px solid rgba(56, 189, 248, 0.35);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 11px;
-    font-weight: 700;
-    flex-shrink: 0;
-    margin-top: 1px;
-  }
+  .tech-item { display: grid; gap: 8px; margin-top: 10px; color: var(--text-secondary); }
+  .map-credits li + li { margin-top: 6px; }
+  details > ul { margin-top: 10px; }
+  footer { text-align: center; padding: 16px; border-top: 1px solid var(--border-subtle); }
+  .card-title-row :global(svg) { flex-shrink: 0; }
 
   .map-credits {
     margin: 0;
@@ -728,7 +602,6 @@
   }
 
   @media (max-width: 768px) {
-    .tech-grid,
     .credits-list {
       grid-template-columns: 1fr;
     }

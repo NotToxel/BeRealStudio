@@ -11,6 +11,7 @@
     memoryHeaderSettings,
     memoryWeekday,
     isFirstBeRealOfDay,
+    rawMemoriesByDate,
     showMemoryOnMap,
     selectedMemoryIds,
     lastSelectedMemoryId,
@@ -34,11 +35,28 @@
   createViewerLayout();
 
   let scrollContainer: HTMLElement | null = null;
-  let measuredWidth = 0;
   let gridWidth = 0;
-  // The retained grid reports zero width while Calendar or Map is active.
-  // Preserve its scroll geometry until it is visible again.
-  $: if (measuredWidth > 0) gridWidth = measuredWidth;
+  function measureGrid(node: HTMLElement) {
+    // Size the initial rows before paint. Only subsequent resizes need a frame.
+    if (node.clientWidth) gridWidth = node.clientWidth;
+    // Reflowing virtual rows can change the scrollbar and the observed width.
+    // Apply that change outside ResizeObserver delivery, once per frame.
+    let frame: number | undefined;
+    const observer = new ResizeObserver(() => {
+      if (frame !== undefined) return;
+      frame = requestAnimationFrame(() => {
+        frame = undefined;
+        const width = node.clientWidth;
+        // Preserve scroll geometry while Calendar or Map hides the grid.
+        if (width > 0 && width !== gridWidth) gridWidth = width;
+      });
+    });
+    observer.observe(node);
+    return { destroy() {
+      observer.disconnect();
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    } };
+  }
   let viewportWidth = 0;
   let visibleChunks = new Set<HTMLElement>();
   let chunkObserver: IntersectionObserver | undefined;
@@ -58,6 +76,9 @@
       chunkObserver = undefined;
     }
     chunkObserver ??= new IntersectionObserver((entries) => {
+      // A hidden tab reports every chunk as offscreen. Keep the last viewport
+      // mounted so the photos, captions and badges return in the same frame.
+      if (!root?.clientWidth) return;
       let changed = false;
       for (const entry of entries) {
         const element = entry.target as HTMLElement;
@@ -68,6 +89,9 @@
       }
       if (changed) visibleChunks = new Set(visibleChunks);
     }, { root, rootMargin: '600px 0px' });
+    if (node.dataset.firstMemory === $filteredMemories[0]?.id && root?.scrollTop === 0) {
+      visibleChunks = new Set(visibleChunks).add(node);
+    }
     chunkObserver.observe(node);
     return {
       destroy() {
@@ -231,7 +255,7 @@
   let scrollRafPending = false;
 
   function updateActiveMonth() {
-    if (!scrollContainer || monthGroups.length === 0) return;
+    if (!scrollContainer?.clientHeight || monthGroups.length === 0) return;
     const { scrollTop, scrollHeight, clientHeight } = scrollContainer;
     const maxScroll = Math.max(1, scrollHeight - clientHeight);
 
@@ -432,7 +456,7 @@
       class:has-timeline={monthGroups.length >= 2}
       on:scroll={handleScroll}
     >
-      <div class="memories-groups-container" bind:clientWidth={measuredWidth}>
+      <div class="memories-groups-container" use:measureGrid>
         {#each (gridWidth > 0 ? chunkedGroups : []) as group (group.key)}
           <section id="month-group-{group.key}" class="month-section">
             <!-- BeReal-Style Month Spacer Header -->
@@ -480,7 +504,7 @@
               >
               {#if visibleChunkKeys.has(chunk[0].id) || focusedChunk?.dataset.firstMemory === chunk[0].id}
               {#each chunk as memory (memory.id)}
-                {@const isFirst = isFirstBeRealOfDay(memory)}
+                {@const isFirst = isFirstBeRealOfDay(memory, $rawMemoriesByDate)}
                 {@const isLateFirst = memory.isLate && isFirst}
                 <div
                   class="grid-card-wrap"
@@ -961,7 +985,7 @@
     font-weight: 500;
     cursor: pointer;
     opacity: 0.55;
-    transition: all 0.15s ease;
+    transition: opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
     margin-left: 6px;
   }
 
@@ -996,7 +1020,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    transition: all 0.15s ease;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
   }
 
   .month-select-btn.all-selected .month-check-box {
@@ -1267,7 +1291,7 @@
     border-radius: var(--radius-full);
     white-space: nowrap;
     cursor: help;
-    transition: all 0.15s ease;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.15s ease;
   }
 
   .card-late-pill:hover {
@@ -1429,7 +1453,7 @@
     white-space: nowrap;
     opacity: 0;
     pointer-events: none;
-    transition: all 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+    transition: opacity 0.16s ease, transform 0.16s cubic-bezier(0.16, 1, 0.3, 1);
     z-index: 100;
   }
 
@@ -1474,7 +1498,7 @@
     border-radius: 50%;
     background: rgba(255, 255, 255, 0.4);
     border: 1px solid rgba(0, 0, 0, 0.5);
-    transition: all 0.18s ease;
+    transition: background-color 0.18s ease, transform 0.18s ease;
   }
 
   .timeline-month-dot:hover .dot-inner-core {

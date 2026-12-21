@@ -1,3 +1,4 @@
+import { exportNaming } from './exportDefaults';
 import { get, writable } from 'svelte/store';
 import { recordActivity } from './stores';
 import { invoke, convertFileSrc, Channel } from '@tauri-apps/api/core';
@@ -83,8 +84,14 @@ export async function extractZip(zipPath: string, destDir: string): Promise<stri
 }
 
 // Memories Explorer
-export async function loadExplorerMemories(archivePath: string): Promise<ExplorerData> {
-  return await safeInvoke<ExplorerData>('load_explorer_memories', { archivePath });
+export interface ImportPreview {
+  photo: string;
+  date: string;
+}
+
+export async function loadExplorerMemories(archivePath: string, onPreview: (item: ImportPreview) => void): Promise<ExplorerData> {
+  const preview = isTauri() ? new Channel<ImportPreview>(onPreview) : undefined;
+  return await safeInvoke<ExplorerData>('load_explorer_memories', { archivePath, preview });
 }
 
 export async function readMediaFileDataUrl(filePath: string): Promise<string> {
@@ -92,6 +99,16 @@ export async function readMediaFileDataUrl(filePath: string): Promise<string> {
 }
 
 export async function exportSingleMemory(opts: ExportSinglePostOptions): Promise<string> {
+  // A native JPEG save dialog cannot warn about an existing MOV companion.
+  if (opts.exportType === 'apple_live_photo' && isTauri()) {
+    const stem = opts.outputPath.replace(/\.jpe?g$/i, '');
+    if ((await checkDestinationStatus(stem + '.mov')).exists) {
+      let index = 1;
+      while ((await checkDestinationStatus(stem + '_' + index + '.jpg')).exists ||
+        (await checkDestinationStatus(stem + '_' + index + '.mov')).exists) index++;
+      opts = { ...opts, outputPath: stem + '_' + index + '.jpg' };
+    }
+  }
   const snapshot = { ...opts, photoEdits: opts.photoEdits ?? getPhotoEdits(opts.primaryPath) };
   const outputPath = await safeInvoke<string>('export_single_memory', { opts: snapshot });
   const extension = exportExtension(outputPath);
@@ -121,7 +138,7 @@ function batchExportProgress(exportId?: string, onProgress?: (completed: number 
 }
 
 export async function exportSelectedMemories(opts: BatchExportOptions, exportId?: string, onProgress?: (completed: number | null) => void): Promise<BatchExportResult> {
-  const snapshot = { ...opts, items: opts.items.map(item => ({ ...item, photoEdits: item.photoEdits ?? getPhotoEdits(item.primaryPath) })) };
+  const snapshot = { ...opts, naming: get(exportNaming), items: opts.items.map(item => ({ ...item, photoEdits: item.photoEdits ?? getPhotoEdits(item.primaryPath) })) };
   const result = await safeInvoke<BatchExportResult>('export_selected_memories', { opts: snapshot, ...batchExportProgress(exportId, onProgress) });
   const formats = new Set(result.exportedPaths.map(exportExtension).filter(Boolean));
   recordBatchExport(result, opts.outputDir, 'folder', opts.items, [...formats].join(' / '));
@@ -129,7 +146,7 @@ export async function exportSelectedMemories(opts: BatchExportOptions, exportId?
 }
 
 export async function exportSelectedMemoriesZip(opts: BatchZipExportOptions, exportId?: string, onProgress?: (completed: number | null) => void): Promise<BatchExportResult> {
-  const snapshot = { ...opts, items: opts.items.map(item => ({ ...item, photoEdits: item.photoEdits ?? getPhotoEdits(item.primaryPath) })) };
+  const snapshot = { ...opts, naming: get(exportNaming), items: opts.items.map(item => ({ ...item, photoEdits: item.photoEdits ?? getPhotoEdits(item.primaryPath) })) };
   const result = await safeInvoke<BatchExportResult>('export_selected_memories_zip', { opts: snapshot, ...batchExportProgress(exportId, onProgress) });
   recordBatchExport(result, opts.outputZipPath, 'file', opts.items, 'ZIP');
   return result;
@@ -210,8 +227,22 @@ export function getOrientationModelStatus(): Promise<OrientationModelStatus> {
   return safeInvoke('orientation_model_status');
 }
 
-export function downloadOrientationModel(force = false): Promise<OrientationModelStatus> {
-  return safeInvoke('download_orientation_model', { force });
+export async function transfer<T>(cmd: string, args: Record<string, unknown>, signal: AbortSignal): Promise<T> {
+  signal.throwIfAborted();
+  const transferId = crypto.randomUUID();
+  const cancel = () => void safeInvoke('cancel_transfer', { id: transferId }).catch(() => {});
+  signal.addEventListener('abort', cancel, { once: true });
+  try {
+    const result = await safeInvoke<T>(cmd, { ...args, transferId });
+    signal.throwIfAborted();
+    return result;
+  } finally {
+    signal.removeEventListener('abort', cancel);
+  }
+}
+
+export function downloadOrientationModel(signal: AbortSignal, force = false): Promise<OrientationModelStatus> {
+  return transfer('download_orientation_model', { force }, signal);
 }
 
 export function onOrientationModelProgress(callback: (progress: { downloaded: number; total: number }) => void): Promise<UnlistenFn> {
@@ -230,7 +261,7 @@ export async function listCommonTimezones(): Promise<TimezoneOption[]> {
 export async function startToolkit(config: ToolkitConfig, jobId?: string): Promise<ProcessingResult> {
   return await safeInvoke<ProcessingResult>('start_toolkit', {
     config: {
-      ...config,
+      ...config, naming: get(exportNaming),
       photoEdits: photoEditsForArchive(config.inputPath),
       captureTimezones: captureTimezonesForArchive(config.inputPath),
     },
@@ -240,7 +271,7 @@ export async function startToolkit(config: ToolkitConfig, jobId?: string): Promi
 
 export async function checkToolkitConflicts(config: ToolkitConfig): Promise<DestinationStatus> {
   return await safeInvoke<DestinationStatus>('check_toolkit_conflicts', {
-    config: { ...config, captureTimezones: captureTimezonesForArchive(config.inputPath) },
+    config: { ...config, naming: get(exportNaming), captureTimezones: captureTimezonesForArchive(config.inputPath) },
   });
 }
 
@@ -412,12 +443,7 @@ export async function saveFilePicker(
 
 export async function showInFolder(path: string): Promise<void> {
   if (!isTauri()) return;
-  try {
-    await safeInvoke('show_in_folder', { path });
-  } catch (e) {
-    console.warn('Native show_in_folder fallback to openPath:', e);
-    await openPath(path);
-  }
+  await safeInvoke('show_in_folder', { path });
 }
 
 export async function openFile(path: string): Promise<void> {
@@ -439,8 +465,8 @@ export async function checkOfflineGeoDb(): Promise<OfflineGeoDbStatus> {
   return await safeInvoke<OfflineGeoDbStatus>('check_offline_geodb');
 }
 
-export async function downloadOfflineGeoDb(): Promise<void> {
-  return await safeInvoke<void>('download_offline_geodb');
+export async function downloadOfflineGeoDb(signal: AbortSignal): Promise<void> {
+  return await transfer<void>('download_offline_geodb', {}, signal);
 }
 
 export async function deleteOfflineGeoDb(): Promise<OfflineGeoDbStatus> {

@@ -6,13 +6,14 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
     fs::{self, File},
-    io::{BufReader, BufWriter, Read, Write},
+    io::{BufWriter, Read, Write},
     path::{Path, PathBuf},
-    sync::{Arc, atomic::{AtomicBool, AtomicUsize, Ordering}},
+    sync::{Arc, OnceLock, atomic::{AtomicBool, AtomicUsize, Ordering}},
 };
 use tauri::{AppHandle, Manager, State, ipc::Channel};
 use crate::state::AppState;
-use zip::ZipArchive;
+#[path = "explorer_zip.rs"]
+mod explorer_zip;
 
 use crate::{
     pipeline::{
@@ -106,10 +107,11 @@ pub struct ExportSinglePostOptions {
 pub async fn load_explorer_memories(
     app: AppHandle,
     archive_path: String,
+    preview: Channel<explorer_zip::Preview>,
 ) -> Result<ExplorerData, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let cache_root = app.path().app_cache_dir()?.join("bereal_explorer_cache");
-        load_explorer_memories_inner(Path::new(&archive_path), &cache_root, Some(&app))
+        load_explorer_memories_inner(Path::new(&archive_path), &cache_root, Some(&app), Some(preview))
     })
         .await
         .map_err(|error| error.to_string())?
@@ -151,6 +153,7 @@ pub(super) fn load_explorer_memories_inner(
     input_path: &Path,
     cache_root: &Path,
     app: Option<&AppHandle>,
+    preview: Option<Channel<explorer_zip::Preview>>,
 ) -> Result<ExplorerData> {
     let archive_metadata = input_path.metadata()
         .map_err(|error| anyhow::anyhow!("Could not open {}: {error}", input_path.display()))?;
@@ -165,11 +168,11 @@ pub(super) fn load_explorer_memories_inner(
         ));
         let dest_dir = cache_root.join(format!("zip-{archive_key:016x}"));
         if !dest_dir.is_dir() {
-            extract_explorer_zip(input_path, &dest_dir)?;
+            explorer_zip::extract(input_path, &dest_dir, preview)?;
         }
 
         // Keep extracted media reusable when the index schema or location data changes.
-        const INDEX_VERSION: u32 = 4; // Refresh cached region and country labels.
+        const INDEX_VERSION: u32 = 5; // Re-read mixed-case archive metadata.
         let geodata = app
             .and_then(|app| geocoder::get_geodata_path(app).ok())
             .and_then(|path| path.metadata().ok())
@@ -186,8 +189,8 @@ pub(super) fn load_explorer_memories_inner(
         (input_path.to_path_buf(), None)
     };
 
-    let memories_json = working_dir.join("memories.json");
-    let posts_json = working_dir.join("posts.json");
+    let memories_json = parser::archive_metadata_file(&working_dir, "memories.json");
+    let posts_json = parser::archive_metadata_file(&working_dir, "posts.json");
     let memories_posts = parse_posts_from_path(&memories_json).unwrap_or_default();
     let posts_json_posts = parse_posts_from_path(&posts_json).unwrap_or_default();
     let mut enhanced = None;
@@ -198,7 +201,7 @@ pub(super) fn load_explorer_memories_inner(
     } else if !memories_posts.is_empty() || !posts_json_posts.is_empty() {
         parser::merge_posts_and_memories(memories_posts, posts_json_posts)
     } else {
-        let fallback_file = find_json_in_dir(&working_dir)?;
+        let fallback_file = parser::find_posts_json(&working_dir)?;
         parse_posts_from_path(&fallback_file)?
     };
     let (user_name, user_fullname, profile_pic, _) = parser::find_posts_json(&working_dir)
@@ -225,20 +228,15 @@ pub(super) fn load_explorer_memories_inner(
     let user_name = user_name.or_else(|| from_info("username"));
     let user_fullname = user_fullname.or_else(|| from_info("fullname"));
     let profile_pic = profile_pic.or_else(|| from_info("avatar"));
-    // Pre-build index of all media files in working_dir (lowercase filename -> path)
-    let media_index = Arc::new(if enhanced.is_some() {
-        HashMap::new()
-    } else {
-        build_media_file_index(&working_dir)
-    });
+    // Most exports contain usable paths. Only walk the tree if a lookup misses,
+    // and share that fallback across Rayon workers for this archive.
+    let media_index = enhanced.is_none().then(OnceLock::new);
 
     let default_rules = Arc::new(vec![LocationRule {
         comment: Some("Explorer default rule".into()),
         condition: RuleCondition::Default,
         format: "{city}, {country}".into(),
     }]);
-
-    let working_dir_arc = Arc::new(working_dir.clone());
 
     // Process all posts in parallel across CPU cores with Rayon
     let memories: Vec<ExplorerMemory> = posts
@@ -275,19 +273,19 @@ pub(super) fn load_explorer_memories_inner(
             let primary_path = post
                 .primary
                 .as_ref()
-                .and_then(|a| resolve_indexed_media_path(a, &working_dir_arc, &media_index))
+                .and_then(|a| resolve_indexed_media_path(a, &working_dir, media_index.as_ref()))
                 .map(|p| p.to_string_lossy().to_string());
 
             let secondary_path = post
                 .secondary
                 .as_ref()
-                .and_then(|a| resolve_indexed_media_path(a, &working_dir_arc, &media_index))
+                .and_then(|a| resolve_indexed_media_path(a, &working_dir, media_index.as_ref()))
                 .map(|p| p.to_string_lossy().to_string());
 
             let bts_path = post
                 .bts_media
                 .as_ref()
-                .and_then(|a| resolve_indexed_media_path(a, &working_dir_arc, &media_index))
+                .and_then(|a| resolve_indexed_media_path(a, &working_dir, media_index.as_ref()))
                 .map(|p| p.to_string_lossy().to_string());
 
             let is_video = post
@@ -409,7 +407,7 @@ pub(super) fn load_explorer_memories_inner(
                     .unwrap_or_else(|| format!("bereal-{idx}")),
                 index: idx,
                 taken_at: post.taken_at.clone(),
-                filename_prefix: localized.filename_prefix,
+                filename_prefix: if parse_taken_at(&post.taken_at).is_some() { localized.filename_prefix } else { "unknown-date".into() },
                 date_formatted,
                 day_number,
                 month_key,
@@ -479,9 +477,9 @@ pub(super) fn load_explorer_memories_inner(
     let total_count = memories.len();
 
     let friends = if enhanced.is_none() {
-        let path = working_dir.join("friends.json");
+        let path = parser::archive_metadata_file(&working_dir, "friends.json");
         let path = if path.is_file() { path } else {
-            parser::find_posts_json(&working_dir).ok().and_then(|p| p.parent().map(|d| d.join("friends.json"))).unwrap_or(path)
+            parser::find_posts_json(&working_dir).ok().and_then(|p| p.parent().map(|d| parser::archive_metadata_file(d, "friends.json"))).unwrap_or(path)
         };
         read_friends(&path)
     } else { vec![] };
@@ -530,53 +528,6 @@ pub(super) fn read_friends(path: &Path) -> Vec<serde_json::Value> {
     }
 }
 
-fn extract_explorer_zip(input: &Path, destination: &Path) -> Result<()> {
-    let staging = destination.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
-    fs::create_dir(&staging)?;
-    let result = (|| -> Result<()> {
-        let reader = BufReader::with_capacity(512 * 1024, File::open(input)?);
-        let mut archive = ZipArchive::new(reader)?;
-        let mut created_dirs = HashSet::new();
-        for index in 0..archive.len() {
-            let mut entry = archive.by_index(index)?;
-            if entry.enclosed_name().is_none() {
-                continue;
-            }
-            let name = entry.name().replace('\\', "/");
-            let relative_path = Path::new(&name);
-            if relative_path.as_os_str().is_empty() || relative_path.components().any(|component| {
-                !matches!(component, std::path::Component::Normal(_) | std::path::Component::CurDir)
-            }) {
-                continue;
-            }
-
-            let path = staging.join(relative_path);
-            let directory = if entry.is_dir() {
-                path.as_path()
-            } else {
-                path.parent().unwrap_or(&staging)
-            };
-            if created_dirs.insert(directory.to_path_buf()) {
-                fs::create_dir_all(directory)?;
-            }
-            if !entry.is_dir() {
-                let mut writer = BufWriter::with_capacity(128 * 1024, File::create(path)?);
-                std::io::copy(&mut entry, &mut writer)?;
-                writer.flush()?;
-            }
-        }
-        match fs::rename(&staging, destination) {
-            Ok(()) => Ok(()),
-            Err(_) if destination.is_dir() => Ok(()),
-            Err(error) => Err(error.into()),
-        }
-    })();
-    if staging.exists() {
-        let _ = fs::remove_dir_all(staging);
-    }
-    result
-}
-
 /// Helper: Scan directory recursively and build a map of lowercase filename -> absolute PathBuf
 fn build_media_file_index(root: &Path) -> HashMap<String, PathBuf> {
     let mut map = HashMap::new();
@@ -588,11 +539,12 @@ fn collect_files_recursive(dir: &Path, map: &mut HashMap<String, PathBuf>) {
     if let Ok(entries) = fs::read_dir(dir) {
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.is_file() {
+            let Ok(kind) = entry.file_type() else { continue };
+            if kind.is_file() || (kind.is_symlink() && path.is_file()) {
                 if let Some(fname) = path.file_name().and_then(|n| n.to_str()) {
                     map.insert(fname.to_lowercase(), path.clone());
                 }
-            } else if path.is_dir() {
+            } else if kind.is_dir() {
                 collect_files_recursive(&path, map);
             }
         }
@@ -603,11 +555,11 @@ fn collect_files_recursive(dir: &Path, map: &mut HashMap<String, PathBuf>) {
 fn resolve_indexed_media_path(
     asset: &crate::pipeline::types::MediaAsset,
     media_base: &Path,
-    index: &HashMap<String, PathBuf>,
+    index: Option<&OnceLock<HashMap<String, PathBuf>>>,
 ) -> Option<PathBuf> {
-    if super::morphe::index(media_base).is_some() {
+    let Some(index) = index else {
         return parser::resolve_media_path(asset, media_base);
-    }
+    };
     let raw = asset.path.trim_start_matches('/').replace('\\', "/");
     let candidate = media_base.join(&raw);
     if candidate.exists() {
@@ -616,7 +568,8 @@ fn resolve_indexed_media_path(
 
     if let Some(fname) = Path::new(&raw).file_name().and_then(|n| n.to_str()) {
         let fname_lower = fname.to_lowercase();
-        if let Some(indexed) = index.get(&fname_lower) {
+        let files = index.get_or_init(|| build_media_file_index(media_base));
+        if let Some(indexed) = files.get(&fname_lower) {
             return Some(indexed.clone());
         }
     }
@@ -921,6 +874,8 @@ pub struct BatchExportItem {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BatchExportOptions {
+    #[serde(default)]
+    pub naming: crate::pipeline::naming::Naming,
     pub items: Vec<BatchExportItem>,
     pub output_dir: String,
     pub export_type: String, // "combined_pip", "combined_sidebyside", "primary_only", "secondary_only", "bts_only", "motion_photo", "apple_live_photo"
@@ -936,6 +891,8 @@ pub struct BatchExportOptions {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BatchZipExportOptions {
+    #[serde(default)]
+    pub naming: crate::pipeline::naming::Naming,
     pub items: Vec<BatchExportItem>,
     pub output_zip_path: String,
     pub export_type: String,
@@ -960,22 +917,19 @@ pub struct BatchExportResult {
 }
 
 fn get_unique_filepath(target_dir: &Path, base_stem: &str, ext: &str) -> PathBuf {
-    let mut candidate = target_dir.join(format!("{}.{}", base_stem, ext));
-    if !candidate.exists() {
-        return candidate;
-    }
-    let mut counter = 1;
-    loop {
-        candidate = target_dir.join(format!("{}_{}.{}", base_stem, counter, ext));
-        if !candidate.exists() {
+    for counter in 0.. {
+        let stem = if counter == 0 { base_stem.to_owned() } else { format!("{base_stem}_{counter}") };
+        let candidate = target_dir.join(format!("{stem}.{ext}"));
+        if !candidate.exists() && (ext != "jpg" || !candidate.with_extension("mov").exists()) {
             return candidate;
         }
-        counter += 1;
     }
+    unreachable!()
 }
 
 #[derive(Clone, Copy)]
 struct BatchRenderOptions<'a> {
+    naming: &'a crate::pipeline::naming::Naming,
     format: &'a str,
     quality: u8,
     embed_exif: bool,
@@ -990,18 +944,15 @@ fn export_batch_item(
     options: BatchRenderOptions<'_>,
 ) -> Result<Vec<PathBuf>> {
     let BatchRenderOptions {
-        format: format_str, quality, embed_exif, fallback_timezone: default_fallback_tz, corner,
+        naming, format: format_str, quality, embed_exif, fallback_timezone: default_fallback_tz, corner,
     } = options;
     let prim_path = Path::new(&item.primary_path);
     if !prim_path.exists() {
         anyhow::bail!("Primary photo file does not exist: {}", item.primary_path);
     }
 
-    let raw_dt = item
-        .taken_at
-        .as_deref()
-        .and_then(parse_taken_at)
-        .unwrap_or_else(Utc::now);
+    let capture = item.taken_at.as_deref().and_then(parse_taken_at);
+    let raw_dt = capture.unwrap_or_else(Utc::now);
 
     let location = if let (Some(lat), Some(lon)) = (item.latitude, item.longitude) {
         Some(Location { latitude: lat, longitude: lon })
@@ -1011,7 +962,11 @@ fn export_batch_item(
 
     let fb_tz = item.timezone_override.as_deref().or(default_fallback_tz);
     let localized = timezone::localize_post_time_with_fallback(&raw_dt, location.as_ref(), true, fb_tz);
-    let date_prefix = &localized.filename_prefix;
+    let kind = if matches!(export_type, "motion_photo" | "apple_live_photo" | "apple_live_photo_pvt")
+        && !item.secondary_path.as_deref().is_some_and(|path| Path::new(path).exists()) {
+        "primary_only"
+    } else { export_type };
+    let date_prefix = if capture.is_some() { localized.filename_prefix.as_str() } else { "unknown-date" };
 
     let is_video = prim_path
         .extension()
@@ -1029,16 +984,18 @@ fn export_batch_item(
     };
     let ext = fmt.extension();
 
+    // Same-second captures (including missing dates) must not claim the same stem
+    // while Rayon is still rendering the first image.
+    static LOCKS: [std::sync::Mutex<()>; 256] = [const { std::sync::Mutex::new(()) }; 256];
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hash = DefaultHasher::new();
+    naming.stem(date_prefix, kind, false).hash(&mut hash);
+    let _guard = LOCKS[hash.finish() as usize % LOCKS.len()].lock().unwrap_or_else(|e| e.into_inner());
+
     let mut out_paths = Vec::new();
 
     if is_video {
-        let base_stem = match export_type {
-            "primary_only" => format!("{}_primary", date_prefix),
-            "secondary_only" => format!("{}_secondary", date_prefix),
-            "bts_only" => format!("{}_bts", date_prefix),
-            "combined_sidebyside" => format!("{}_sidebyside", date_prefix),
-            _ => format!("{}_combined", date_prefix),
-        };
+        let base_stem = naming.stem(date_prefix, kind, false);
         let out_dest = get_unique_filepath(target_dir, &base_stem, "mp4");
 
         match export_type {
@@ -1107,8 +1064,7 @@ fn export_batch_item(
     }
 
     if matches!(export_type, "combined_pip" | "combined_sidebyside" | "primary_only" | "secondary_only") {
-        let suffix = match export_type { "primary_only" => "primary", "secondary_only" => "secondary", "combined_sidebyside" => "sidebyside", _ => "combined" };
-        let out_dest = get_unique_filepath(target_dir, &format!("{}_{}", date_prefix, suffix), ext);
+        let out_dest = get_unique_filepath(target_dir, &naming.stem(date_prefix, kind, false), ext);
         let image = image_ops::render_photo(prim_path, item.secondary_path.as_deref().map(Path::new), export_type, item.photo_edits, corner, None)?;
         image_ops::save_rgb_image(&image.to_rgb8(), &out_dest, &fmt, quality)?;
         if embed_exif && matches!(fmt, OutputFormat::Jpeg) {
@@ -1119,7 +1075,7 @@ fn export_batch_item(
 
     match export_type {
         "primary_only" => {
-            let out_dest = get_unique_filepath(target_dir, &format!("{}_primary", date_prefix), ext);
+            let out_dest = get_unique_filepath(target_dir, &naming.stem(date_prefix, kind, false), ext);
             image_ops::convert_image(prim_path, &out_dest, &fmt, quality)?;
             if embed_exif && matches!(fmt, OutputFormat::Jpeg) {
                 let _ = exif_writer::write_metadata_full(&out_dest, &raw_dt, location.as_ref(), item.caption.as_deref(), None, true, fb_tz);
@@ -1130,7 +1086,7 @@ fn export_batch_item(
             if let Some(sec_str) = &item.secondary_path {
                 let sec_path = Path::new(sec_str);
                 if sec_path.exists() {
-                    let out_dest = get_unique_filepath(target_dir, &format!("{}_secondary", date_prefix), ext);
+                    let out_dest = get_unique_filepath(target_dir, &naming.stem(date_prefix, kind, false), ext);
                     image_ops::convert_image(sec_path, &out_dest, &fmt, quality)?;
                     if embed_exif && matches!(fmt, OutputFormat::Jpeg) {
                         let _ = exif_writer::write_metadata_full(&out_dest, &raw_dt, location.as_ref(), item.caption.as_deref(), None, true, fb_tz);
@@ -1147,7 +1103,7 @@ fn export_batch_item(
             if let Some(bts_str) = &item.bts_path {
                 let bts_path = Path::new(bts_str);
                 if bts_path.exists() {
-                    let out_dest = get_unique_filepath(target_dir, &format!("{}_bts", date_prefix), "mp4");
+                    let out_dest = get_unique_filepath(target_dir, &naming.stem(date_prefix, kind, false), "mp4");
                     fs::copy(bts_path, &out_dest)?;
                     out_paths.push(out_dest);
                 } else {
@@ -1158,7 +1114,7 @@ fn export_batch_item(
             }
         }
         "combined_sidebyside" => {
-            let out_dest = get_unique_filepath(target_dir, &format!("{}_sidebyside", date_prefix), ext);
+            let out_dest = get_unique_filepath(target_dir, &naming.stem(date_prefix, kind, false), ext);
             if let Some(sec_str) = &item.secondary_path {
                 let sec_path = Path::new(sec_str);
                 if sec_path.exists() {
@@ -1183,7 +1139,7 @@ fn export_batch_item(
             out_paths.push(out_dest);
         }
         "motion_photo" => {
-            let out_dest = get_unique_filepath(target_dir, &format!("{}_motion", date_prefix), "jpg");
+            let out_dest = get_unique_filepath(target_dir, &naming.stem(date_prefix, kind, false), "jpg");
             if let Some(sec_str) = &item.secondary_path {
                 let sec_path = Path::new(sec_str);
                 if sec_path.exists() {
@@ -1227,7 +1183,7 @@ fn export_batch_item(
                 image_ops::convert_image(prim_path, &temp_composite, &OutputFormat::Jpeg, quality)?;
             }
 
-            let base_name = format!("{}_live", date_prefix);
+            let base_name = naming.stem(date_prefix, kind, false);
             let result = if export_type == "apple_live_photo_pvt" {
                 let destination = get_unique_filepath(target_dir, &base_name, "pvt");
                 crate::pipeline::live_photo::create_apple_live_photo_package(
@@ -1248,7 +1204,7 @@ fn export_batch_item(
         }
         _ => {
             // Default: PIP combined
-            let out_dest = get_unique_filepath(target_dir, &format!("{}_combined", date_prefix), ext);
+            let out_dest = get_unique_filepath(target_dir, &naming.stem(date_prefix, kind, false), ext);
             if let Some(sec_str) = &item.secondary_path {
                 let sec_path = Path::new(sec_str);
                 if sec_path.exists() {
@@ -1410,6 +1366,7 @@ pub async fn export_selected_memories(
         let mut result = export_batch_compositions(
             &opts.items, out_dir, &opts.export_type, &opts.export_types,
             BatchRenderOptions {
+                naming: &opts.naming,
                 format: &opts.format, quality: opts.quality, embed_exif: opts.embed_exif,
                 fallback_timezone: opts.fallback_timezone.as_deref(), corner: opts.pip_corner.unwrap_or_default(),
             },
@@ -1445,6 +1402,7 @@ fn export_selected_memories_zip_inner(
     let mut result = export_batch_compositions(
         &opts.items, &temp_dir, &opts.export_type, &opts.export_types,
         BatchRenderOptions {
+            naming: &opts.naming,
             format: &opts.format, quality: opts.quality, embed_exif: opts.embed_exif,
             fallback_timezone: opts.fallback_timezone.as_deref(), corner: opts.pip_corner.unwrap_or_default(),
         },
@@ -1496,65 +1454,13 @@ fn export_selected_memories_zip_inner(
     Ok(result)
 }
 
-/// Helper: Find memories.json or posts.json in directory
-fn find_json_in_dir(dir: &Path) -> Result<PathBuf> {
-    // 1. Direct priority check: memories.json
-    let memories = dir.join("memories.json");
-    if memories.exists() {
-        return Ok(memories);
-    }
-
-    // 2. Direct fallback check: posts.json
-    let posts = dir.join("posts.json");
-    if posts.exists() {
-        return Ok(posts);
-    }
-
-    // Search immediate subdirectories for memories.json first
-    if let Ok(entries) = fs::read_dir(dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_file() {
-                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                    if name.eq_ignore_ascii_case("memories.json") {
-                        return Ok(path);
-                    }
-                }
-            } else if path.is_dir() {
-                let sub_memories = path.join("memories.json");
-                if sub_memories.exists() {
-                    return Ok(sub_memories);
-                }
-            }
-        }
-    }
-
-    // Fallback: search for posts.json in subdirectories
-    if let Ok(entries) = fs::read_dir(dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_file() {
-                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                    if name.eq_ignore_ascii_case("posts.json") {
-                        return Ok(path);
-                    }
-                }
-            } else if path.is_dir() {
-                let sub_posts = path.join("posts.json");
-                if sub_posts.exists() {
-                    return Ok(sub_posts);
-                }
-            }
-        }
-    }
-
-    anyhow::bail!("Could not find memories.json or posts.json in {}", dir.display())
-}
-
 /// Helper: Parse BeRealPost vector with raw JSON strings from a JSON file path
 fn parse_posts_from_path(path: &Path) -> Result<Vec<(BeRealPost, String)>> {
-    let bytes = fs::read(path)?;
-    let root_val: serde_json::Value = serde_json::from_slice(&bytes)?;
+    parse_post_bytes(&fs::read(path)?)
+}
+
+fn parse_post_bytes(bytes: &[u8]) -> Result<Vec<(BeRealPost, String)>> {
+    let root_val: serde_json::Value = serde_json::from_slice(bytes)?;
 
     let raw_posts: Vec<serde_json::Value> = match root_val {
         serde_json::Value::Array(arr) => arr,
@@ -1654,6 +1560,25 @@ mod explorer_cache_tests {
     use super::*;
 
     #[test]
+    fn direct_media_paths_skip_the_fallback_walk() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let photos = root.path().join("Photos");
+        fs::create_dir(&photos)?;
+        let file = photos.join("photo.jpg");
+        fs::write(&file, b"photo")?;
+        let index = OnceLock::new();
+        let mut asset: crate::pipeline::types::MediaAsset = serde_json::from_str(
+            r#"{"path":"Photos/photo.jpg","mediaType":"image"}"#,
+        )?;
+        assert_eq!(resolve_indexed_media_path(&asset, root.path(), Some(&index)), Some(file.clone()));
+        assert!(index.get().is_none());
+        asset.path = "other/PHOTO.JPG".into();
+        assert_eq!(resolve_indexed_media_path(&asset, root.path(), Some(&index)), Some(file));
+        assert!(index.get().is_some());
+        Ok(())
+    }
+
+    #[test]
     fn explorer_preserves_zero_and_missing_retakes() -> Result<()> {
         let dir = tempfile::tempdir()?;
         fs::write(dir.path().join("posts.json"), br#"[
@@ -1661,7 +1586,7 @@ mod explorer_cache_tests {
           {"takenAt":"2026-09-02T12:00:00Z","primary":{"path":"two.jpg","mediaType":"image"}},
           {"takenAt":"2026-09-03T12:00:00Z","primary":{"path":"three.jpg","mediaType":"image"},"retakeCounter":4}
         ]"#)?;
-        let data = load_explorer_memories_inner(dir.path(), &dir.path().join("cache"), None)?;
+        let data = load_explorer_memories_inner(dir.path(), &dir.path().join("cache"), None, None)?;
         let mut counts: Vec<_> = data.memories.iter().map(|m| (m.day, m.retake_counter)).collect();
         counts.sort_unstable();
         assert_eq!(counts, [(1, Some(0)), (2, None), (3, Some(4))]);
@@ -1698,7 +1623,7 @@ mod explorer_cache_tests {
             let cache_dir = dir.join("cache");
             write_archive(&zip_path, "original", b"first")?;
 
-            let initial = load_explorer_memories_inner(&zip_path, &cache_dir, None)?;
+            let initial = load_explorer_memories_inner(&zip_path, &cache_dir, None, None)?;
             assert_eq!(initial.total_count, 1);
             assert_eq!(initial.user_name.as_deref(), Some("tester"));
             assert_eq!(initial.memories[0].caption.as_deref(), Some("original"));
@@ -1707,12 +1632,12 @@ mod explorer_cache_tests {
 
             // Remove a source manifest to prove a reopen uses the computed index.
             fs::remove_file(extracted.join("memories.json"))?;
-            let reopened = load_explorer_memories_inner(&zip_path, &cache_dir, None)?;
+            let reopened = load_explorer_memories_inner(&zip_path, &cache_dir, None, None)?;
             assert_eq!(reopened.total_count, 1);
             assert_eq!(reopened.media_base_path, initial.media_base_path);
 
             write_archive(&zip_path, "replacement", b"new camera file")?;
-            let replaced = load_explorer_memories_inner(&zip_path, &cache_dir, None)?;
+            let replaced = load_explorer_memories_inner(&zip_path, &cache_dir, None, None)?;
             assert_eq!(replaced.memories[0].caption.as_deref(), Some("replacement"));
             assert_ne!(replaced.media_base_path, initial.media_base_path);
             let media = replaced.memories[0].primary_path.as_ref().expect("indexed photo");
@@ -1730,6 +1655,19 @@ mod photo_export_tests {
     use crate::pipeline::photo_edits::PhotoFrame;
 
     #[test]
+    fn composition_names_keep_pairs_together() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let naming = crate::pipeline::naming::Naming::default();
+        for kind in ["combined_pip", "motion_photo", "apple_live_photo", "apple_live_photo_pvt"] {
+            assert_eq!(naming.stem("t", kind, false), "t_combined");
+        }
+        fs::write(dir.path().join("t_combined.mov"), [])?;
+        fs::write(dir.path().join("t_combined_1.jpg"), [])?;
+        assert_eq!(get_unique_filepath(dir.path(), "t_combined", "jpg"), dir.path().join("t_combined_2.jpg"));
+        Ok(())
+    }
+
+    #[test]
     fn batch_exports_each_selected_composition_for_eligible_memories() -> Result<()> {
         let dir = std::env::temp_dir().join(format!("bereal_multi_export_{}", uuid::Uuid::new_v4()));
         fs::create_dir(&dir)?;
@@ -1744,7 +1682,7 @@ mod photo_export_tests {
             ]))?;
             let selected = ["primary_only", "combined_pip"].map(str::to_string);
             let result = export_batch_compositions(
-                &items, &dir, "primary_only", &selected, BatchRenderOptions { format: "Png", quality: 95, embed_exif: false, fallback_timezone: Some("UTC"), corner: PipCorner::TopLeft },
+                &items, &dir, "primary_only", &selected, BatchRenderOptions { naming: &Default::default(), format: "Png", quality: 95, embed_exif: false, fallback_timezone: Some("UTC"), corner: PipCorner::TopLeft },
                 None,);
             assert_eq!(result.total_requested, 3);
             assert_eq!(result.success_count, 3);
@@ -1779,7 +1717,7 @@ mod photo_export_tests {
                 "id": "stable-media-id", "primaryPath": primary, "secondaryPath": secondary,
                 "takenAt": "2024-08-25T12:00:00Z", "photoEdits": edits
             })).unwrap();
-            let outputs = export_batch_item(&item, &dir, kind, BatchRenderOptions { format: "Png", quality: 95, embed_exif: false, fallback_timezone: Some("UTC"), corner: PipCorner::TopLeft }).unwrap();
+            let outputs = export_batch_item(&item, &dir, kind, BatchRenderOptions { naming: &Default::default(), format: "Png", quality: 95, embed_exif: false, fallback_timezone: Some("UTC"), corner: PipCorner::TopLeft }).unwrap();
             let expected = image_ops::render_photo(&primary, Some(&secondary), kind, edits, PipCorner::TopLeft, None).unwrap().to_rgb8();
             assert_eq!(image::open(out).unwrap().to_rgb8(), expected, "individual {kind}");
             assert_eq!(image::open(&outputs[0]).unwrap().to_rgb8(), expected, "batch/ZIP item {kind}");

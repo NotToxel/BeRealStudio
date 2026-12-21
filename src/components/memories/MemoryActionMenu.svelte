@@ -3,9 +3,9 @@
   import NavigationState from '$components/NavigationState.svelte';
   import { openOrientationEditor } from "$lib/photoEdits";
   import RotateCw from "lucide-svelte/icons/rotate-cw";
-  import { fade } from 'svelte/transition';
+  import { notifyMemory } from '$lib/memoryNotice';
   import type { ExplorerMemory } from '$lib/types';
-  import { memoryHeaderSettings, isMemoryVideo, isFirstBeRealOfDay, openExportModal, getFormattedExportFilename, formatMemoryCaptureTime } from '$lib/memoriesStore';
+  import { directSavePreferences, globalPerspective, memoryHeaderSettings, isMemoryVideo, isFirstBeRealOfDay, openExportModal, getFormattedExportFilename, formatMemoryCaptureTime } from '$lib/memoriesStore';
   import { revealInFolder } from '$lib/tauri';
   import MoreHorizontal from 'lucide-svelte/icons/ellipsis';
   import FolderOpen from 'lucide-svelte/icons/folder-open';
@@ -15,7 +15,6 @@
   import Film from 'lucide-svelte/icons/film';
   import Sparkles from 'lucide-svelte/icons/sparkles';
   import Copy from 'lucide-svelte/icons/copy';
-  import Check from 'lucide-svelte/icons/check';
   import ChevronRight from 'lucide-svelte/icons/chevron-right';
   import SlidersHorizontal from 'lucide-svelte/icons/sliders-horizontal';
   import Clock from 'lucide-svelte/icons/clock';
@@ -26,16 +25,15 @@
 
   import { canShareImage, imageFile, performWriteToClipboard, saveMemory, timestamps } from '$lib/memoryMenuActions';
   import type { ExportSinglePostOptions } from '$lib/types';
-  import { onDestroy, type Snippet } from 'svelte';
+  import { type Snippet } from 'svelte';
 
   export let memory: ExplorerMemory;
   export let children: Snippet | undefined = undefined;
-  export let context: { close: () => void; feedback: (label: string, text: string) => void } | undefined = undefined;
+  export let context: { close: () => void } | undefined = undefined;
 
   const { forExport } = viewerLayout();
   let isOpen = false;
   let isExporting = false;
-  let copiedInfo: { label: string; text: string } | null = null;
 
   let trigger: HTMLButtonElement;
 
@@ -94,6 +92,14 @@
     }
   }
 
+  export function copyShortcut(event: KeyboardEvent) {
+    if (event.defaultPrevented || event.altKey || event.shiftKey || event.isComposing ||
+        !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'c' ||
+        !memory.primaryPath || isMemoryVideo(memory) || window.getSelection()?.toString()) return;
+    event.preventDefault();
+    void sendImage('copy');
+  }
+
   async function sendImage(action: 'copy' | 'share') {
     closeMenu();
     if (!memory.primaryPath || isExporting) return;
@@ -107,11 +113,11 @@
         await navigator.clipboard.write([new ClipboardItem({
           'image/png': imageFile(memory, memory.primaryPath, forExport(memory.primaryPath)),
         })]);
-        showFeedback('Copied image');
+        notifyMemory({ kind: 'success', title: 'Copied image' });
       }
     } catch (err) {
       if (!(err instanceof DOMException && err.name === 'AbortError')) {
-        showFeedback(action === 'copy' ? 'Couldn’t copy image' : 'Couldn’t share image');
+        notifyMemory({ kind: 'error', title: action === 'copy' ? 'Couldn’t copy image' : 'Couldn’t share image' });
         console.error(err);
       }
     } finally {
@@ -126,7 +132,7 @@
     try {
       await saveMemory(memory, exportType, forExport(memory.primaryPath));
     } catch (err) {
-      showFeedback('Couldn’t export BeReal');
+      notifyMemory({ kind: 'error', title: 'Couldn’t save BeReal', text: String(err) });
       console.error(err);
     } finally {
       isExporting = false;
@@ -137,17 +143,9 @@
     closeMenu();
     if (!text) return;
     const success = await performWriteToClipboard(text);
-    if (success) showFeedback(`Copied ${label}`, text);
-    else showFeedback(`Couldn’t copy ${label}`);
-  }
-
-  let feedbackTimer: ReturnType<typeof setTimeout>;
-  onDestroy(() => clearTimeout(feedbackTimer));
-  function showFeedback(label: string, text = '') {
-    if (context) return context.feedback(label, text);
-    clearTimeout(feedbackTimer);
-    copiedInfo = { label, text };
-    feedbackTimer = setTimeout(() => copiedInfo = null, 2500);
+    notifyMemory(success
+      ? { kind: 'success', title: `Copied ${label}`, text }
+      : { kind: 'error', title: `Couldn’t copy ${label}` });
   }
 </script>
 
@@ -180,7 +178,7 @@
         <span>Export…</span>
       </button>
       {#if !isMemoryVideo(memory)}
-        <button type="button" class="menu-item" disabled={isExporting} on:click={() => sendImage('copy')}>
+        <button type="button" class="menu-item" aria-keyshortcuts="Control+c Meta+c" disabled={isExporting} on:click={() => sendImage('copy')}>
           <Copy size={16} />
           <span>Copy image</span>
         </button>
@@ -202,6 +200,11 @@
   {#if memory.primaryPath && (memory.secondaryPath || memory.btsPath)}
     <details class="quick-save">
       <summary class="menu-item"><ChevronRight size={16} />Quick save</summary>
+      {#if !isMemoryVideo(memory)}
+        <div class="direct-info">
+          JPEG {$directSavePreferences.quality}% · EXIF {$directSavePreferences.embedExif ? 'on' : 'off'} · GPS {$directSavePreferences.embedExif && $directSavePreferences.embedGps && memory.location ? 'on' : 'off'}
+        </div>
+      {/if}
       {#if memory.secondaryPath}
         <button type="button" class="menu-item" disabled={isExporting} on:click={() => handleExport('combined_sidebyside')}>
           <SlidersHorizontal size={14} />
@@ -356,7 +359,7 @@
       <button
         type="button"
         class="copy-grid-btn"
-        on:click={() => copyToClipboard(getFormattedExportFilename(memory, 'combined_pip', isMemoryVideo(memory) ? 'mp4' : 'jpg'), 'Filename')}
+        on:click={() => copyToClipboard(getFormattedExportFilename(memory, 'combined_pip', isMemoryVideo(memory) ? 'mp4' : 'jpg', !isMemoryVideo(memory) && (forExport(memory.primaryPath).swapped ?? $globalPerspective === 'secondary')), 'Filename')}
         title="Copy standard output filename"
       >
         <FileText size={12} />
@@ -389,30 +392,17 @@
     {#if isOpen}
       <div class="menu-popover" popover="manual" use:positionMenu role="dialog" aria-label="Memory actions" tabindex="-1"
         on:click|stopPropagation on:keydown|stopPropagation={(e) => {
+          copyShortcut(e);
           if (e.key === 'Escape') { e.preventDefault(); closeMenu(); trigger.focus({ preventScroll: true }); }
         }}>
         {@render actions()}
-      </div>
-    {/if}
-
-    <!-- Live Toast Indicator with Copy Preview -->
-    {#if copiedInfo}
-      <div class="toast-preview-card" transition:fade={{ duration: 150 }}>
-        <div class="toast-preview-header">
-          {#if copiedInfo.text}<Check size={13} />{/if}
-          <span class="toast-preview-title">{copiedInfo.label}</span>
-        </div>
-        {#if copiedInfo.text}
-        <div class="toast-preview-snippet" title={copiedInfo.text}>
-          <code>{copiedInfo.text.length > 36 ? copiedInfo.text.slice(0, 36) + '...' : copiedInfo.text}</code>
-        </div>
-        {/if}
       </div>
     {/if}
   </div>
 {/if}
 
 <style>
+  .direct-info { padding: 4px 12px 6px; font-size: 12px; color: var(--text-secondary); }
   .action-menu-wrap {
     position: relative;
     display: inline-block;
@@ -465,17 +455,6 @@
   .extra { color: var(--status-info); }
   .menu-divider { border-top: 1px solid var(--border-subtle); margin: 4px; }
 
-  @keyframes popoverIn {
-    from {
-      opacity: 0;
-      transform: translateY(-4px) scale(0.97);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0) scale(1);
-    }
-  }
-
   .menu-header, .inline-reveal-label {
     display: flex;
     gap: 6px;
@@ -526,44 +505,4 @@
     outline-offset: -2px;
   }
   .menu-item:disabled { opacity: .5; cursor: wait; }
-
-  .toast-preview-card {
-    position: absolute;
-    top: calc(100% + 8px);
-    right: 0;
-    z-index: 250;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    padding: 8px 12px;
-    background: rgba(12, 12, 18, 0.96);
-    backdrop-filter: blur(16px);
-    border: 1px solid rgba(16, 185, 129, 0.5);
-    border-radius: var(--radius-md);
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.85);
-    white-space: nowrap;
-    min-width: 170px;
-    max-width: 280px;
-    animation: popoverIn 0.15s cubic-bezier(0.16, 1, 0.3, 1);
-  }
-
-  .toast-preview-header {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: var(--type-support);
-    font-weight: 700;
-    color: #34d399;
-  }
-
-  .toast-preview-snippet {
-    font-size: var(--type-caption);
-    font-variant-numeric: tabular-nums;
-    color: #cbd5e1;
-    background: rgba(0, 0, 0, 0.45);
-    padding: 3px 6px;
-    border-radius: 4px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
 </style>

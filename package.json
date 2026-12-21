@@ -1,6 +1,6 @@
 {
   "name": "bereal-studio",
-  "version": "2.26.3",
+  "version": "2.27.0",
   "description": "Unified, local-first desktop application to restore, process, composite, and recap BeReal GDPR archives",
   "author": "NotToxel",
   "homepage": "https://github.com/NotToxel/BeRealStudio",
@@ -20,8 +20,11 @@
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
     "screenshots": "node scripts/capture_screenshots.js",
     "preflight": "node scripts/preflight.js",
-    "story:dev": "histoire dev",
-    "story:build": "histoire build",
+    "story:dev": "node scripts/generate-histoire.mjs && histoire dev --port 6006",
+    "story:build": "node scripts/generate-histoire.mjs && histoire build",
+    "story:sync": "node scripts/generate-histoire.mjs",
+    "story:check": "node scripts/generate-histoire.mjs --check",
+    "story:verify": "node scripts/verify-histoire.mjs",
     "tauri": "tauri"
   },
   "license": "GPL-3.0-or-later",
@@ -32,7 +35,8 @@
     "@tauri-apps/plugin-opener": "^2.5.4",
     "@tauri-apps/plugin-shell": "^2.3.5",
     "@tauri-apps/plugin-store": "^2.4.4",
-    "maplibre-gl": "^6.11.2"
+    "maplibre-gl": "^6.11.2",
+    "markdown-it": "^15.1.1"
   },
   "devDependencies": {
     "@histoire/plugin-svelte": "^1.0.0-beta.7",
@@ -41,16 +45,20 @@
     "@sveltejs/vite-plugin-svelte": "^5.0.0",
     "@tailwindcss/vite": "^4.3.3",
     "@tauri-apps/cli": "^2",
+    "@types/markdown-it": "^14.2.0",
+    "@vitest/browser-playwright": "5.1.1",
     "bits-ui": "^2.19.0",
     "clsx": "^2.1.1",
     "histoire": "^1.0.0-beta.7",
     "lucide-svelte": "^1.0.1",
+    "playwright": "^1.66.1",
     "puppeteer-core": "^25.8.0",
     "svelte": "^5.0.0",
     "svelte-check": "^4.0.0",
     "tailwind-merge": "^3.6.0",
     "tailwindcss": "^4.3.3",
     "typescript": "~5.6.2",
-    "vite": "^6.0.3"
+    "vite": "^6.0.3",
+    "vitest": "5.1.1"
   }
 }

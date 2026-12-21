@@ -313,7 +313,7 @@
     return [...byDate.entries()].flatMap(([date, posts]) => date.startsWith(month) ? posts : []);
   }
 
-  $: monthMemories = getMonthPosts($visualQuery ? $memoriesByDate : $rawMemoriesByDate, yearMonth);
+  $: monthMemories = getMonthPosts($rawMemoriesByDate, yearMonth);
   $: matchingMonthMemories = getMonthPosts($memoriesByDate, yearMonth);
   $: hasSeparateMatchingScope = isFiltering && matchingMonthMemories.length > 0 && matchingMonthMemories.length < monthMemories.length;
   $: if (!hasSeparateMatchingScope) isSelectionMenuOpen = false;
@@ -321,7 +321,7 @@
   $: allInScopeSelected = selectionScope.length > 0 && selectionScope.every(post => $selectedMemoryIds.has(post.id));
 
   $: defaultPreviewDate = [...$memoriesByDate.keys()].filter((date) => date.startsWith(yearMonth)).sort().at(-1);
-  $: previewDate = selectedDate?.startsWith(yearMonth) && ($visualQuery ? $memoriesByDate : $rawMemoriesByDate).has(selectedDate)
+  $: previewDate = selectedDate?.startsWith(yearMonth) && $rawMemoriesByDate.has(selectedDate)
     ? selectedDate
     : defaultPreviewDate;
   $: matchingNavigationDate = selectedDate?.startsWith(yearMonth) ? selectedDate : showDayPreview ? previewDate : undefined;
@@ -634,7 +634,7 @@
         <div class="calendar-selection" role="group" aria-label="Selection for {monthTitle}">
           <button type="button" class="calendar-select-action" disabled={selectionScope.length === 0}
             on:click={() => toggleMonthSelection(yearMonth, selectionScope)}>
-            {allInScopeSelected ? 'Deselect' : 'Select'} {hasSeparateMatchingScope || $visualQuery ? 'matches' : 'month'}
+            {allInScopeSelected ? 'Deselect' : 'Select'} {hasSeparateMatchingScope ? 'matches' : 'month'}
           </button>
           {#if hasSeparateMatchingScope}
             <DropdownMenu.Root bind:open={isSelectionMenuOpen}>
@@ -682,8 +682,8 @@
         {@const dayNum = i + 1}
         {@const dateStr = `${currentYear}-${String(currentMonthNum).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`}
         {@const dayPosts = $memoriesByDate.get(dateStr) || []}
-        {@const rawPosts = $visualQuery ? dayPosts : $rawMemoriesByDate.get(dateStr) || []}
-        {@const primaryPost = rawPosts.length ? mainPost($rawMemoriesByDate.get(dateStr) || []) : undefined}
+        {@const rawPosts = $rawMemoriesByDate.get(dateStr) || []}
+        {@const primaryPost = mainPost(rawPosts)}
         {@const hasRawPost = !!primaryPost}
         {@const openPost = dayPosts.find(p => p.id === primaryPost?.id) ?? dayPosts[0] ?? primaryPost}
         {@const hasMatchingPost = dayPosts.length > 0}
@@ -728,7 +728,12 @@
           }}
           on:blur={() => (lateTooltip = null)}
           on:click={(e) => hasRawPost && openPost && handleDayCardClick(openPost, targetPosts, dateStr, e)}
-          on:contextmenu={(e) => hasRawPost && primaryPost && openContextMenu(e, primaryPost)}
+          on:contextmenu={(e) => {
+            if (!openPost) return;
+            cardDate = null;
+            lateTooltip = null;
+            openContextMenu(e, openPost, { date: dateStr, memories: targetPosts });
+          }}
           on:keydown={(e) => hasRawPost && primaryPost && (e.key === 'Enter' || e.key === ' ') && handleDayCardClick(dayPosts.find(p => p.id === primaryPost.id) ?? dayPosts[0] ?? primaryPost, targetPosts, dateStr, e)}
           aria-current={showDayPreview && previewDate === dateStr ? 'date' : undefined}
           aria-label={hasRawPost && primaryPost ? `BeReal from ${primaryPost.dateFormatted}${isLate ? ', posted late' : ''}` : `Day ${dayNum}`}
@@ -902,19 +907,19 @@
               <button
                 type="button"
                 aria-pressed={memory.id === previewMemory.id}
-                title={formatMemoryCaptureTime(memory, $memoryHeaderSettings.showWeekdays)}
+                title={`BeReal ${index + 1} of ${previewPosts.length} · ${formatMemoryCaptureTime(memory, $memoryHeaderSettings.showWeekdays)}`}
                 aria-label={`Memory ${index + 1} of ${previewPosts.length}, ${memory.timeFormatted}`}
                 on:click={() => (selectedPreviewId = memory.id)}
               >
                 <span>{memory.timeFormatted}</span>
                 {#if (previewTimeCounts.get(memory.timeFormatted) ?? 0) > 1}
-                  <small aria-hidden="true">#{index + 1}</small>
+                  <small aria-hidden="true">{index + 1} of {previewPosts.length}</small>
                 {/if}
               </button>
             {/each}
           </div>
         {:else}
-          <p class="day-preview-time memory-tag" title={formatMemoryCaptureTime(previewMemory, $memoryHeaderSettings.showWeekdays)}><Clock size={13} aria-hidden="true" /> {previewMemory.timeFormatted}</p>
+          <time class="day-preview-time" datetime={previewMemory.takenAt} title={formatMemoryCaptureTime(previewMemory, $memoryHeaderSettings.showWeekdays)}>{previewMemory.timeFormatted}</time>
         {/if}
       </header>
       <div class="day-preview-action">
@@ -1057,20 +1062,14 @@
   .day-preview h2 { color: var(--text-main); font-size: 20px; font-weight: 700; }
   .day-preview p { color: var(--text-secondary); overflow-wrap: anywhere; }
   .day-preview-header { flex: none; }
-  .day-preview-time {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
-  }
-  .day-preview-time { margin-top: 4px; }
+  .day-preview-time,
+  .day-preview-picker { margin-top: 6px; }
   .day-preview-picker {
     display: grid;
     grid-template-columns: repeat(var(--preview-columns), minmax(0, 1fr));
     gap: 6px;
-    margin-top: 6px;
   }
+  .day-preview-time,
   .day-preview-picker button {
     display: flex;
     flex-direction: column;
@@ -1086,9 +1085,10 @@
     font-size: 12px;
     font-variant-numeric: tabular-nums;
     line-height: 1.15;
-    cursor: pointer;
   }
+  .day-preview-picker button { cursor: pointer; }
   .day-preview-picker button:hover { border-color: var(--border-focus); background: var(--bg-card-hover); }
+  .day-preview-time,
   .day-preview-picker button[aria-pressed="true"] { border-color: #5694af; color: #c6edff; background: #1c303d; }
   .day-preview-picker small { font-size: 10px; color: var(--text-secondary); }
   .day-preview-body {
@@ -2028,7 +2028,7 @@
     border-radius: 50%;
     background: #191b23;
     color: #121219;
-    opacity: 0.75;
+    opacity: 0;
     pointer-events: none;
   }
 

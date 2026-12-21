@@ -34,6 +34,7 @@ pub struct SearchMemory {
 #[derive(Clone, Serialize)]
 #[serde(tag = "stage", rename_all = "camelCase")]
 pub enum SearchProgress {
+    MetadataReady,
     Downloading {
         completed: u64,
         total: u64,
@@ -122,6 +123,10 @@ fn length(path: &Path) -> u64 {
     fs::metadata(path).map_or(0, |file| file.len())
 }
 
+fn base_models_present(dir: &Path) -> bool {
+    MODEL_FILES.iter().all(|file| length(&dir.join(file.name)) == file.bytes)
+}
+
 #[tauri::command]
 pub async fn photo_search_status(
     app: AppHandle,
@@ -144,12 +149,26 @@ pub async fn photo_search_status(
     Ok(SetupStatus {
         downloaded,
         total: files.map(|file| file.bytes).sum(),
-        base_ready: MODEL_FILES
-            .iter()
-            .all(|file| length(&dir.join(file.name)) == file.bytes),
+        base_ready: base_models_present(&dir),
         saved_index: length(&index) > 0,
         completed_index: index.with_extension("ready").is_file(),
     })
+}
+
+async fn install_until_cancelled(
+    dir: &Path,
+    progress: &Channel<SearchProgress>,
+    job: &IndexJob,
+    gpu: bool,
+) -> Result<()> {
+    tokio::select! {
+        result = install_models(dir, progress, job, gpu) => result,
+        _ = async {
+            while !job.canceled.load(Ordering::Relaxed) {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        } => Ok(()),
+    }
 }
 
 async fn install_models(
@@ -173,7 +192,8 @@ async fn install_models(
     }
     fs::create_dir_all(dir)?;
     let client = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(15))
+        .connect_timeout(Duration::from_secs(6))
+        .timeout(Duration::from_secs(1800))
         .read_timeout(Duration::from_secs(15))
         .build()?;
     let total = files.clone().map(|file| file.bytes).sum();
@@ -265,9 +285,6 @@ async fn install_models(
                 let _ = fs::remove_file(&part);
                 return Err(error);
             }
-            if destination.is_file() {
-                fs::remove_file(&destination)?;
-            }
             fs::rename(&part, destination)?;
             let _ = progress.send(SearchProgress::Downloading {
                 completed: completed + file.bytes,
@@ -313,13 +330,33 @@ pub async fn prepare_photo_search(
         *active = Some(job.clone());
     }
     let guard = RunningJob;
+    // Publish a usable SQL/FTS index before any optional model traffic.
+    let cache = cache_path(&dir, &archive_key);
+    let database = super::morphe::index(Path::new(&archive_key))
+        .map(|file| file.with_file_name("search.sqlite"))
+        .unwrap_or_else(|| cache.with_extension("sqlite"));
+    let (memories, database) = tauri::async_runtime::spawn_blocking(move || -> Result<_> {
+        hybrid::rebuild(&database, &memories)?;
+        Ok((memories, database))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+    let index = Arc::new(RwLock::new(ArchiveIndex {
+        database,
+        ..Default::default()
+    }));
+    *READY_INDEX.lock().map_err(|e| e.to_string())? = Some((job.id.clone(), index.clone()));
+    let _ = on_progress.send(SearchProgress::MetadataReady);
     let mut gpu = photo_search::gpu_supported()
         && (allow_gpu_download.unwrap_or(true) || dir.join(GPU_MODEL_FILE.name).is_file());
-    let mut installed = install_models(&dir, &on_progress, &job, gpu).await;
-    if gpu && installed.is_err() && !job.canceled.load(Ordering::Relaxed) {
+    let mut installed = install_until_cancelled(&dir, &on_progress, &job, gpu).await;
+    // CPU and GPU share the base files. Retrying those after a network
+    // failure would double the wait. Only fall back for the optional weights.
+    if gpu && installed.is_err() && !job.canceled.load(Ordering::Relaxed) && base_models_present(&dir) {
         log::warn!("GPU model setup failed; trying the CPU model");
         gpu = false;
-        installed = install_models(&dir, &on_progress, &job, false).await;
+        installed = install_until_cancelled(&dir, &on_progress, &job, false).await;
     }
     if job.canceled.load(Ordering::Relaxed) {
         return Ok(IndexSummary {
@@ -329,7 +366,9 @@ pub async fn prepare_photo_search(
             canceled: true,
         });
     }
-    installed.map_err(|e| format!("Model setup failed: {e:#}"))?;
+    installed.map_err(|e| if e.is::<reqwest::Error>() {
+        "Model download interrupted. Check your connection and retry to resume.".to_string()
+    } else { format!("Model setup failed: {e:#}") })?;
 
     // Warm the text encoder while vision indexing gets the first memories ready.
     let text_dir = dir.clone();
@@ -338,19 +377,9 @@ pub async fn prepare_photo_search(
             let _ = text.encoder(&text_dir);
         }
     });
-    let cache = cache_path(&dir, &archive_key);
-    let database = super::morphe::index(Path::new(&archive_key))
-        .map(|file| file.with_file_name("search.sqlite"))
-        .unwrap_or_else(|| cache.with_extension("sqlite"));
-    let index = Arc::new(RwLock::new(ArchiveIndex {
-        database: database.clone(),
-        ..Default::default()
-    }));
-    *READY_INDEX.lock().map_err(|e| e.to_string())? = Some((job.id.clone(), index.clone()));
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = guard;
         (|| -> Result<IndexSummary> {
-            hybrid::rebuild(&database, &memories)?;
             let mut summary = build_index(&dir, &cache, memories, &on_progress, &job, &index, gpu)?;
             if !summary.canceled {
                 let data = index
@@ -651,7 +680,10 @@ pub async fn search_photo_content(
                 _ => None,
             };
             let (candidates, exact) = hybrid::select(&database, &filters, &query)?;
-            if query.is_empty() || query.starts_with('@') || candidates.is_empty() {
+            let metadata_only = index.read()
+                .map_err(|_| anyhow::anyhow!("Photo index unavailable"))?
+                .views.is_empty();
+            if metadata_only || query.is_empty() || query.starts_with('@') || candidates.is_empty() {
                 if let Some(slot) = camera {
                     let data = index.read().map_err(|_| anyhow::anyhow!("Photo index unavailable"))?;
                     let present: std::collections::HashSet<_> = data.memories.iter()
@@ -895,10 +927,10 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(target_os = "windows")]
+    #[cfg(any(windows, target_os = "macos", all(target_os = "linux", feature = "linux-cuda")))]
     #[test]
-    #[ignore = "requires the pinned FP16 model and a Windows DirectML adapter"]
-    fn directml_ranks_the_same_fixture_as_cpu() -> Result<()> {
+    #[ignore = "requires the pinned FP16 model, test photos and a working accelerator"]
+    fn accelerator_ranks_the_same_fixture_as_cpu() -> Result<()> {
         let model_dir = PathBuf::from(std::env::var("BEREAL_CLIP_TEST_MODELS")?);
         GPU_MODEL_FILE.verify(&model_dir.join(GPU_MODEL_FILE.name))?;
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/orientation-test");

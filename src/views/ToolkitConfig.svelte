@@ -10,6 +10,8 @@
 </script>
 
 <script lang="ts">
+  import { exportNaming } from '$lib/exportDefaults';
+  import { getSystemTimezone, withSystemTimezone } from '$lib/timezones';
   import SocialAvatar from '../components/memories/SocialAvatar.svelte';
   import NavigationState from '$components/NavigationState.svelte';
   import { listenWithDeadline, withDeadline } from '$lib/jobCancellation';
@@ -364,7 +366,7 @@
     const parentDir = lastSlash !== -1 ? inputPath.slice(0, lastSlash) : '';
     const sep = inputPath.includes('\\') ? '\\' : '/';
     if (parentDir) {
-      return `${parentDir}${sep}BeReal_Photos`;
+      return `${parentDir}${sep}${get(exportNaming).folder}`;
     }
     return inputPath.endsWith('.zip')
       ? inputPath.replace(/\.zip$/i, '_processed')
@@ -408,10 +410,9 @@
   onMount(() => {
     listCommonTimezones()
       .then((tzs) => {
-        commonTimezones = tzs;
+        commonTimezones = withSystemTimezone(tzs);
         if (!$toolkitConfig.fallbackTimezone && tzs.length > 0) {
-          const london = tzs.find((t) => t.value === 'Europe/London');
-          $toolkitConfig.fallbackTimezone = london ? london.value : tzs[0].value;
+          $toolkitConfig.fallbackTimezone = getSystemTimezone();
         }
       })
       .catch((e) => console.error('Failed to load timezones:', e));
@@ -505,10 +506,10 @@
     const jobDateRange = dateRangeLabel;
     const { mediaFilter, convertFormat, quality, createCombined, combineMode, createReversed,
       createMotionPhotos, createLivePhotos, packageLivePhotos, embedExif, adjustTimezone,
-      fallbackTimezone, keepOriginalFilename, cleanupIntermediates } = config;
+      fallbackTimezone, cleanupIntermediates } = config;
     const settings = { mediaFilter, convertFormat, quality, createCombined, combineMode, createReversed,
       createMotionPhotos, createLivePhotos, packageLivePhotos, embedExif, adjustTimezone,
-      fallbackTimezone, keepOriginalFilename, cleanupIntermediates };
+      fallbackTimezone, cleanupIntermediates };
     activeFeature.set('toolkit');
 
     // Create unique Active Job for parallel execution
@@ -998,33 +999,33 @@
         <div class="options-grid">
           <div class="field-group format-field-group">
             <span class="label">Target format</span>
-            <div class="custom-format-selector">
+            <div class="custom-format-selector" role="group" aria-label="Target format">
               <button
                 type="button"
                 class="format-pill"
                 class:active={$toolkitConfig.convertFormat === 'Jpeg'}
+                aria-pressed={$toolkitConfig.convertFormat === 'Jpeg'}
                 on:click={() => ($toolkitConfig.convertFormat = 'Jpeg')}
               >
-                <span class="pill-name">JPEG</span>
-                <span class="pill-ext">.jpg</span>
+                JPEG
               </button>
               <button
                 type="button"
                 class="format-pill"
                 class:active={$toolkitConfig.convertFormat === 'WebP'}
+                aria-pressed={$toolkitConfig.convertFormat === 'WebP'}
                 on:click={() => ($toolkitConfig.convertFormat = 'WebP')}
               >
-                <span class="pill-name">WebP</span>
-                <span class="pill-ext">.webp</span>
+                WebP
               </button>
               <button
                 type="button"
                 class="format-pill"
                 class:active={$toolkitConfig.convertFormat === 'Png'}
+                aria-pressed={$toolkitConfig.convertFormat === 'Png'}
                 on:click={() => ($toolkitConfig.convertFormat = 'Png')}
               >
-                <span class="pill-name">PNG</span>
-                <span class="pill-ext">.png</span>
+                PNG
               </button>
             </div>
           </div>
@@ -1094,7 +1095,6 @@
               timezones={commonTimezones}
               variant="card"
               label="Fallback time zone without GPS"
-              description="Applied to memories lacking location coordinates to calculate authentic local capture time and Daylight Saving Time (e.g. BST vs GMT, EDT vs EST)."
             />
           </div>
         {/if}
@@ -1271,19 +1271,11 @@
     <section class="preview-column" bind:this={previewPanel} tabindex="-1" aria-label="Photo preview">
       <div class="card preview-sticky-card">
         <div class="preview-header">
-          <div>
-            <div class="title-group">
-              <span class="preview-dot"></span>
-              <span class="title-sm font-semibold">
-                {isCompositing ? 'Layout preview' : 'Metadata preview'}
-              </span>
-            </div>
-            {#if isCompositing}
-              <div class="bereal-preview-caption">
-                {$toolkitConfig.combineMode === 'PictureInPicture' ? 'Picture-in-Picture' : 'Side-by-Side Split'}
-                · {archiveSample ? 'First readable photo' : 'Layout example'}
-              </div>
-            {/if}
+          <div class="title-group">
+            <span class="preview-dot"></span>
+            <span class="title-sm font-semibold">
+              {isCompositing ? 'Layout preview' : 'Metadata preview'}
+            </span>
           </div>
           <span class="badge badge-yellow format-badge tabular-nums">
             {$toolkitConfig.convertFormat === 'Jpeg'
@@ -1292,6 +1284,12 @@
               ? 'PNG Lossless'
               : 'WebP Lossless'}
           </span>
+          {#if isCompositing}
+            <div class="bereal-preview-caption">
+              {$toolkitConfig.combineMode === 'PictureInPicture' ? 'Picture-in-Picture' : 'Side-by-Side Split'}
+              · {archiveSample ? 'First readable photo' : 'Layout example'}
+            </div>
+          {/if}
         </div>
 
         {#if isCompositing}
@@ -1459,7 +1457,7 @@
                   combined/
                 {/if}
               {:else}
-                singles/ (primary/ &amp; secondary/)
+                singles/
               {/if}
             </code>
           </div>
@@ -1648,20 +1646,6 @@
     color: #ffe600;
     border-color: rgba(255, 230, 0, 0.35);
     box-shadow: 0 0 10px rgba(255, 230, 0, 0.12);
-  }
-
-  .pill-name {
-    font-size: var(--type-support);
-  }
-
-  .pill-ext {
-    font-size: var(--type-caption);
-    font-variant-numeric: tabular-nums;
-    color: var(--text-muted);
-  }
-
-  .format-pill.active .pill-ext {
-    color: rgba(255, 230, 0, 0.7);
   }
 
   /* ── Live Format Footprint Preview Callout in Section 2 ── */
@@ -2116,11 +2100,14 @@
   }
 
   .preview-header {
-    display: flex;
-    justify-content: space-between;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 104px;
     align-items: center;
-    gap: 12px;
-    flex-wrap: wrap;
+    column-gap: 8px;
+  }
+
+  .preview-header .bereal-preview-caption {
+    grid-column: 1 / -1;
   }
 
   .preview-dot {
@@ -2135,13 +2122,12 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    white-space: nowrap;
     min-width: 0;
   }
 
   .format-badge {
     white-space: nowrap;
-    flex-shrink: 0;
+    justify-content: center;
   }
 
   /* ── Perspective Segmented Selector ── */

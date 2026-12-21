@@ -12,10 +12,10 @@
 
   const states = {
     success: { label: 'Completed', icon: Check },
-    warning: { label: 'Finished with issues', icon: TriangleAlert },
+    warning: { label: 'Finished with Issues', icon: TriangleAlert },
     error: { label: 'Failed', icon: CircleX },
     cancelled: { label: 'Cancelled', icon: Minus },
-    running: { label: 'In progress', icon: Clock },
+    running: { label: 'In Progress', icon: Clock },
   };
   let state = $derived(states[status]);
 </script>

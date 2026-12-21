@@ -15,6 +15,7 @@
 </script>
 
 <script lang="ts">
+  import { refreshRecapPath } from '$lib/exportDefaults';
   import { fade, slide } from 'svelte/transition';
   import { prefersReducedMotion } from 'svelte/motion';
   import { listenWithDeadline, withDeadline } from '$lib/jobCancellation';
@@ -408,15 +409,21 @@
     }
   });
 
+  let geoError = '';
+  const geoLifetime = new AbortController();
+  onDestroy(() => geoLifetime.abort());
   async function handleDownloadGeoDb() {
+    geoError = '';
+    downloadGeoDbProgress.set(null);
     isDownloadingGeoDb.set(true);
     let unlisten: (() => void) | undefined;
     try {
       unlisten = await listenWithDeadline(onDownloadProgress(p => downloadGeoDbProgress.set(p)));
-      await downloadOfflineGeoDb();
+      await downloadOfflineGeoDb(geoLifetime.signal);
       offlineGeoDbStatus.set(await checkOfflineGeoDb());
     } catch (error) {
-      activeError.set({ title: 'Offline Database Setup Failed', message: 'Try the download again.', details: String(error) });
+      if (geoLifetime.signal.aborted) return;
+      geoError = 'Download interrupted. Offline locations are still available. Check your connection and retry.';
     } finally {
       unlisten?.();
       isDownloadingGeoDb.set(false);
@@ -505,6 +512,7 @@
       return;
     }
 
+    $recapperConfig.outputPath = refreshRecapPath($recapperConfig.outputPath);
     const checkedConfig = JSON.stringify([$recapperConfig, selectedRecapPhotos]);
     checkingDestination = true;
     try {
@@ -548,7 +556,7 @@
     // Create Active Job
     const job = createActiveJob({
       type: 'recapper',
-      title: 'Recap video Generation',
+      title: 'Recap Video Generation',
       inputPath: photos ? `${photos.length} selected photos` : config.inputFolder,
       outputPath: finalOutputPath,
       dateRange: jobDateRange,
@@ -595,7 +603,7 @@
         recapperResult.set(res);
         recordActivity({
           type: 'recapper',
-          title: 'Recap video Generation',
+          title: 'Recap Video Generation',
           outputPath: res.outputPath,
           inputPath: job.inputPath,
           durationSecs: res.durationSecs,
@@ -658,7 +666,7 @@
         }
         activeError.set({
           title: 'Recapper Error',
-          message: 'An error occurred during recap video generation.',
+          message: 'An error occurred during Recap Video Generation.',
           details: String(e),
         });
       })
@@ -681,7 +689,7 @@
 
 <div class="config-view">
   <EditorHeader
-    title="Recap video"
+    title="Recap Video"
     description="Set your music, style the overlays, and tune how quickly your memories play."
     background="#292333"
     onPreview={() => {
@@ -938,7 +946,7 @@
         {/if}
 
         <FilePicker
-          id="recapper-output-path"
+          id="recapper-output-path" saveAs
           label="Output video destination (.mp4)"
           placeholder="Choose destination path for the rendered MP4..."
           isDirectory={false}
@@ -949,6 +957,7 @@
           isMissing={missingOutputPath}
           bind:value={$recapperConfig.outputPath}
         />
+        <p class="text-secondary text-sm">The suggested name updates with the local time when you start rendering. Enter a custom name to keep it fixed.</p>
       </section>
 
       <!-- 2. Date Range & Timeline Filter -->
@@ -1229,6 +1238,7 @@
               </div>
 
               {#if $recapperConfig.geocodingMode === 'Offline'}
+                {#if geoError}<p class="text-sm text-secondary" role="status">{geoError}</p>{/if}
                 <!-- Status & Download Card for Ultra Detailed Database -->
                 {#if $isDownloadingGeoDb}
                   <div class="geo-download-card card">

@@ -517,7 +517,7 @@ fn run_recapper(
 
         // 2. Resolve locations instantly (sub-millisecond RAM lookups)
         let mut lookup_failures = 0;
-        let mut consecutive_failures = 0;
+        let mut mode = config.geocoding_mode;
         let mut last_progress = Instant::now();
         for (current, (i, _)) in frame_jobs.iter().enumerate() {
             anyhow::ensure!(!emitter.is_aborted(), "Recap video generation cancelled by user.");
@@ -528,22 +528,18 @@ fn run_recapper(
                 .map(|location| (location.latitude, location.longitude))
                 .or_else(|| gps_map.get(image.metadata_path()).copied());
             if let Some((lat, lon)) = coordinates {
-                let result = geocoder::try_resolve_location(lat, lon, &config.location_rules, &config.geocoding_mode,
-                    None, || emitter.is_aborted());
+                let resolve = |mode| geocoder::try_resolve_location(
+                    lat, lon, &config.location_rules, &mode, Some(&emitter.app), || emitter.is_aborted());
+                let mut result = resolve(mode);
                 anyhow::ensure!(!emitter.is_aborted(), "Recap video generation cancelled by user.");
+                if result.is_err() && mode == GeocodingMode::Online {
+                    emitter.warn("Online locations unavailable. Using offline place names.".to_string());
+                    mode = GeocodingMode::Offline;
+                    result = resolve(mode);
+                }
                 match result {
-                    Ok(location) => {
-                        consecutive_failures = 0;
-                        location_strings[i] = location;
-                    }
-                    Err(error) => {
-                        lookup_failures += 1;
-                        consecutive_failures += 1;
-                        if consecutive_failures >= 3 {
-                            emitter.warn(format!("Location lookup unavailable: {error}. Continuing without remaining labels."));
-                            break;
-                        }
-                    }
+                    Ok(location) => location_strings[i] = location,
+                    Err(_) => lookup_failures += 1,
                 }
             }
 
@@ -562,11 +558,7 @@ fn run_recapper(
             }
         }
         if lookup_failures > 0 {
-            location_warning = Some(if consecutive_failures >= 3 {
-                "Location lookup stopped after repeated errors. The remaining photos have no location labels.".to_string()
-            } else {
-                format!("Could not resolve {lookup_failures} location labels.")
-            });
+            location_warning = Some(format!("Could not resolve {lookup_failures} location labels."));
         } else if location_count == 0 {
             location_warning = Some("No GPS coordinates were available for location labels.".into());
         }

@@ -1,8 +1,9 @@
 <script lang="ts">
+  import { getSystemTimezone, withSystemTimezone } from '$lib/timezones';
   import BrowserLink from '$components/BrowserLink.svelte';
   import MessageSquare from 'lucide-svelte/icons/message-square';
   import { listenWithDeadline } from "$lib/jobCancellation";
-  import { onMount } from 'svelte';
+  import { onMount, onDestroy } from 'svelte';
   import { readTextFile, writeTextFile } from '@tauri-apps/plugin-fs';
   import Modal from '$components/Modal.svelte';
   import { experimentalMorpheImport, setting, resetImages } from '$lib/morphe';
@@ -73,8 +74,12 @@
 
   let timezones: TimezoneOption[] = [];
   import {
-    memoryHeaderSettings,
+    memoryHeaderSettings, defaultMemoryHeaderSettings, DEFAULT_AUDIO_SETTINGS,
     memoryExportFolders,
+    photoExportPreferences, defaultPhotoPreferences,
+    videoExportPreferences, defaultVideoPreferences,
+    btsExportPreferences, defaultBtsPreferences,
+    directSavePreferences, directSaveDefaults,
     globalAudioSettings,
     showMemoryDebugBadges,
     replaceLocationPlaceholders,
@@ -83,6 +88,22 @@
     formatMemoryTimeTag,
   } from '$lib/memoriesStore';
   import type { ExplorerMemory } from '$lib/types';
+
+  import Slider from '$components/Slider.svelte';
+  import { exportNaming, defaultNaming, mediaStem } from '$lib/exportDefaults';
+  let resetExports = false;
+  let resetAppearance = false;
+  let resetPlayback = false;
+  function restoreExports() {
+    photoExportPreferences.set({ ...defaultPhotoPreferences });
+    videoExportPreferences.set({ ...defaultVideoPreferences });
+    btsExportPreferences.set({ ...defaultBtsPreferences });
+    directSavePreferences.set({ ...directSaveDefaults });
+    memoryExportFolders.set({ individual: '', group: '' });
+    exportNaming.set({ ...defaultNaming });
+    resetExports = false;
+    showToast('Export defaults restored.');
+  }
 
   const memoryExportDestinations = [
     { key: 'individual', label: 'Individual exports' },
@@ -197,10 +218,9 @@
   onMount(() => {
     listCommonTimezones()
       .then((tzs) => {
-        timezones = tzs;
+        timezones = withSystemTimezone(tzs);
         if (!$toolkitConfig.fallbackTimezone && tzs.length > 0) {
-          const london = tzs.find((t) => t.value === 'Europe/London');
-          $toolkitConfig.fallbackTimezone = london ? london.value : tzs[0].value;
+          $toolkitConfig.fallbackTimezone = getSystemTimezone();
         }
       })
       .catch((e) => console.warn('Failed to list timezones:', e));
@@ -218,15 +238,19 @@
     ]);
   });
 
+  const geoLifetime = new AbortController();
+  onDestroy(() => geoLifetime.abort());
   async function handleDownloadGeoDb() {
+    downloadGeoDbProgress.set(null);
     isDownloadingGeoDb.set(true);
     let unlisten: (() => void) | undefined;
     try {
       unlisten = await listenWithDeadline(onDownloadProgress(p => downloadGeoDbProgress.set(p)));
-      await downloadOfflineGeoDb();
+      await downloadOfflineGeoDb(geoLifetime.signal);
       offlineGeoDbStatus.set(await checkOfflineGeoDb());
       showToast("Offline geocoding database installed successfully.");
     } catch (error) {
+      if (geoLifetime.signal.aborted) return;
       showToast("Could not set up the offline database. Try again. " + String(error), false);
     } finally {
       unlisten?.();
@@ -254,7 +278,7 @@
 
   async function handleExportSettings() {
     try {
-      const filename = 'bereal_studio_settings.json';
+      const filename = 'BeReal_Studio_Settings.json';
       const contents = JSON.stringify({
         version: APP_VERSION,
         exportedAt: new Date().toISOString(),
@@ -387,7 +411,7 @@
   const settingSections = [
     { id: 'memories', label: 'Memories', icon: Eye },
     { id: 'playback', label: 'Playback', icon: VolumeIcon },
-    { id: 'exports', label: 'Export folders', icon: Download },
+    { id: 'exports', label: 'Export defaults', icon: Download },
     { id: 'system', label: 'System & encoders', icon: Sliders },
     { id: 'location', label: 'Offline location data', icon: Globe },
     { id: 'maintenance', label: 'Backups & privacy', icon: ShieldCheck },
@@ -448,6 +472,7 @@
           <Eye size={18} class="text-sky-400" />
           <h2 class="title-sm">Memories</h2>
         </div>
+        <button class="btn btn-secondary btn-sm" on:click={() => resetAppearance = true}>Reset appearance…</button>
       </div>
 
       <p class="text-secondary text-desc">
@@ -700,6 +725,60 @@
       </div>
     </div>
 
+    {#if activeSection === 'exports'}
+      <div class="card section-card">
+        <div class="head-title"><Sliders size={18} /><h2 class="title-sm">Memories exports</h2></div>
+        <p class="text-secondary text-desc">Individual and batch exports start with these values. In the individual dialog, enabling one-click downloads also saves your choices here.</p>
+        <div class="settings-grid-2col">
+          <div class="setting-item-box">
+            <h3 class="title-sm">Individual &amp; batch</h3>
+            <Slider label="JPEG quality" min={50} unit="%" accentColor="cyan" bind:value={$photoExportPreferences.quality} />
+            <Toggle label="Embed EXIF metadata" accentColor="cyan" bind:checked={$photoExportPreferences.embedExif} />
+            <Toggle label="Include GPS coordinates" accentColor="cyan" bind:checked={$photoExportPreferences.embedGps} />
+          </div>
+          <div class="setting-item-box">
+            <h3 class="title-sm">Direct saves</h3>
+            <p class="text-secondary text-desc">Applies to JPEG saves from the memory action menu, including main and selfie cameras.</p>
+            <Slider label="Direct save JPEG quality" min={50} unit="%" accentColor="cyan" bind:value={$directSavePreferences.quality} />
+            <Toggle label="Embed EXIF metadata" description="Include capture time and caption when available" accentColor="cyan" bind:checked={$directSavePreferences.embedExif} />
+            <Toggle label="Include GPS coordinates" description="Add location to the JPEG metadata when available" accentColor="cyan" disabled={!$directSavePreferences.embedExif} bind:checked={$directSavePreferences.embedGps} />
+          </div>
+        </div>
+        <p class="text-secondary text-desc">These controls govern metadata Studio adds to images. Original video clips can retain existing metadata. Apple Live Photos require pairing metadata.</p>
+        <div class="setting-item-box">
+          <h3 class="title-sm">Photos archive processing</h3>
+          <p class="text-secondary text-desc">Changes here also update the Photos screen. Studio remembers this quality separately.</p>
+          <Slider label="Photos JPEG quality" min={50} unit="%" accentColor="cyan" bind:value={$toolkitConfig.quality} />
+        </div>
+      </div>
+      <div class="card section-card">
+        <h2 class="title-sm">Photo and video names</h2>
+        <p class="text-secondary text-desc">Applies to Memories and Photos. Motion Photos and Apple Live Photos use the camera layout name. Paired JPEG and MOV files share a name.</p>
+        <div class="settings-grid-2col">
+          <div class="setting-item-box">
+            <Toggle label="Start names with BeReal_" accentColor="cyan" bind:checked={$exportNaming.branded} />
+            <Toggle label="Compact timestamp" description="Remove hyphens from the capture date and time" accentColor="cyan" bind:checked={$exportNaming.compact} />
+            <Toggle label="Use main and selfie" description="Replace primary and secondary in camera names" accentColor="cyan" bind:checked={$exportNaming.cameraLabels} />
+          </div>
+          <div class="setting-item-box">
+            <h3 class="title-sm">Example filenames</h3>
+            {#each ['primary_only', 'secondary_only', 'combined_pip', 'combined_sidebyside', 'bts_only'] as kind}
+              <code class="export-example">{mediaStem('2024-07-14T18-32-05', kind, false, $exportNaming)}.{kind === 'bts_only' ? 'mp4' : 'jpg'}</code>
+            {/each}
+          </div>
+        </div>
+        <label class="title-sm" for="photos-folder-name">Suggested Photos folder name</label>
+        <input id="photos-folder-name" class="input" maxlength="80" value={$exportNaming.folder}
+          on:change={(event) => {
+            const name = event.currentTarget.value.trim();
+            if (/^[\p{L}\p{N}_ -]+$/u.test(name) && !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(name)) $exportNaming.folder = name;
+            else { event.currentTarget.value = $exportNaming.folder; showToast('Use a valid folder name with letters, numbers, spaces, underscores or hyphens.', false); }
+          }} />
+        <p class="text-secondary text-desc">Used when Photos suggests a new destination beside the archive. Existing paths stay unchanged.</p>
+        <div class="btn-actions-row"><button class="btn btn-secondary btn-sm" on:click={() => resetExports = true}>Reset export defaults…</button></div>
+      </div>
+    {/if}
+
     <!-- Playback -->
     <div class="card section-card" hidden={activeSection !== 'playback'}>
       <div class="head-title">
@@ -841,6 +920,7 @@
           </div>
         </div>
       </div>
+      <div class="btn-actions-row"><button class="btn btn-secondary btn-sm" on:click={() => resetPlayback = true}>Reset playback…</button></div>
     </div>
 
     <!-- System diagnostics -->
@@ -1098,7 +1178,6 @@
           bind:value={$toolkitConfig.fallbackTimezone}
           {timezones}
           label="Default time zone without GPS"
-          description="Accurately attributes local capture time & Daylight Saving Time (e.g. BST vs GMT, EDT vs EST) for memories without embedded GPS metadata."
           variant="card"
         />
       </div>
@@ -1208,6 +1287,27 @@
 
   </div>
 
+  <Modal bind:open={resetAppearance} title="Reset Memories appearance?" maxWidth="440px">
+    <p class="text-secondary text-desc">Restore header, feed and calendar display options, including custom text.</p>
+    <div class="btn-actions-row">
+      <button class="btn btn-secondary btn-sm" on:click={() => resetAppearance = false}>Cancel</button>
+      <button class="btn btn-danger btn-sm" on:click={() => { $memoryHeaderSettings = { ...defaultMemoryHeaderSettings }; resetAppearance = false; }}>Reset appearance</button>
+    </div>
+  </Modal>
+  <Modal bind:open={resetPlayback} title="Reset playback?" maxWidth="440px">
+    <p class="text-secondary text-desc">Restore hover autoplay, muted playback and 80% volume.</p>
+    <div class="btn-actions-row">
+      <button class="btn btn-secondary btn-sm" on:click={() => resetPlayback = false}>Cancel</button>
+      <button class="btn btn-danger btn-sm" on:click={() => { $globalAudioSettings = { ...DEFAULT_AUDIO_SETTINGS }; resetPlayback = false; }}>Reset playback</button>
+    </div>
+  </Modal>
+  <Modal bind:open={resetExports} title="Reset export defaults?" maxWidth="440px">
+    <p class="text-secondary text-desc">Clear Memories export folders and one-click choices, and restore direct saves, naming and Memories quality defaults. Photos processing settings and previously saved files stay unchanged.</p>
+    <div class="btn-actions-row">
+      <button class="btn btn-secondary btn-sm" on:click={() => resetExports = false}>Cancel</button>
+      <button class="btn btn-danger btn-sm" on:click={restoreExports}>Reset export defaults</button>
+    </div>
+  </Modal>
   <Modal bind:open={showResetModal} title="Reset photo, recap and experimental settings?" maxWidth="440px">
     <svelte:fragment slot="title">
       <div class="modal-head">
@@ -1233,6 +1333,7 @@
 </div>
 
 <style>
+  .export-example { display: block; color: var(--text-secondary); font-size: 12px; overflow-wrap: anywhere; }
   .export-folder-setting { min-width: 0; }
   .export-folder-path { overflow-wrap: anywhere; }
   .settings-view {

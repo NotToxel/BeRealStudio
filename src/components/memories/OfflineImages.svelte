@@ -42,7 +42,19 @@
     clearInterval(clock);
     clock = undefined;
   }
-  onDestroy(() => clearInterval(clock));
+  let panelWasOpen = false;
+  let background = false;
+  $: if ($imagePanel) {
+    panelWasOpen = true;
+    background = false;
+  } else if (panelWasOpen) {
+    panelWasOpen = false;
+    if (!background && $downloads.running) cancelDownloads();
+  }
+  onDestroy(() => {
+    clearInterval(clock);
+    if (panelWasOpen && !background && $downloads.running) cancelDownloads();
+  });
   $: lib = $explorerData?.enhanced;
   $: tasks = buildTasks(lib?.events || [], $explorerData?.userName || $libraryOwner);
   function buildTasks(events: import('$lib/morphe').Library['events'], me: string) {
@@ -227,7 +239,7 @@
           <button class="btn btn-secondary" on:click={() => downloads.update((s) => ({ ...s, paused: !s.paused }))}
             >{d.paused ? 'Resume' : 'Pause'}</button
           >
-          <button class="btn btn-primary" on:click={() => imagePanel.set(false)}>Run in background</button>
+          <button class="btn btn-primary" on:click={() => { background = true; imagePanel.set(false); }}>Run in background</button>
         {:else}
           {#if lib}<button on:click={() => imageSummary.set(false)}>Manage images</button>{/if}
           {#if retry.length}<button class="btn btn-secondary" on:click={() => startImages(retry, true, true)}

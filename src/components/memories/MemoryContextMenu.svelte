@@ -1,6 +1,8 @@
 <script lang="ts">
   import MemoryActionMenu from './MemoryActionMenu.svelte';
-  import { onDestroy } from 'svelte';
+  import { memoryNotice, notifyMemory } from '$lib/memoryNotice';
+  import { revealInFolder } from '$lib/tauri';
+  import Loader from 'lucide-svelte/icons/loader-circle';
   import {
     contextMenuState,
     closeContextMenu,
@@ -8,6 +10,9 @@
     selectedMemoryIds,
     selectedCount,
     toggleMemorySelection,
+    toggleDateSelection,
+    toggleMemoryGroup,
+    lastSelectedMemoryId,
     clearSelection,
     openBatchExport,
     openBatchTimezone,
@@ -20,17 +25,20 @@
   import Globe from 'lucide-svelte/icons/globe';
   import X from 'lucide-svelte/icons/circle-x';
 
-  let copyToast: { title: string; text?: string } | null = null;
-  let copyToastTimer: ReturnType<typeof setTimeout>;
   let viewportWidth = 0;
   let viewportHeight = 0;
+  let actions: MemoryActionMenu;
   let menuWidth = 0;
   let menuHeight = 0;
   const edgeGap = 8;
 
   $: menuState = $contextMenuState;
   $: memory = menuState.memory;
-  $: isSelected = memory ? $selectedMemoryIds.has(memory.id) : false;
+  $: place = menuState.place;
+  $: placeSelected = place?.memories.every(item => $selectedMemoryIds.has(item.id));
+  $: day = menuState.day;
+  $: isSelected = day ? day.memories.every(item => $selectedMemoryIds.has(item.id))
+    : memory ? $selectedMemoryIds.has(memory.id) : false;
   $: left = Math.max(edgeGap, Math.min(menuState.x, viewportWidth - menuWidth - edgeGap));
   $: top = menuState.y + menuHeight <= viewportHeight - edgeGap
     ? Math.max(edgeGap, menuState.y)
@@ -42,6 +50,7 @@
   }
 
   function navigateMenu(event: KeyboardEvent & { currentTarget: HTMLElement }) {
+    actions?.copyShortcut(event);
     if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
     const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('button:enabled, summary'))
       .filter(item => item.getClientRects().length);
@@ -52,11 +61,23 @@
     const next = event.key === 'Home' ? 0 : event.key === 'End' ? controls.length - 1
       : event.key === 'ArrowDown' ? (index + 1) % controls.length
       : index <= 0 ? controls.length - 1 : index - 1;
-    controls[next].focus();
+    const control = controls[next];
+    control.focus({ preventScroll: true });
+    // WebKit may focus an offscreen button without scrolling the menu.
+    const menu = event.currentTarget;
+    const bounds = menu.getBoundingClientRect();
+    const item = control.getBoundingClientRect();
+    if (item.bottom > bounds.bottom - edgeGap) menu.scrollTop += item.bottom - bounds.bottom + edgeGap;
+    else if (item.top < bounds.top + edgeGap) menu.scrollTop += item.top - bounds.top - edgeGap;
   }
 
   function handleToggleSelection() {
-    if (memory) {
+    if (place) {
+      toggleMemoryGroup(place.memories);
+      lastSelectedMemoryId.set(place.memories[0].id);
+    } else if (day) {
+      toggleDateSelection(day.date, day.memories);
+    } else if (memory) {
       toggleMemorySelection(memory.id);
     }
     closeContextMenu();
@@ -84,12 +105,19 @@
     }
   }
 
-  onDestroy(() => clearTimeout(copyToastTimer));
+  async function reveal(path: string) {
+    try {
+      await revealInFolder(path);
+    } catch {
+      notifyMemory({ kind: 'error', title: 'Couldn’t show file in folder', text: path });
+    }
+  }
 
-  function feedback(title: string, text: string) {
-    clearTimeout(copyToastTimer);
-    copyToast = { title, text };
-    copyToastTimer = setTimeout(() => copyToast = null, 3500);
+  function showNotice(node: HTMLElement) {
+    // Keep the notice interactive when a native detail dialog is open.
+    document.querySelector('dialog:modal')?.append(node);
+    node.showPopover();
+    return { destroy: () => node.remove() };
   }
 </script>
 
@@ -100,7 +128,7 @@
   on:keydown={(e) => e.key === 'Escape' && closeContextMenu()}
 />
 
-{#if menuState.isOpen && memory}
+{#if menuState.isOpen && (memory || place)}
   <!-- Floating Context Menu Overlay -->
   <div
     class="custom-context-menu"
@@ -111,22 +139,30 @@
     style:top="{Math.min(top, Math.max(edgeGap, viewportHeight - menuHeight - edgeGap))}px"
     style:visibility={menuWidth && menuHeight ? 'visible' : 'hidden'}
     role="menu"
-    aria-label="Memory actions"
+    aria-label={place ? "Place actions" : "Memory actions"}
     tabindex="-1"
     on:click|stopPropagation
     on:keydown={navigateMenu}
   >
-    <MemoryActionMenu {memory} context={{ close: closeContextMenu, feedback }}>
-      <!-- Selection Action -->
+    {#if place}
+      <div class="menu-section-label place-label">{place.name}</div>
       <button type="button" class="menu-item" on:click={handleToggleSelection}>
-        {#if isSelected}
-          <SquareCheck size={16} class="menu-item-icon text-amber-400" />
-          <span>Deselect photo</span>
-        {:else}
-          <Square size={16} class="menu-item-icon text-muted" />
-          <span>Select photo</span>
-        {/if}
+        {#if placeSelected}<SquareCheck size={16} />{:else}<Square size={16} />{/if}
+        <span>{placeSelected ? 'Deselect' : 'Select'} all {place.memories.length} {place.memories.length === 1 ? 'photo' : 'photos'}</span>
       </button>
+    {:else if memory}
+    <MemoryActionMenu bind:this={actions} {memory} context={{ close: closeContextMenu }}>
+      <!-- Selection Action -->
+      {#if !day || day.memories.length}
+        <button type="button" class="menu-item" on:click={handleToggleSelection}>
+          {#if isSelected}
+            <SquareCheck size={16} class="menu-item-icon text-amber-400" />
+          {:else}
+            <Square size={16} class="menu-item-icon text-muted" />
+          {/if}
+          <span>{isSelected ? 'Deselect' : 'Select'} {day && day.memories.length > 1 ? `all ${day.memories.length} photos on this day` : 'photo'}</span>
+        </button>
+      {/if}
 
       {#if $selectedCount > 1}
         <div class="menu-divider"></div>
@@ -154,70 +190,61 @@
       </button>
       <div class="menu-divider"></div>
     </MemoryActionMenu>
+    {/if}
   </div>
 {/if}
 
-<div class="copy-toast-region" class:align-left={left + menuWidth / 2 > viewportWidth / 2} role="status">
-  {#if copyToast}
-    <div class="copy-toast">
-      <div class="copy-toast-title">
-        {#if copyToast.text}
-          <Check size={14} class="text-emerald-400" />
+{#if $memoryNotice}
+  {@const notice = $memoryNotice}
+  <div class="notice" popover="manual" use:showNotice>
+    <div role={notice.kind === 'error' ? 'alert' : 'status'}>
+      <strong>
+        {#if notice.kind === 'error'}
+          <X size={17} color="var(--status-error)" />
+        {:else if notice.kind === 'pending'}
+          <Loader size={17} class="animate-spin" />
         {:else}
-          <X size={14} class="text-red-400" />
+          <Check size={17} color="var(--status-success)" />
         {/if}
-        {copyToast.title}
-      </div>
-      {#if copyToast.text}
-        <div class="copy-toast-value">{copyToast.text}</div>
-      {/if}
+        {notice.title}
+      </strong>
+      {#if notice.text}<span title={notice.path ?? notice.text}>{notice.text}</span>{/if}
     </div>
-  {/if}
-</div>
+    {#if notice.path}
+      {@const path = notice.path}
+      <button type="button" class="btn btn-secondary btn-sm" on:click={() => reveal(path)}>Show in folder</button>
+    {/if}
+  </div>
+{/if}
 
 <style>
-  .copy-toast-region {
+  .notice {
     position: fixed;
-    right: 16px;
-    bottom: 16px;
-    z-index: 1001;
-    pointer-events: none;
-    max-width: min(320px, calc(100vw - 32px));
-  }
-
-  .copy-toast-region.align-left {
-    right: auto;
-    left: 16px;
-  }
-
-  .copy-toast {
-    padding: 10px 14px;
-    background: #14141d;
+    inset: auto 16px 16px auto;
+    margin: 0;
+    max-width: min(340px, calc(100vw - 32px));
+    padding: 12px 16px;
+    background: var(--bg-card-subtle);
     border: 1px solid var(--border-medium);
     border-radius: var(--radius-md);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
-    color: #f1f5f9;
-    font-size: var(--type-control);
+    box-shadow: 0 8px 24px #0008;
+    color: var(--text-main);
+    font: var(--type-control) var(--font-ui);
+    pointer-events: none;
   }
-
-  .copy-toast-title {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-weight: 600;
-  }
-
-  .copy-toast-value {
+  .notice strong { display: flex; align-items: center; gap: 7px; font-weight: 600; }
+  .notice span {
     display: -webkit-box;
     -webkit-box-orient: vertical;
-    -webkit-line-clamp: 4;
-    line-clamp: 4;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
     overflow: hidden;
     overflow-wrap: anywhere;
-    white-space: pre-wrap;
     margin-top: 4px;
-    color: #cbd5e1;
+    color: var(--text-secondary);
+    font-size: var(--type-support);
   }
+  .notice button { pointer-events: auto; margin-top: 8px; }
 
   .custom-context-menu {
     position: fixed;
@@ -229,6 +256,7 @@
     overflow: auto;
     overscroll-behavior: contain;
     background: var(--bg-card-subtle);
+    -webkit-backdrop-filter: blur(24px);
     backdrop-filter: blur(24px);
     border: 1px solid var(--border-medium);
     border-radius: var(--radius-lg);
@@ -263,6 +291,8 @@
     letter-spacing: 0.08em;
     padding: 4px 8px 2px 8px;
   }
+
+  .place-label { overflow-wrap: anywhere; color: var(--text-main); letter-spacing: normal; }
 
   .menu-divider {
     height: 1px;

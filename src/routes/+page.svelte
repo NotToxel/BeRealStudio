@@ -125,7 +125,7 @@
       editedDuringHydration = JSON.stringify($toolkitConfig) !== initialToolkit || JSON.stringify($recapperConfig) !== initialRecap;
       if (savedSettings && !pendingSnapshot) {
         if (savedSettings.toolkit && initialToolkit === JSON.stringify($toolkitConfig)) {
-          toolkitConfig.update((current) => ({ ...current, ...savedSettings.toolkit }));
+          toolkitConfig.update((current) => ({ ...current, ...savedSettings.toolkit, fallbackTimezone: savedSettings.toolkit.fallbackTimezone || current.fallbackTimezone }));
         }
         if (savedSettings.recapper && initialRecap === JSON.stringify($recapperConfig)) {
           recapperConfig.update((current) => ({ ...current, ...savedSettings.recapper, fontSize: normalizeRecapFontSize(savedSettings.recapper.fontSize ?? current.fontSize) }));
@@ -284,8 +284,7 @@
 <style>
   /* Animate incoming roots without retaining two sets of navigation handlers. */
   @media (prefers-reduced-motion: no-preference) {
-    :global(.main-content:not(.is-memories-view) > :not(.retained-view-stage, .modal-backdrop)),
-    .retained-view-stage.is-active {
+    :global(.main-content:not(.is-memories-view) > :not(.retained-view-stage, .modal-backdrop)) {
       animation: view-enter 175ms ease-out;
     }
   }
@@ -295,7 +294,9 @@
   }
 
   .retained-view-stage {
-    width: 100%;
+    /* The hidden stage is positioned against the app, outside main's padding.
+       Preserve its grid width so leaving Memories doesn't regroup every row. */
+    width: calc(100% - 2 * var(--workspace-gutter));
     height: 100%;
     position: absolute;
     top: 0;
@@ -307,6 +308,7 @@
   }
 
   .retained-view-stage.is-active {
+    width: 100%;
     position: relative;
     visibility: visible;
     pointer-events: auto;

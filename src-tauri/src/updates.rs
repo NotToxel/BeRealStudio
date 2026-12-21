@@ -88,7 +88,7 @@ async fn signed_release(app: &AppHandle) -> Result<Option<Update>, String> {
     }
     let updater = app
         .updater_builder()
-        .timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(8))
         .build()
         .map_err(|e| e.to_string())?;
     let result = updater.check().await.map_err(|e| e.to_string())?;
@@ -108,7 +108,17 @@ async fn signed_release(app: &AppHandle) -> Result<Option<Update>, String> {
 }
 
 #[tauri::command]
-pub async fn check_for_updates(app: AppHandle) -> Result<Release, String> {
+pub async fn check_for_updates(app: AppHandle, transfer_id: String) -> Result<Release, String> {
+    let mut cancel = app.state::<PendingUpdate>().cancel.subscribe();
+    tokio::select! {
+        _ = cancel.changed() => Err("Check cancelled".into()),
+        result = crate::commands::network::transfer(transfer_id, async {
+            check_release(app).await.map_err(anyhow::Error::msg)
+        }) => result.map_err(|e| e.to_string()),
+    }
+}
+
+async fn check_release(app: AppHandle) -> Result<Release, String> {
     if installed(&app) {
         if let Ok(update) = signed_release(&app).await {
             return Ok(Release {
@@ -171,9 +181,10 @@ pub async fn download_update(
         let mut received = 0;
         let mut last = 0;
         // The plugin verifies the signature before returning the bytes.
-        let bytes = update
-            .download(
+        let (activity, mut heartbeat) = tokio::sync::watch::channel(());
+        let package = update.download(
                 |count, total| {
+                    activity.send_replace(());
                     received += count;
                     if received - last >= 262144 || Some(received as u64) == total {
                         let _ = progress.send((received, total));
@@ -181,9 +192,13 @@ pub async fn download_update(
                     }
                 },
                 || {},
-            )
-            .await
-            .map_err(|e| e.to_string())?;
+            );
+        let bytes = tokio::select! {
+            result = package => result.map_err(|e| e.to_string())?,
+            _ = async {
+                while let Ok(Ok(())) = tokio::time::timeout(Duration::from_secs(15), heartbeat.changed()).await {}
+            } => return Err("Update download stalled. Retry when connected.".into()),
+        };
         if let Some(path) = cache_file(&app) {
             if let Some(parent) = path.parent() {
                 if std::fs::create_dir_all(parent).is_ok() {

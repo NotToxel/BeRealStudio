@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { exportStamp } from '$lib/exportDefaults';
   import { withDeadline } from "$lib/jobCancellation";
   import type { ProcessingResult } from '$lib/types';
   import {
@@ -76,7 +77,7 @@
     exporting = true;
     logPath = '';
     try {
-      const defaultName = `bereal_studio_debug_${Date.now()}.log`;
+      const defaultName = `BeReal_Studio_Debug_${exportStamp()}.log`;
       logPath = await exportDebugLog(defaultName);
     } catch (e) {
       activeError.set({ title: 'Log export failed', message: 'Could not save the diagnostic log.', details: String(e) });
@@ -129,7 +130,7 @@
 
     <div class="celebrate-text">
       <h1 class="title-lg font-bold text-white">
-        {hasIssues ? 'Processing finished with issues' : !hasOutput ? 'No files generated' : isRecapper ? 'Recap video generated' : 'Photo processing complete'}
+        {hasIssues ? 'Processing finished with issues' : !hasOutput ? 'No files generated' : isRecapper ? 'Recap Video Generated' : 'Photo Processing Complete'}
       </h1>
       <p class="text-secondary subtitle">
         {#if hasIssues}

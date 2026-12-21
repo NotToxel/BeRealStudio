@@ -50,9 +50,9 @@
   let showJobCancelModal = false;
 
   const archiveStatusLabels = {
-    success: 'Archive validated',
-    warning: 'Archive has warnings',
-    error: 'Validation failed',
+    success: 'Archive Validated',
+    warning: 'Archive Has Warnings',
+    error: 'Validation Failed',
     cancelled: undefined,
   };
 
@@ -155,7 +155,7 @@
 >
   <!-- Top Bar -->
   <div class="top-nav">
-    <h1 class="title-md font-bold">Activity history</h1>
+    <h1 class="title-md font-bold">Activity History</h1>
     <div class="history-actions">
       <button type="button" class="back-home btn btn-secondary btn-sm" on:click={() => currentView.set('home')}>
         <ArrowLeft size={14} />
@@ -166,10 +166,10 @@
           type="button"
           class="clear-history btn btn-sm"
           on:click={() => (showClearConfirm = true)}
-          title="Clear all activity history"
+          title="Clear All Activity History"
         >
           <Trash2 size={13} />
-          <span>Clear history</span>
+          <span>Clear History</span>
         </button>
       {/if}
     </div>
@@ -188,7 +188,7 @@
     >
       <div class="modal-head">
         <AlertTriangle size={20} class="text-amber-400" />
-        <h3 id="clear-history-title" class="title-sm font-bold text-white">Clear activity history?</h3>
+        <h3 id="clear-history-title" class="title-sm font-bold text-white">Clear Activity History?</h3>
       </div>
       <p class="modal-body text-secondary text-sm">
         Clear all activity records? Output files will stay on disk.
@@ -198,7 +198,7 @@
           Cancel
         </button>
         <button type="button" class="btn btn-danger btn-sm" on:click={handleClearAll}>
-          Yes, Clear history
+          Yes, Clear History
         </button>
       </div>
     </dialog>
@@ -213,8 +213,8 @@
       <div class="section-header">
         <div class="section-header-left">
           <Sparkles size={16} class="text-amber-400" />
-          <h2 class="title-sm font-bold text-white">Running jobs</h2>
-          <ActivityStatus status="running" label={`${runningJobs.length} ${runningJobs.length === 1 ? 'job running' : 'jobs running'}`} />
+          <h2 class="title-sm font-bold text-white">Running Jobs</h2>
+          <ActivityStatus status="running" label={`${runningJobs.length} ${runningJobs.length === 1 ? 'Job Running' : 'Jobs Running'}`} />
         </div>
       </div>
 
@@ -276,16 +276,16 @@
                     liveLogs.set(job.logs);
                     currentView.set('processing');
                   }}
-                  title="View full-screen live progress and streaming logs"
+                  title="View Full-Screen Live Progress and Streaming Logs"
                 >
                   <Maximize2 size={13} />
-                  <span>Live view</span>
+                  <span>Live View</span>
                 </button>
                 <button
                   type="button"
                   class="btn btn-ghost btn-sm"
                   on:click={() => toggleLogs(job.id)}
-                  title="Toggle live log"
+                  title="Toggle Live Log"
                 >
                   <Terminal size={13} />
                   <span>Logs ({job.logs.length})</span>
@@ -322,7 +322,7 @@
             {#if expandedLogs[job.id]}
               <div class="job-logs-console" transition:slide={{ duration: 220 }}>
                 <div class="logs-console-head">
-                  <span class="logs-console-title tabular-nums text-xs text-muted">Live events</span>
+                  <span class="logs-console-title tabular-nums text-xs text-muted">Live Events</span>
                   <span class="metadata-chip">{job.logs.length} events</span>
                 </div>
                 <div class="logs-scroll-area">
@@ -357,7 +357,7 @@
           <div class="active-task-titles">
             <div class="title-row">
               <span class="active-title font-bold text-white">
-                {$activeFeature === 'toolkit' ? 'Photo processing' : 'Recap video generator'}
+                {$activeFeature === 'toolkit' ? 'Photo Processing' : 'Recap Video Generator'}
               </span>
               <ActivityStatus status="running" label={processingStageLabel($progressState.stage)} />
             </div>
@@ -370,7 +370,7 @@
         <div class="active-task-actions">
           <button type="button" class="btn btn-accent-yellow btn-sm" on:click={() => currentView.set('processing')}>
             <ExternalLink size={13} />
-            <span>View live log</span>
+            <span>View Live Log</span>
           </button>
           <button type="button" class="btn btn-danger btn-sm" on:click={handleCancelLegacy}>
             <XCircle size={13} />
@@ -391,7 +391,7 @@
       <div class="section-header">
         <div class="section-header-left">
           <Layers size={16} class="text-sky-400" />
-          <h2 class="title-sm font-bold text-white">Session tasks</h2>
+          <h2 class="title-sm font-bold text-white">Session Tasks</h2>
         </div>
       </div>
 
@@ -405,7 +405,7 @@
                 <span class="font-semibold text-white text-sm">{job.title}</span>
                 {#if job.status === 'completed'}
                   <ActivityStatus status={finishedWithIssues || result?.entriesProcessed === 0 ? 'warning' : 'success'}
-                    label={!finishedWithIssues && result?.entriesProcessed === 0 ? 'No matching memories' : undefined} />
+                    label={!finishedWithIssues && result?.entriesProcessed === 0 ? 'No Matching Memories' : undefined} />
                 {:else}
                   <ActivityStatus status={job.status === 'cancelled' ? 'cancelled' : 'error'} />
                   {#if job.errorMessage}<span class="text-xs text-muted">{job.errorMessage}</span>{/if}
@@ -427,7 +427,7 @@
               <button
                 type="button"
                 class="btn-delete"
-                title="Dismiss task"
+                title="Dismiss Task"
                 on:click={() => removeActiveJob(job.id)}
               >
                 <Trash2 size={13} />
@@ -448,18 +448,18 @@
       <div class="empty-icon-circle">
         <History size={28} class="text-secondary" />
       </div>
-      <h2 class="title-sm font-semibold text-white">No activity yet</h2>
+      <h2 class="title-sm font-semibold text-white">No Activity Yet</h2>
       <p class="empty-desc text-secondary text-sm">
         Archive imports, Memories exports, photo processing, and recap videos will appear here.
       </p>
       <div class="empty-actions">
         <button type="button" class="btn btn-accent-yellow btn-sm" on:click={() => currentView.set('toolkit-config')}>
           <Camera size={14} />
-          <span>Process photos</span>
+          <span>Process Photos</span>
         </button>
         <button type="button" class="btn btn-accent-violet btn-sm" on:click={() => currentView.set('recapper-config')}>
           <Film size={14} />
-          <span>Create recap video</span>
+          <span>Create Recap Video</span>
         </button>
       </div>
     </div>
@@ -518,7 +518,7 @@
               <button
                 type="button"
                 class="btn-delete"
-                title="Remove from history"
+                title="Remove from History"
                 on:click={() => deleteActivityRecord(item.id)}
               >
                 <Trash2 size={13} />

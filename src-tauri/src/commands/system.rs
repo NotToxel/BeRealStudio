@@ -51,7 +51,7 @@ fn probe_video_encoder() -> crate::pipeline::types::HardwareAccelerationInfo {
     };
 
     crate::pipeline::types::HardwareAccelerationInfo {
-        gpu_name: if is_gpu { "NVIDIA GeForce / Hardware Accelerated GPU".to_string() } else { "Multi-Core CPU".to_string() },
+        gpu_name: if is_gpu { "Hardware Accelerated GPU".to_string() } else { "Multi-Core CPU".to_string() },
         encoder_name,
         is_gpu_accelerated: is_gpu,
         cpu_cores: parallel_threads,
@@ -97,8 +97,8 @@ pub async fn check_offline_geodb(app: AppHandle) -> Result<OfflineGeoDbStatus, S
 }
 
 #[tauri::command]
-pub async fn download_offline_geodb(app: AppHandle) -> Result<(), String> {
-    download_offline_geodb_stream(app).await.map_err(|e| e.to_string())
+pub async fn download_offline_geodb(app: AppHandle, transfer_id: String) -> Result<(), String> {
+    super::network::transfer(transfer_id, download_offline_geodb_stream(app)).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -117,92 +117,34 @@ pub async fn analyze_audio(path: String, buckets: Option<usize>) -> Result<crate
 
 #[tauri::command]
 pub async fn open_file(path: String) -> Result<(), String> {
-    let p = std::path::Path::new(&path);
-    if !p.exists() {
-        return Err(format!("File does not exist: {}", path));
-    }
-    #[cfg(target_os = "windows")]
-    {
-        use std::process::Command;
-        let clean_path = path.replace('/', "\\");
-        let _ = Command::new("explorer")
-            .arg(&clean_path)
-            .spawn()
-            .map_err(|e| e.to_string())?;
-        Ok(())
-    }
-    #[cfg(target_os = "macos")]
-    {
-        use std::process::Command;
-        let _ = Command::new("open").arg(&path).spawn().map_err(|e| e.to_string())?;
-        Ok(())
-    }
-    #[cfg(target_os = "linux")]
-    {
-        use std::process::Command;
-        let _ = Command::new("xdg-open").arg(&path).spawn().map_err(|e| e.to_string())?;
-        Ok(())
-    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let target = std::path::Path::new(&path);
+        if !target.exists() {
+            return Err(format!("File does not exist: {path}"));
+        }
+        tauri_plugin_opener::open_path(target, None::<&str>).map_err(|e| e.to_string())
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 pub async fn show_in_folder(path: String) -> Result<(), String> {
-    #[cfg(target_os = "windows")]
-    {
-        use std::process::Command;
-        let clean_path = path.replace('/', "\\");
-        let p_clean = std::path::Path::new(&clean_path);
-
-        if p_clean.is_file() {
-            let select_arg = format!("/select,{}", clean_path);
-            let _ = Command::new("explorer")
-                .arg(&select_arg)
-                .spawn()
-                .map_err(|e| e.to_string())?;
-        } else if p_clean.is_dir() {
-            let _ = Command::new("explorer")
-                .arg(&clean_path)
-                .spawn()
-                .map_err(|e| e.to_string())?;
-        } else if let Some(parent) = p_clean.parent() {
-            if parent.exists() {
-                let _ = Command::new("explorer")
-                    .arg(parent.to_string_lossy().as_ref())
-                    .spawn()
-                    .map_err(|e| e.to_string())?;
-            } else {
-                let _ = Command::new("explorer")
-                    .arg(&clean_path)
-                    .spawn()
-                    .map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let target = std::path::Path::new(&path);
+        if target.is_file() {
+            // Linux desktops without FileManager1 can still open the parent.
+            match tauri_plugin_opener::reveal_item_in_dir(target) {
+                Ok(()) => return Ok(()),
+                Err(error) => log::warn!("Could not select item: {error}"),
             }
-        } else {
-            let _ = Command::new("explorer")
-                .arg(&clean_path)
-                .spawn()
-                .map_err(|e| e.to_string())?;
         }
-        Ok(())
-    }
-    #[cfg(target_os = "macos")]
-    {
-        use std::process::Command;
-        let p = std::path::Path::new(&path);
-        if p.is_file() {
-            let _ = Command::new("open").args(["-R", &path]).spawn().map_err(|e| e.to_string())?;
+        let folder = if target.is_dir() {
+            target
         } else {
-            let _ = Command::new("open").arg(&path).spawn().map_err(|e| e.to_string())?;
-        }
-        Ok(())
-    }
-    #[cfg(target_os = "linux")]
-    {
-        use std::process::Command;
-        let p = std::path::Path::new(&path);
-        let target = if p.is_file() { p.parent().unwrap_or(p) } else { p };
-        let _ = Command::new("xdg-open").arg(target).spawn().map_err(|e| e.to_string())?;
-        Ok(())
-    }
+            target.parent().filter(|p| p.is_dir())
+                .ok_or_else(|| format!("Folder does not exist for {path}"))?
+        };
+        tauri_plugin_opener::open_path(folder, None::<&str>).map_err(|e| e.to_string())
+    }).await.map_err(|e| e.to_string())?
 }
 
 pub use crate::pipeline::types::DestinationStatus;
@@ -248,6 +190,9 @@ pub async fn check_destination_status(path: String) -> Result<DestinationStatus,
             if entry_path.is_file() {
                 let name = entry_path.file_name().unwrap_or_default().to_string_lossy();
                 if name.contains("_combined")
+                    || name.contains("_sidebyside")
+                    || name.contains("_main.")
+                    || name.contains("_selfie.")
                     || name.contains("_primary")
                     || name.contains("_secondary")
                     || name.contains("_bts")

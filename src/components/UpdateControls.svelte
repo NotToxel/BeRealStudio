@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
+  const lifetime = new AbortController();
+  onDestroy(() => lifetime.abort());
   import { APP_VERSION } from '$lib/version';
   import {
     availableUpdate, checkingUpdates, checkUpdates, downloaded, downloading,
@@ -15,10 +18,11 @@
   <div class="version-row">
     <span class="badge badge-yellow text-xs tabular-nums">v{APP_VERSION}</span>
     <button type="button" class="btn btn-secondary btn-sm check" disabled={$updateBusy}
-      aria-busy={$checkingUpdates} on:click={() => checkUpdates()}>
+      aria-busy={$checkingUpdates} on:click={() => checkUpdates(false, lifetime.signal)}>
       <span class:hidden-label={$checkingUpdates}>Check for updates</span>
       {#if $checkingUpdates}<span>Checking…</span>{/if}
     </button>
+    <slot />
   </div>
   <div class="result text-xs text-secondary" role="status">
     {#if $availableUpdate}

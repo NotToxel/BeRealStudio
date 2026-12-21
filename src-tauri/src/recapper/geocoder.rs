@@ -370,6 +370,8 @@ pub async fn download_offline_geodb_stream(app: AppHandle) -> Result<()> {
     let dir = target_txt_path.parent().context("Missing geodata directory")?;
 
     let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(6))
+        .read_timeout(Duration::from_secs(12))
         .timeout(Duration::from_secs(180))
         .build()?;
 
@@ -502,7 +504,7 @@ fn geocode_online(lat: f64, lon: f64, is_cancelled: impl Fn() -> bool) -> Result
         );
         let response = client.get(url)
             .header(reqwest::header::USER_AGENT, "BeRealStudio/1.2 (https://github.com/berealstudio)")
-            .timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(6))
             .send().await
             .and_then(reqwest::Response::error_for_status)
             .context("Nominatim HTTP request failed")?

@@ -8,7 +8,7 @@
   import { onMount } from 'svelte';
   import { APP_DISPLAY_VERSION } from '$lib/version';
   import { currentView, isProcessing, progressState, activeJobs, unreadActivityCount, currentArchive } from '$lib/stores';
-  import { isDev, loadAllDemoData, clearAllDemoData } from '$lib/devMode';
+  import { isDev } from '$lib/developer';
   import type { ViewMode } from '$lib/types';
   import Home from 'lucide-svelte/icons/house';
   import Images from 'lucide-svelte/icons/images';
@@ -24,7 +24,7 @@
     currentView.set(mode);
   }
 
-  function handleKeydown(e: KeyboardEvent) {
+  async function handleKeydown(e: KeyboardEvent) {
     if ((e.ctrlKey || e.metaKey) && e.key === ',') {
       e.preventDefault();
       navigate('settings');
@@ -32,6 +32,7 @@
     }
     if (isDev && e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'd') {
       e.preventDefault();
+      const { clearAllDemoData, loadAllDemoData } = await import('$lib/devMode');
       if ($currentArchive) {
         clearAllDemoData();
       } else {
@@ -49,9 +50,9 @@
   <div class="header-inner" data-tauri-drag-region>
     <!-- Zone 1 (Left): Brand identity & Quick Home -->
     <div class="nav-zone-left" data-tauri-drag-region>
-      <div class="history-nav" role="group" aria-label="Navigation history">
-        <button type="button" class="aux-nav-item" on:click={goBack} disabled={!$navigationStatus.canBack} aria-label="Go back" title="Back (Alt+Left; Cmd+[ on Mac)"><ArrowLeft size={16} /></button>
-        <button type="button" class="aux-nav-item" on:click={goForward} disabled={!$navigationStatus.canForward} aria-label="Go forward" title="Forward (Alt+Right; Cmd+] on Mac)"><ArrowRight size={16} /></button>
+      <div class="history-nav" role="group" aria-label="Navigation History">
+        <button type="button" class="aux-nav-item" on:click={goBack} disabled={!$navigationStatus.canBack} aria-label="Go Back" title="Back (Alt+Left; Cmd+[ on Mac)"><ArrowLeft size={16} /></button>
+        <button type="button" class="aux-nav-item" on:click={goForward} disabled={!$navigationStatus.canForward} aria-label="Go Forward" title="Forward (Alt+Right; Cmd+] on Mac)"><ArrowRight size={16} /></button>
       </div>
       <button
         type="button"
@@ -125,7 +126,7 @@
           class="bg-queue-pill multi-jobs"
           class:active={$currentView === 'activity'}
           on:click={() => currentView.set('activity')}
-          title="{runningJobs.length} operations running in parallel — Click to manage queue"
+          title="{runningJobs.length} Operations Running in Parallel — Click to Manage Queue"
         >
           <Sparkles size={13} class="text-amber-400 animate-pulse" />
           <div class="queue-text">
@@ -139,7 +140,7 @@
           class="bg-queue-pill"
           class:active={$currentView === 'activity' || $currentView === 'processing'}
           on:click={() => currentView.set('activity')}
-          title="Background task in progress — Click to manage in Activity"
+          title="Background Task in Progress — Click to Manage in Activity"
         >
           <Loader2 size={13} class="animate-spin text-amber-400" />
           <div class="queue-text">
@@ -153,7 +154,7 @@
           class="bg-queue-pill"
           class:active={$currentView === 'processing'}
           on:click={() => currentView.set('processing')}
-          title="Background task in progress — Click to view live operation"
+          title="Background Task in Progress — Click to View Live Operation"
         >
           <Loader2 size={13} class="animate-spin text-amber-400" />
           <div class="queue-text">
@@ -163,7 +164,7 @@
         </button>
       {/if}
 
-      <div class="aux-nav-group" role="navigation" aria-label="Other pages">
+      <div class="aux-nav-group" role="navigation" aria-label="Other Pages">
         <button
           type="button"
           class="aux-nav-item"
@@ -215,10 +216,10 @@
           on:pointerenter={() => preloadView('about')}
           on:focus={() => preloadView('about')}
           on:click={() => navigate('about')}
-          title={$availableUpdate ? 'Update available · v' + $availableUpdate : 'About & Privacy'}
+          title={$availableUpdate ? 'Update Available · v' + $availableUpdate : 'About & Privacy'}
         >
           <Info size={15} />
-          {#if $availableUpdate}<span class="update-dot" aria-label="Update available" role="img"></span>{/if}
+          {#if $availableUpdate}<span class="update-dot" aria-label="Update Available" role="img"></span>{/if}
           <span class="aux-label">About</span>
         </button>
       </div>
@@ -400,12 +401,12 @@
     .brand-ver { display: none; }
   }
 
-  @media (max-width: 790px) {
+  @media (max-width: 980px) {
     .brand-text { display: none; }
     .core-nav-btn { padding-inline: 9px; }
   }
 
-  @media (max-width: 790px) {
+  @media (max-width: 980px) {
     .header-inner {
       grid-template-columns: auto minmax(0, 1fr);
       gap: 5px 8px;

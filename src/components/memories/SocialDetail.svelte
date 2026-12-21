@@ -10,7 +10,7 @@
   import Loader from 'lucide-svelte/icons/loader-circle';
   import Check from 'lucide-svelte/icons/check';
   import { cache, type Reaction } from '$lib/morphe';
-  import { safeInvoke } from '$lib/tauri';
+  import { safeInvoke, transfer } from '$lib/tauri';
   import { save } from '@tauri-apps/plugin-dialog';
   import { exportModalState, showMemoryOnMap, memoryExportSavePath } from '$lib/memoriesStore';
   import { orientationReviewOpen } from '$lib/photoEdits';
@@ -20,7 +20,7 @@
   import ChevronRight from 'lucide-svelte/icons/chevron-right';
   import Camera from 'lucide-svelte/icons/camera';
   import Send from 'lucide-svelte/icons/send';
-  import { tick, onMount } from 'svelte';
+  import { tick, onMount, onDestroy } from 'svelte';
   import { libraryOwner, details, stamp, delay, profile } from '$lib/morphe';
   import { explorerData, activeExplorerView, closeFeed } from '$lib/memoriesStore';
   import SocialAvatar from './SocialAvatar.svelte';
@@ -29,9 +29,17 @@
   const { forExport } = createViewerLayout();
 
   export let memory: ExplorerMemory;
+  let lifetime = new AbortController();
+  function changeReaction(_reaction?: Reaction) {
+    lifetime.abort();
+    lifetime = new AbortController();
+  }
+  $: changeReaction(current);
+  onDestroy(() => lifetime.abort());
   let saving = false, saved = '', failure = '';
   async function downloadReaction(reaction: Reaction) {
     if (saving) return;
+    const { signal } = lifetime;
     saving = true;
     failure = saved = '';
     try {
@@ -42,16 +50,16 @@
         defaultPath: await memoryExportSavePath(date + '_RealMoji_' + slug + '.jpg'),
         filters: [{ name: 'JPEG with EXIF', extensions: ['jpg', 'jpeg'] }],
       });
-      if (!output) return;
+      if (!output || signal.aborted) return;
       if (!$cache[url]) {
-        const path = await safeInvoke<string>('download_morphe_image', { key: url });
+        const path = await transfer<string>('download_morphe_image', { key: url }, signal);
         cache.update(c => ({ ...c, [url]: path }));
       }
       await safeInvoke('export_realmoji', { key: url, output, posted: postedAt, username, emoji });
       if (current === reaction) saved = output;
     } catch (e) {
-      if (current !== reaction) return;
-      failure = typeof e === 'string' ? e : 'Could not save this RealMoji. Check image availability and the destination.';
+      if (signal.aborted || current !== reaction) return;
+      failure = typeof e === 'string' ? e : 'Could not save this RealMoji. Check your connection and destination, then retry.';
     } finally {
       saving = false;
     }
@@ -268,7 +276,7 @@
           aria-label="Interactions"
           on:click={() => (hidden = !hidden)}>Interactions <i></i></button
         >{/if}
-      {#if current}
+      {#if current && !$explorerData?.demo}
         <button class="btn btn-sm btn-accent-sky save-reaction" class:saved={!!saved} aria-busy={saving} disabled={!current.url} aria-disabled={saving || !current.url} aria-label="Download RealMoji"
           title={$cache[current.url] ? 'Save as JPEG with EXIF' : 'Fetch this image and save as JPEG with EXIF'}
           on:click={() => downloadReaction(current)}>
@@ -276,7 +284,7 @@
           {:else if saving}<Loader size={16} class="animate-spin"/> Saving…
           {:else}<Download size={16}/> Download RealMoji{/if}
         </button>
-      {:else if memory.primaryPath}
+      {:else if memory.primaryPath && !$explorerData?.demo}
         <button title="Download memory" aria-label="Download memory" on:click={() => handleQuickDownload(memory, forExport(memory.primaryPath))}
           ><Download size={17} /></button
         >

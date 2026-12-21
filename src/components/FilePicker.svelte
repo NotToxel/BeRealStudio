@@ -3,7 +3,7 @@
   import FileCode from 'lucide-svelte/icons/file-code';
   import AlertCircle from 'lucide-svelte/icons/alert-circle';
   import { createEventDispatcher } from 'svelte';
-  import { pickFolder, pickFile } from '$lib/tauri';
+  import { pickFolder, pickFile, saveFilePicker } from '$lib/tauri';
 
   const dispatch = createEventDispatcher<{
     change: string;
@@ -14,6 +14,7 @@
   export let label: string;
   export let value: string = '';
   export let placeholder: string = 'Select a path...';
+  export let saveAs = false;
   export let isDirectory: boolean = true;
   export let allowBoth: boolean = false;
   export let fileExtensions: string[] = ['zip'];
@@ -30,6 +31,7 @@
     try {
       const selected = folderMode
         ? await pickFolder(dialogTitle)
+        : saveAs ? await saveFilePicker(dialogTitle, value, fileExtensions)
         : await pickFile(dialogTitle, fileExtensions);
       if (selected) {
         value = selected;

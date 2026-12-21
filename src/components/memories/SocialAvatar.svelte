@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { demoPortraitUrl } from '$lib/demoSidecar';
+  import { boundedImage } from '$lib/network';
   import { cache, libraryOwner, type Reaction } from '$lib/morphe';
   import { avatarColor, initials } from '$lib/avatars';
   import { avatarProfiles, explorerData, getSafeImageSrc } from '$lib/memoriesStore';
@@ -42,12 +44,13 @@
       if (request === id) broken = src;
     }
   }
-  $: path = archiveOwner ? undefined : $cache[reaction?.url || '@' + user];
-  $: src = fallback || photo || getSafeImageSrc(typeof size === 'number' && size < 100 ? path?.replace(/\.webp$/, '.thumb.webp') : path);
+  $: demoPhoto = $explorerData?.demo ? demoPortraitUrl(user, reaction?.url) : undefined;
+  $: path = archiveOwner || $explorerData?.demo ? undefined : $cache[reaction?.url || '@' + user];
+  $: src = demoPhoto || fallback || (photo?.startsWith('http') && path ? getSafeImageSrc(path) : photo) || getSafeImageSrc(typeof size === 'number' && size < 100 ? path?.replace(/\.webp$/, '.thumb.webp') : path);
 </script>
 
 <span class="portrait" class:missing={!reaction && (!src || broken === src)} style:--color={color} style:--size={typeof size === 'number' ? size + 'px' : size} title={user}>
-  {#if src && broken !== src}<img {src} loading="lazy" alt={user} on:error={recover} />
+  {#if src && broken !== src}<img use:boundedImage={src} loading="lazy" alt={user} on:error={recover} />
   {:else}{reaction?.emoji || initials(fullName, user)}{/if}
   {#if showReactionMark && reaction && src && broken !== src}<span class="reaction-mark">{reaction.emoji}</span>{/if}
 </span>

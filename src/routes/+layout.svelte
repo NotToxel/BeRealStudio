@@ -57,10 +57,16 @@
   import {experimentalMorpheImport} from '$lib/morphe';
   import NavBar from '$components/NavBar.svelte';
   import ErrorModal from '$components/ErrorModal.svelte';
-  import MemoryContextMenu from '$components/memories/MemoryContextMenu.svelte';
-  import ExportMemoryModal from '$components/memories/ExportMemoryModal.svelte';
-  import MemoryFeedModal from '$components/memories/MemoryFeedModal.svelte';
-  import MemorySelectionDock from '$components/memories/MemorySelectionDock.svelte';
+  import { activeFeedMemory, contextMenuState, exportModalState } from '$lib/memoriesStore';
+
+  // Keep overlays mounted after first use so navigation and closing transitions survive tab changes.
+  function loadMemoryTools() {
+    return withDeadline(import('$components/memories/MemoryTools.svelte'), 15000, 'Memory tools did not load.');
+  }
+  let memoryTools: ReturnType<typeof loadMemoryTools> | undefined;
+  $: if (!memoryTools && ($currentView === 'memories' || $activeFeedMemory || $contextMenuState.isOpen || $exportModalState.isOpen)) {
+    memoryTools = loadMemoryTools();
+  }
   import { orientationReviewOpen, scanningArchive, activePhotoArchive } from '$lib/photoEdits';
 </script>
 
@@ -82,9 +88,16 @@
 </div>
 
 <ErrorModal />
-<MemoryContextMenu />
-<ExportMemoryModal />
-<MemoryFeedModal />
+{#if memoryTools}
+  {#await memoryTools then tools}
+    <svelte:component this={tools.default} />
+  {:catch}
+    <p class="orientation-status" role="alert">
+      Could not open memory tools.
+      <button type="button" class="btn btn-secondary btn-sm" on:click={() => memoryTools = loadMemoryTools()}>Retry</button>
+    </p>
+  {/await}
+{/if}
 {#if $experimentalMorpheImport}<OfflineImages/><ImportProgress/>{/if}
 {#if $orientationReviewOpen || $scanningArchive === $activePhotoArchive}
   {#await withDeadline(import('$components/memories/OrientationReview.svelte'), 15000, 'Orientation review did not load.')}
@@ -106,9 +119,6 @@
       <button type="button" class="btn btn-secondary btn-sm" on:click={() => orientationReviewOpen.set(false)}>Close</button>
     </p>
   {/await}
-{/if}
-{#if $currentView === 'memories'}
-  <MemorySelectionDock />
 {/if}
 
 <style>

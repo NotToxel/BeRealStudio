@@ -48,6 +48,18 @@
 
   let showAdvanced = false;
   let filterBar: HTMLElement;
+  let searchInput: HTMLInputElement;
+
+  function focusSearch(event: KeyboardEvent) {
+    if (event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey ||
+        !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'f') return;
+    if (!searchInput?.getClientRects().length || searchInput.closest('[inert]') ||
+        document.querySelector('dialog[open], [aria-modal="true"], [role="menu"]')) return;
+    event.preventDefault();
+    closeDropdowns();
+    searchInput.focus({ preventScroll: true });
+    searchInput.select();
+  }
 
   function dismissOutside(event: PointerEvent) {
     if (aiPanel && !aiAnchor?.contains(event.target as Node)) aiPanel = false;
@@ -70,7 +82,8 @@
     usedSearch = true;
     try { localStorage.setItem(tabHintKey, '1'); } catch { /* Keep the in-session flag. */ }
   }
-  $: placeholder = $photoSearchMode ? preview || 'Search scenes, places and dates…'
+  $: placeholder = $explorerData?.demo ? 'Try “sunset in London”, “cat” or “coffee”…'
+    : $photoSearchMode ? preview || 'Search scenes, places and dates…'
     : library ? 'Search captions, @people, places or dates…' : 'Search captions, places or dates…';
   import { assets, libraryOwner, matching, socialFilter, type Social, type SocialFilters } from '$lib/morphe';
 
@@ -255,7 +268,7 @@
 <NavigationState record={false} name="filter-menu" bind:value={activeOpenDropdown} initial={null} layer={true} />
 <NavigationState record={false} name="advanced-filters" bind:value={showAdvanced} initial={false} layer={true} />
 
-<svelte:window on:click={closeDropdowns} on:pointerdown|capture={dismissOutside} />
+<svelte:window on:keydown={focusSearch} on:click={closeDropdowns} on:pointerdown|capture={dismissOutside} />
 
 {#snippet findOption(key: Dropdown, label = '')}
   <div class="option-search">
@@ -293,6 +306,8 @@
         <Search size={15} class="search-icon text-muted" />
         <input
           type="text"
+          bind:this={searchInput}
+          aria-keyshortcuts="Control+f Meta+f"
           class="search-input"
           class:autofilled={acceptedSuggestion}
           on:blur={() => acceptedSuggestion = false}
@@ -328,7 +343,7 @@
           </button>
         {/if}
       </div>
-      {#if isTauri() && $explorerData?.memories.length}
+      {#if isTauri() && !$explorerData?.demo && $explorerData?.memories.length}
         <div class="popover-anchor" bind:this={aiAnchor}>
           <button type="button" class="filter-chip visual-toggle" class:active={$photoSearchMode}
             aria-pressed={$photoSearchMode} aria-expanded={aiReady ? undefined : aiPanel}
@@ -1267,7 +1282,7 @@
     font-size: var(--type-support);
     font-weight: 500;
     cursor: pointer;
-    transition: all var(--transition-fast);
+    transition: color var(--transition-fast), background-color var(--transition-fast), border-color var(--transition-fast), box-shadow var(--transition-fast);
   }
 
   .filter-chip:hover {
@@ -1369,7 +1384,7 @@
     border-radius: var(--radius-full);
     font-size: var(--type-support);
     margin-left: auto;
-    transition: all 0.2s ease;
+    transition: color 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
   }
 
   .count-pill.is-active-filter {
@@ -1449,7 +1464,7 @@
     color: #ffffff;
     font-size: var(--type-support);
     cursor: pointer;
-    transition: all 0.15s ease;
+    transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
     width: 100%;
     text-align: left;
   }
@@ -1573,7 +1588,7 @@
     font-size: var(--type-support);
     cursor: pointer;
     text-align: left;
-    transition: all 0.12s ease;
+    transition: color 0.12s ease, background-color 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
     width: 100%;
   }
 
@@ -1723,7 +1738,7 @@
     cursor: pointer;
     text-align: left;
     width: 100%;
-    transition: all 0.15s ease;
+    transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
   }
 
   .popover-item:hover {
@@ -1742,7 +1757,7 @@
     height: 8px;
     border-radius: 50%;
     border: 1.5px solid var(--text-muted);
-    transition: all 0.15s ease;
+    transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
     flex-shrink: 0;
   }
 

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { DEFAULT_IMAGE_QUALITY } from '$lib/exportDefaults';
+  import { photoExportPreferences } from '$lib/memoriesStore';
   import { dialogFocus } from "$lib/dialogFocus";
   import { withDeadline } from "$lib/jobCancellation";
   import {
@@ -57,12 +57,15 @@
     { value: 'apple_live_photo_pvt', label: 'Apple Live Photo Package', description: 'Importable .pvt package', icon: FileArchive },
   ];
   const liveCompositions: Composition[] = ['motion_photo', 'apple_live_photo', 'apple_live_photo_pvt'];
-  let exportTypes: Composition[] = [$selectedMemories.some(memory => memory.secondaryPath) ? 'combined_pip' : 'primary_only'];
-  let pipCorner: PipCorner = 'top-left';
-  let format: 'Jpeg' | 'WebP' | 'Png' = 'Jpeg';
-  let quality = DEFAULT_IMAGE_QUALITY;
-  let embedExif = true;
-  let embedGps = true;
+  const preferred = $photoExportPreferences.exportType;
+  const initialType = $selectedMemories.some(memory => memory.secondaryPath) ? 'combined_pip' : 'primary_only';
+  let exportTypes: Composition[] = [$photoExportPreferences.isDefaultSet &&
+    $selectedMemories.every(memory => supportsComposition(memory, preferred)) ? preferred : initialType];
+  let pipCorner: PipCorner = $photoExportPreferences.pipCorner ?? 'top-left';
+  let format: 'Jpeg' | 'WebP' | 'Png' = $photoExportPreferences.format;
+  let quality = $photoExportPreferences.quality;
+  let embedExif = $photoExportPreferences.embedExif;
+  let embedGps = $photoExportPreferences.embedGps;
   let fallbackTimezone = getSystemTimezone();
 
   function supportsComposition(memory: ExplorerMemory, composition: Composition) {
@@ -144,7 +147,7 @@
   }
 
   async function handlePickZip() {
-    const defaultPath = outputZipPath || await memoryExportSavePath('bereal_memories_export.zip', 'group');
+    const defaultPath = outputZipPath || await memoryExportSavePath('BeReal_Memories.zip', 'group');
     const chosen = await saveFilePicker('Save BeReal Export ZIP Archive', defaultPath, ['zip']);
     if (chosen) outputZipPath = chosen;
   }
@@ -176,9 +179,9 @@
       secondaryPath: m.secondaryPath,
       btsPath: m.btsPath,
       takenAt: m.takenAt,
-      latitude: embedGps ? m.location?.latitude : undefined,
-      longitude: embedGps ? m.location?.longitude : undefined,
-      caption: m.caption,
+      latitude: (embedExif || isMemoryVideo(m)) && embedGps ? m.location?.latitude : undefined,
+      longitude: (embedExif || isMemoryVideo(m)) && embedGps ? m.location?.longitude : undefined,
+      caption: embedExif ? m.caption : undefined,
       timezoneOverride: m.timezoneOverride ?? m.timezone,
     }));
 

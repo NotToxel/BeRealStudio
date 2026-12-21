@@ -151,6 +151,11 @@ fn parse_date_bound(s: &str, is_end: bool) -> Option<DateTime<Utc>> {
 /// Try to extract a DateTime from a filename like "2024-03-15T14-30-00_primary.jpg".
 pub fn extract_date_from_path(path: &Path) -> Option<DateTime<Utc>> {
     let stem = path.file_stem()?.to_str()?;
+    let stem = stem.strip_prefix("BeReal_").unwrap_or(stem);
+    if stem.as_bytes().get(8) == Some(&b'T') {
+        let date = chrono::NaiveDateTime::parse_from_str(stem.get(..15)?, "%Y%m%dT%H%M%S").ok()?;
+        return Some(date.and_utc());
+    }
     let date_part = stem.get(..10)?;
     let time_part = stem.get(11..19)?.replace('-', ":");
     let normalized = format!("{date_part}T{time_part}Z");
@@ -200,6 +205,10 @@ mod tests {
 
     #[test]
     fn test_extract_date_from_path() {
+        for name in ["BeReal_20240315T143000_combined.jpg", "20240315T143000_primary.jpg",
+                     "BeReal_2024-03-15T14-30-00_sidebyside.jpg"] {
+            assert_eq!(extract_date_from_path(Path::new(name)), parse_taken_at("2024-03-15T14:30:00Z"));
+        }
         let p = PathBuf::from("2024-03-15T14-30-00_primary.jpg");
         let dt = extract_date_from_path(&p);
         assert!(dt.is_some());

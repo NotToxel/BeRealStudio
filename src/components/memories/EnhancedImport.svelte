@@ -38,15 +38,15 @@
 
 <div class="enhanced">
   <button type="button" title={lib?.folder} disabled={$isLoadingMemories} on:click={() => inspect()}>
-    <Link size={15} />{lib ? 'Change metadata folder…' : 'Link Morphe metadata…'}
+    <Link size={18} />{lib ? 'Change metadata folder…' : 'Link Morphe metadata…'}
   </button>
   {#if lib}
     <button type="button" disabled={$isLoadingMemories} on:click={() => inspect(lib?.folder)}>
-      <Refresh size={15} />Refresh metadata
+      <Refresh size={18} />Refresh metadata
       {#if hint}<small role="status">{hint}</small>{/if}
     </button>
     <button type="button" on:click={() => { close(); imagePanel.set(true); }}>
-      <Cloud size={15} />Offline images
+      <Cloud size={18} />Offline images
       {#if $downloads.running}<small>{$downloads.done} / {$downloads.total}</small>{/if}
     </button>
   {/if}
@@ -67,7 +67,7 @@
     cursor: pointer;
   }
   button:hover:enabled { background: var(--bg-card-hover); }
-  button :global(svg) { flex:none; color: var(--status-info); }
+  button :global(svg) { flex:none; color: var(--archive-blue, var(--text-secondary)); }
   small {
     margin-left: auto;
     padding: 3px 7px;

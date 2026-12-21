@@ -28,14 +28,6 @@ use crate::{
 };
 
 /// Main Tauri command: run the photo toolkit processing pipeline.
-struct ExtractedArchive(PathBuf);
-
-impl Drop for ExtractedArchive {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 #[tauri::command]
 pub async fn start_toolkit(
     mut config: ToolkitConfig,
@@ -148,8 +140,8 @@ pub async fn check_toolkit_conflicts(config: ToolkitConfig) -> Result<Destinatio
             Vec::new()
         }
     } else {
-        let memories_json = input_path.join("memories.json");
-        let posts_json = input_path.join("posts.json");
+        let memories_json = parser::archive_metadata_file(input_path, "memories.json");
+        let posts_json = parser::archive_metadata_file(input_path, "posts.json");
         let memories_posts: Vec<(BeRealPost, String)> = if memories_json.exists() {
             parser::parse_posts(&memories_json).unwrap_or_default().into_iter().map(|p| (p, String::new())).collect()
         } else {
@@ -201,46 +193,37 @@ pub async fn check_toolkit_conflicts(config: ToolkitConfig) -> Result<Destinatio
         // 1. Singles
         if post.primary.is_some() {
             let p_ext = if post.primary.as_ref().map(|p| p.is_video()).unwrap_or(false) { "mp4" } else { ext };
-            if dir_singles.join(format!("{}_primary.{}", time_str, p_ext)).exists() {
+            if dir_singles.join(format!("{}.{}", config.naming.stem(time_str, "primary", false), p_ext)).exists() {
                 conflicting_files_count += 1;
             }
         }
         if post.secondary.is_some() {
             let s_ext = if post.secondary.as_ref().map(|s| s.is_video()).unwrap_or(false) { "mp4" } else { ext };
-            if dir_singles.join(format!("{}_secondary.{}", time_str, s_ext)).exists() {
+            if dir_singles.join(format!("{}.{}", config.naming.stem(time_str, "secondary", false), s_ext)).exists() {
                 conflicting_files_count += 1;
             }
         }
         if post.bts_media.is_some()
-            && dir_singles.join(format!("{}_bts.mp4", time_str)).exists()
+            && dir_singles.join(format!("{}.mp4", config.naming.stem(time_str, "bts", false))).exists()
         {
             conflicting_files_count += 1;
         }
 
-        // 2. Combined
-        if config.create_combined
-            && (dir_combined.join(format!("{}_combined.{}", time_str, ext)).exists()
-                || dir_combined.join(format!("{}_combined.mp4", time_str)).exists())
-        {
-            conflicting_files_count += 1;
-        }
-
-        // 3. Reversed
-        if config.create_reversed
-            && (dir_reversed.join(format!("{}_combined_reversed.{}", time_str, ext)).exists()
-                || dir_reversed.join(format!("{}_combined_reversed.mp4", time_str)).exists())
-        {
-            conflicting_files_count += 1;
-        }
-
-        // 4. Live Photos
-        if config.create_live_photos
-            && (dir_live_photos.join(format!("{}_combined.pvt", time_str)).exists()
-                || dir_live_photos.join(format!("{}_combined_reversed.pvt", time_str)).exists()
-                || dir_live_photos.join(format!("{}_combined.jpg", time_str)).exists()
-                || dir_live_photos.join(format!("{}_combined.mov", time_str)).exists())
-        {
-            conflicting_files_count += 1;
+        let video = [&post.primary, &post.secondary].iter().any(|asset| asset.as_ref().is_some_and(|a| a.is_video()));
+        for (enabled, reversed, folder) in [
+            (config.create_combined, false, &dir_combined),
+            (config.create_reversed, true, &dir_reversed),
+        ] {
+            if !enabled { continue; }
+            let stem = composite_stem(&config, time_str, reversed, video);
+            if folder.join(format!("{stem}.{}", if video { "mp4" } else { ext })).exists() {
+                conflicting_files_count += 1;
+            }
+            if config.create_live_photos {
+                if ["jpg", "mov", "pvt"].iter().any(|ext| dir_live_photos.join(format!("{stem}.{ext}")).exists()) {
+                    conflicting_files_count += 1;
+                }
+            }
         }
     }
 
@@ -276,7 +259,7 @@ fn run_toolkit(
 
     // If input is a ZIP archive, automatically extract it safely to a temporary working folder
     let mut _extraction_cleanup = None;
-    let (working_dir, is_temp_dir): (PathBuf, bool) = if is_zip {
+    let working_dir = if is_zip {
         emitter.emit_progress(&ProgressEvent {
             job_id: None,
             stage: ProcessingStage::Extracting,
@@ -290,9 +273,9 @@ fn run_toolkit(
             input_path.file_name().unwrap_or_default().to_string_lossy()
         ));
 
-        let temp_dir = std::env::temp_dir().join(format!("bereal_studio_extract_{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir(&temp_dir)?;
-        _extraction_cleanup = Some(ExtractedArchive(temp_dir.clone()));
+        let extraction = tempfile::Builder::new().prefix("bereal_studio_extract_").tempdir()?;
+        let temp_dir = extraction.path().to_owned();
+        _extraction_cleanup = Some(extraction);
 
         let file = File::open(input_path)?;
         let mut archive = ZipArchive::new(file)?;
@@ -300,12 +283,11 @@ fn run_toolkit(
 
         for i in 0..total_entries {
             if emitter.is_aborted() {
-                let _ = std::fs::remove_dir_all(&temp_dir);
                 anyhow::bail!("Processing cancelled by user during extraction.");
             }
 
             let mut entry = archive.by_index(i)?;
-            let outpath = match entry.enclosed_name() {
+            let outpath = match super::archive::zip_relative_path(entry.name()) {
                 Some(p) => temp_dir.join(p),
                 None => continue,
             };
@@ -345,9 +327,9 @@ fn run_toolkit(
         }
 
         emitter.info(format!("Extracted {} items from ZIP archive.", total_entries));
-        (temp_dir, true)
+        temp_dir
     } else {
-        (input_path.to_path_buf(), false)
+        input_path.to_path_buf()
     };
 
     // ── Stage 1: Parse JSON ───────────────────────────────────────────────────
@@ -361,15 +343,7 @@ fn run_toolkit(
     });
     emitter.info("Scanning BeReal export directory...");
 
-    let posts_json = match parser::find_posts_json(&working_dir) {
-        Ok(p) => p,
-        Err(e) => {
-            if is_temp_dir {
-                let _ = std::fs::remove_dir_all(&working_dir);
-            }
-            return Err(e);
-        }
-    };
+    let posts_json = parser::find_posts_json(&working_dir)?;
     let media_base = posts_json.parent().unwrap_or(&working_dir).to_path_buf();
 
     emitter.emit_progress(&ProgressEvent {
@@ -383,15 +357,7 @@ fn run_toolkit(
     emitter.info("Parsing posts.json...");
 
     let all_posts = date_filter::filter_by_media_type(
-        match parser::parse_posts(&posts_json) {
-            Ok(p) => p,
-            Err(e) => {
-                if is_temp_dir {
-                    let _ = std::fs::remove_dir_all(&working_dir);
-                }
-                return Err(e);
-            }
-        },
+        parser::parse_posts(&posts_json)?,
         &config.media_filter,
     );
     emitter.info(format!("Found {} BeReal entries after media filtering.", all_posts.len()));
@@ -408,9 +374,6 @@ fn run_toolkit(
 
     if posts.is_empty() {
         emitter.warn("No entries matched the selected filters.");
-        if is_temp_dir {
-            let _ = std::fs::remove_dir_all(&working_dir);
-        }
         return Ok(ProcessingResult {
             entries_processed: 0,
             files_converted: 0,
@@ -529,12 +492,7 @@ fn run_toolkit(
                 }
             };
 
-            let filename_base = if config.keep_original_filename {
-                let orig = src.file_stem().unwrap_or_default().to_string_lossy();
-                format!("{}_{}_{}.", time_str, role, orig)
-            } else {
-                format!("{}_{}", time_str, role)
-            };
+            let filename_base = config.naming.stem(time_str, role, false);
 
             let result: anyhow::Result<PathBuf> = if asset.is_video() {
                 let ext = src.extension().unwrap_or_default().to_string_lossy();
@@ -615,9 +573,6 @@ fn run_toolkit(
 
     metadata.flush(&emitter);
     if emitter.is_aborted() {
-        if is_temp_dir {
-            let _ = std::fs::remove_dir_all(&working_dir);
-        }
         emitter.warn("Processing cancelled by user.");
         anyhow::bail!("Photo processing cancelled by user.");
     }
@@ -649,10 +604,11 @@ fn run_toolkit(
             let fallback_timezone = capture_timezone.or(config.fallback_timezone.as_deref());
             let localized = timezone::localize_post_time_with_fallback(dt, location, config.adjust_timezone, fallback_timezone);
             let timestamp = &localized.filename_prefix;
+            let video = [prim_path, sec_path].iter().any(|path| path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mp4") || ext.eq_ignore_ascii_case("mov")));
 
             if config.create_combined {
                 let ext = config.convert_format.extension();
-                let dest = dir_combined.join(format!("{}_combined.{}", timestamp, ext));
+                let dest = dir_combined.join(format!("{}.{}", composite_stem(&config, timestamp, false, video), ext));
                 match combine_and_save(prim_path, sec_path, &dest, &metadata, pair) {
                     Ok(actual_dest) => {
                         combined_created.fetch_add(1, Ordering::Relaxed);
@@ -672,7 +628,7 @@ fn run_toolkit(
                         if config.create_live_photos {
                             if let Some(bts) = bts_path {
                                 if bts.exists() && matches!(config.convert_format, OutputFormat::Jpeg) && actual_dest.extension().map(|e| e.eq_ignore_ascii_case("jpg") || e.eq_ignore_ascii_case("jpeg")).unwrap_or(false) {
-                                    let base_name = format!("{}_combined", timestamp);
+                                    let base_name = composite_stem(&config, timestamp, false, false);
                                     let result = if config.package_live_photos {
                                         live_photo::create_apple_live_photo_package(
                                             &actual_dest, bts, &dir_live_photos.join(format!("{}.pvt", base_name)),
@@ -705,7 +661,7 @@ fn run_toolkit(
 
             if config.create_reversed {
                 let ext = config.convert_format.extension();
-                let dest = dir_reversed.join(format!("{}_combined_reversed.{}", timestamp, ext));
+                let dest = dir_reversed.join(format!("{}.{}", composite_stem(&config, timestamp, true, video), ext));
                 match combine_and_save(sec_path, prim_path, &dest, &metadata, pair) {
                     Ok(actual_dest) => {
                         reversed_created.fetch_add(1, Ordering::Relaxed);
@@ -713,7 +669,7 @@ fn run_toolkit(
                         if config.create_live_photos {
                             if let Some(bts) = bts_path {
                                 if bts.exists() && matches!(config.convert_format, OutputFormat::Jpeg) && actual_dest.extension().map(|e| e.eq_ignore_ascii_case("jpg") || e.eq_ignore_ascii_case("jpeg")).unwrap_or(false) {
-                                    let base_name = format!("{}_combined_reversed", timestamp);
+                                    let base_name = composite_stem(&config, timestamp, true, false);
                                     let result = if config.package_live_photos {
                                         live_photo::create_apple_live_photo_package(
                                             &actual_dest, bts, &dir_live_photos.join(format!("{}.pvt", base_name)),
@@ -768,9 +724,6 @@ fn run_toolkit(
         let _ = cleanup::remove_backup_files(&dir_reversed);
     }
 
-    if is_temp_dir {
-        let _ = std::fs::remove_dir_all(&working_dir);
-    }
 
     let mut result = ProcessingResult {
         entries_processed: counter.load(Ordering::Relaxed),
@@ -925,4 +878,13 @@ fn combine_and_save(
         let _ = metadata.write(dest, dt, pair.location, pair.caption, pair.capture_timezone, !config.create_motion_photos && !config.create_live_photos);
     }
     Ok(dest.to_path_buf())
+}
+
+fn composite_stem(config: &ToolkitConfig, time: &str, reversed: bool, video: bool) -> String {
+    let kind = if !video && matches!(config.combine_mode, CombineMode::SideBySide) {
+        "combined_sidebyside"
+    } else {
+        "combined_pip"
+    };
+    config.naming.stem(time, kind, reversed)
 }

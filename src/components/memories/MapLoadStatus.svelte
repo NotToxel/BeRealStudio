@@ -1,6 +1,5 @@
 <script lang="ts">
   import Skeleton from '../Skeleton.svelte';
-  import MapPin from 'lucide-svelte/icons/map-pin';
   import LoaderCircle from 'lucide-svelte/icons/loader-circle';
   import AlertTriangle from 'lucide-svelte/icons/triangle-alert';
 
@@ -13,19 +12,43 @@
 <div class="map-status">
   {#if !onRetry}
     <div class="placeholder" aria-hidden="true">
-      <div class="tools">
-        <Skeleton width="140px" height="36px" />
-        <Skeleton width="220px" height="34px" />
+      <div class="summary surface">
+        <Skeleton width="80px" height="12px" />
+        <Skeleton width="100px" height="10px" />
       </div>
-      <div class="results">
-        <Skeleton width="45%" height="20px" />
-        {#each [70, 54, 82, 62, 74] as width}
+      <div class="actions surface">
+        {#each [104, 96, 116] as width}
+          <Skeleton width={width + 'px'} height="34px" />
+        {/each}
+      </div>
+      <div class="tools surface">
+        <Skeleton height="32px" />
+        <Skeleton height="32px" />
+        <div class="split"><Skeleton height="32px" /><Skeleton height="32px" /></div>
+        <Skeleton height="32px" />
+      </div>
+      <div class="legend surface">
+        <Skeleton width="74%" height="10px" />
+        <Skeleton height="7px" />
+        <div><Skeleton width="28%" height="7px" /><Skeleton width="22%" height="7px" /></div>
+      </div>
+      <div class="credit surface"><Skeleton height="10px" /></div>
+      <div class="results surface">
+        <div class="heading">
+          <div class="lines"><Skeleton width="103px" height="14px" /><Skeleton width="56px" height="10px" /></div>
+          <Skeleton width="74px" height="32px" />
+          <Skeleton width="26px" height="26px" />
+        </div>
+        <div class="tabs"><Skeleton height="30px" /><Skeleton height="30px" /></div>
+        {#each [70, 54, 82, 62, 74, 52, 75] as width}
           <div class="result">
-            <Skeleton width="56px" height="70px" />
-            <div>
-              <Skeleton width={width + '%'} height="14px" />
+            <div class="portrait"><Skeleton height="100%" /><span class="bereal-preview-inset"></span></div>
+            <div class="lines">
+              <Skeleton width="72%" height="12px" />
               <Skeleton width="42%" height="10px" />
+              <Skeleton width={width + '%'} height="12px" />
             </div>
+            <Skeleton width="14px" height="14px" />
           </div>
         {/each}
       </div>
@@ -33,18 +56,15 @@
   {/if}
   <div class="message" class:failed={!!onRetry}>
     <div class="status-content" role={onRetry ? 'alert' : 'status'}>
-      <div class="status-icon" aria-hidden="true">
-        {#if onRetry}<AlertTriangle size={23} />{:else}<MapPin size={23} />{/if}
-      </div>
-      <h3>{title}</h3>
+      <h3>
+        {#if onRetry}<AlertTriangle size={19} aria-hidden="true" />
+        {:else}<span class="loading-indicator" aria-hidden="true"><LoaderCircle size={18} /></span>{/if}
+        {title}
+      </h3>
       <p>{detail}</p>
     </div>
     <div class="status-actions">
-      {#if onRetry}
-        <button type="button" class="btn btn-primary btn-sm" on:click={onRetry}>Retry map</button>
-      {:else}
-        <span class="loading-indicator" aria-hidden="true"><LoaderCircle size={16} /></span>
-      {/if}
+      {#if onRetry}<button type="button" class="btn btn-primary btn-sm" on:click={onRetry}>Retry map</button>{/if}
       <button type="button" class="btn btn-secondary btn-sm" on:click={onBrowse}>Back to Memories</button>
     </div>
   </div>
@@ -52,85 +72,85 @@
 
 <style>
   .map-status {
+    container-type: size;
     position: relative;
-    overflow: auto;
-    overscroll-behavior: contain;
-    display: grid;
     flex: 1;
-    place-content: safe center;
-    justify-items: center;
-    gap: 16px;
     min-width: 0;
     min-height: 0;
-    padding: 24px;
-    text-align: center;
-    color: #f7f9fc;
-    background: #121b2b;
-    border-radius: 14px;
-  }
-  .placeholder {
-    --skeleton-color: #273a50;
-    position: absolute;
-    inset: 16px;
-    display: flex;
-    justify-content: space-between;
-    pointer-events: none;
-  }
-  .tools, .result > div { display: grid; align-content: start; gap: 10px; }
-  .results {
-    width: 420px;
-    padding: 20px;
     overflow: hidden;
-    background: #101923;
-    border: 1px solid #57718855;
+    color: var(--text-main);
+    background: var(--bg-input);
     border-radius: var(--radius-lg);
   }
-  .result {
-    display: grid;
-    grid-template-columns: 56px 1fr;
-    gap: 14px;
+  .placeholder {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    --skeleton-color: var(--border-subtle);
+  }
+  .surface {
+    position: absolute;
+    left: 16px;
+    display: flex;
     align-items: center;
-    margin-top: 22px;
-  }
-  .message {
-    position: relative;
-    display: grid;
-    gap: 16px;
-    justify-items: center;
-    margin-right: 420px;
-  }
-  .message.failed { margin-right: 0; }
-  .status-content { width: min(36ch, 100%); }
-  .status-content p { min-height: 3em; }
-  @media (max-width: 1100px) {
-    .results { width: 360px; }
-    .message { margin-right: 360px; }
-  }
-  @media (max-width: 840px), (max-height: 660px) {
-    .placeholder { display: none; }
-    .message { margin-right: 0; }
-  }
-  .status-icon {
-    display: grid;
-    place-items: center;
-    width: 46px;
-    height: 46px;
-    margin: 0 auto 12px;
-    border: 1px solid #345069;
+    gap: 3px;
+    padding: 4px;
+    background: var(--bg-card);
+    border: 1px solid var(--border-medium);
     border-radius: var(--radius-md);
-    color: #b8e8ff;
-    background: #18283b;
   }
-  h3 { margin: 0; font-size: 16px; }
-  p { margin: 6px 0 0; color: #beccdb; font-size: var(--type-control); line-height: 1.5; }
-  .status-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; }
-  .loading-indicator { display: grid; place-items: center; color: #b8e8ff; animation: spin 1.2s linear infinite; }
-  @media (max-height: 660px) {
-    .map-status { padding: 10px; }
-    .message { gap: 8px; }
-    .status-icon { display: none; }
-    .status-content { width: min(52ch, 100%); }
+  .summary { top: 16px; height: 38px; gap: 12px; padding: 0 12px; }
+  .actions { top: 62px; }
+  .tools { top: 116px; flex-direction: column; width: 64px; }
+  .split, .tabs { display: grid; grid-template-columns: 1fr 1fr; width: 100%; gap: 5px; }
+  .split { grid-template-columns: 1.5fr 1fr; gap: 2px; }
+  .credit { bottom: max(42px, var(--credit-inset, 0px)); width: 210px; height: 26px; padding: 7px; }
+  .legend { bottom: calc(max(42px, var(--credit-inset, 0px)) + 30px); width: 148px; height: 65px; padding: 10px; display: grid; gap: 8px; }
+  .legend div { display: flex; justify-content: space-between; }
+  .results {
+    inset: 16px 16px 16px auto;
+    width: var(--map-panel-width, clamp(300px, 36%, 420px));
+    display: block;
+    overflow: hidden;
+    padding: 0 12px;
+    border-radius: var(--radius-lg);
+  }
+  .heading, .result { display: flex; align-items: center; gap: 12px; }
+  .heading { height: 69px; padding: 0 2px; }
+  .lines { display: grid; gap: 7px; flex: 1; min-width: 0; }
+  .tabs { padding: 4px; border-radius: var(--radius-md); margin-bottom: 10px; background: var(--bg-input); }
+  .result { padding: 8px 24px 8px 8px; }
+  .portrait { position: relative; width: 94px; aspect-ratio: 3 / 4; flex: none; }
+  .portrait span { inset: 3.78% auto auto 3.78%; width: 42%; background: var(--bg-card); --bereal-preview-inset-fill: var(--border-medium); }
+  .portrait span::before { inset: 2px; }
+  .message {
+    position: absolute;
+    inset: 112px calc(var(--map-panel-width, clamp(300px, 36%, 420px)) + 24px) 110px var(--map-tool-left, 88px);
+    overflow: auto;
+    display: grid;
+    align-content: safe center;
+    justify-items: center;
+    gap: 14px;
+    padding: 8px;
+    text-align: center;
+    overscroll-behavior: contain;
+  }
+  .message.failed { inset: 0; }
+  h3, .status-actions { display: flex; align-items: center; justify-content: center; gap: 8px; }
+  h3 { margin: 0; font-size: 16px; font-weight: 650; }
+  .status-actions { flex-wrap: wrap; }
+  .failed h3 :global(svg) { color: var(--status-warning); }
+  p { margin: 6px auto 0; min-height: 3em; max-width: 38ch; color: var(--text-secondary); font-size: var(--type-control); line-height: 1.5; }
+  .loading-indicator { display: grid; color: var(--status-info); }
+  @container (height < 530px) {
+    .legend { display: none; }
+    .message:not(.failed) { bottom: 50px; }
+    .credit { width: 124px; }
+  }
+  @container (width < 705px) or (height < 340px) {
+    .placeholder { display: none; }
+    .message:not(.failed) { inset: 0; }
   }
   @keyframes spin { to { transform: rotate(360deg); } }
-  @media (prefers-reduced-motion: reduce) { .loading-indicator { animation: none; } }
+  @media (prefers-reduced-motion: no-preference) { .loading-indicator { animation: spin 1.2s linear infinite; } }
 </style>

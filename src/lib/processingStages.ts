@@ -2,19 +2,19 @@ import type { ProcessingStage } from './types';
 
 const labels: Record<ProcessingStage, string> = {
   Starting: 'Starting',
-  Publishing: 'Saving output',
-  Extracting: 'Extracting archive',
-  Scanning: 'Scanning source',
-  Parsing: 'Reading posts',
-  Converting: 'Converting photos',
-  Compositing: 'Compositing photos',
-  WritingExif: 'Writing metadata',
-  Cleanup: 'Cleaning up',
+  Publishing: 'Saving Output',
+  Extracting: 'Extracting Archive',
+  Scanning: 'Scanning Source',
+  Parsing: 'Reading Posts',
+  Converting: 'Converting Photos',
+  Compositing: 'Compositing Photos',
+  WritingExif: 'Writing Metadata',
+  Cleanup: 'Cleaning Up',
   Complete: 'Complete',
-  LoadingAudio: 'Analyzing audio',
-  Geocoding: 'Resolving locations',
-  RenderingFrames: 'Rendering frames',
-  EncodingVideo: 'Encoding video',
+  LoadingAudio: 'Analyzing Audio',
+  Geocoding: 'Resolving Locations',
+  RenderingFrames: 'Rendering Frames',
+  EncodingVideo: 'Encoding Video',
 };
 
 export function processingStageLabel(stage: ProcessingStage): string {

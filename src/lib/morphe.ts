@@ -1,7 +1,7 @@
 import { navigation } from './navigation';
 import { emptyProgress, processImages, type Task } from './imageQueue';
 import { writable, get } from 'svelte/store';
-import { safeInvoke, isTauri } from './tauri';
+import { safeInvoke, transfer, isTauri } from './tauri';
 import type { ExplorerMemory } from './types';
 
 export type Reaction = { username: string; postedAt: string; emoji: string; url: string };
@@ -95,6 +95,7 @@ export function audienceLabel(value: string) {
 }
 export const details = navigation.store<{ memory: ExplorerMemory; tab: string; galleryIds?: string[] } | null>('memories:social-detail',null,true);
 let generation = 0;
+let batch: AbortController | undefined;
 export async function setting(value?: boolean) {
   const enabled = isTauri() ? await safeInvoke<boolean>('morphe_setting', { value }) : false;
   experimentalMorpheImport.set(enabled);
@@ -119,6 +120,7 @@ export async function setting(value?: boolean) {
 }
 export function cancelDownloads() {
   generation++;
+  batch?.abort();
   if (get(downloads).running) void safeInvoke('morphe_cache', { action: 'stop' }).catch(() => {});
   downloads.update((d) => ({ ...d, running: false, paused: false, cancelled: true }));
 }
@@ -165,6 +167,7 @@ export function assets(lib: Library, me?: string) {
 export async function startImages(tasks: Task[], refresh = false, retry = false) {
   if (get(downloads).running || !get(experimentalMorpheImport) || !tasks.length) return;
   const run = ++generation;
+  const { signal } = batch = new AbortController();
   imageSummary.set(true);
   const previous = get(downloads);
   const retryKeys = new Set(tasks.map((t) => t.key));
@@ -195,7 +198,7 @@ export async function startImages(tasks: Task[], refresh = false, retry = false)
   await processImages(
     pending,
     async (task) => {
-      const path = await safeInvoke<string>('download_morphe_image', { key: task.key, account: task.account });
+      const path = await transfer<string>('download_morphe_image', { key: task.key, account: task.account }, signal);
       if (!active()) return;
       missing.delete(task.key);
       // The backend names each preview with the SHA-256 of the original bytes.
@@ -222,10 +225,15 @@ export async function startImages(tasks: Task[], refresh = false, retry = false)
   rememberMissing([...missing]);
   downloads.set({ ...state, running: false, paused: false });
 }
-export async function fetchAvatar(user: string, account?: string) {
+export async function fetchAvatar(user: string, account: string | undefined, signal: AbortSignal) {
   if (get(downloads).running) return;
   avatarJobs.update((j) => ({ ...j, [user]: 'Checking…' }));
-  await startImages([{ key: '@' + user, user, category: 'Profiles', account }], true);
+  signal.addEventListener('abort', cancelDownloads, { once: true });
+  try {
+    await startImages([{ key: '@' + user, user, category: 'Profiles', account }], true);
+  } finally {
+    signal.removeEventListener('abort', cancelDownloads);
+  }
   avatarJobs.update((j) => (j[user] === 'Checking…' ? { ...j, [user]: 'Cancelled' } : j));
 }
 export function stamp(time: string, m: ExplorerMemory, showWeekday = false) {

@@ -51,12 +51,28 @@ try {
     console.error(await page.evaluate(() => document.body.innerText.slice(0, 700)), errors);
     throw error;
   });
-  // The bundled demo has a single month. Add a second month to exercise traversal.
-  await page.evaluate(async () => {
-    const url = performance.getEntriesByType('resource').find(entry => entry.name.includes('/src/lib/memoriesStore.ts')).name;
-    const { explorerData } = await import(url);
-    explorerData.update(data => ({ ...data, uniqueMonths: ['2024-07', ...data.uniqueMonths] }));
+  assert(!await exists('.calendar-view-container'), 'Calendar should wait for the first visit');
+  const flashing = await page.evaluate(async () => {
+    const seen = new Set();
+    const listen = event => {
+      if (event.propertyName === 'visibility' &&
+          event.target.matches('.filter-chip, .count-pill, .month-select-btn, .card-late-pill, .month-check-box, .dot-inner-core')) {
+        seen.add(event.target.className);
+      }
+    };
+    document.addEventListener('transitionrun', listen);
+    try {
+      for (const title of ['Home', 'Memories Explorer', 'Home', 'Memories Explorer']) {
+        document.querySelector(`[title="${title}"]`).click();
+        await new Promise(resolve => setTimeout(resolve, 80));
+      }
+      return [...seen];
+    } finally {
+      document.removeEventListener('transitionrun', listen);
+    }
   });
+  assert.deepEqual(flashing, [], 'Returning to Memories must not animate inherited visibility');
+  const retainedCard = await page.$('.grid-card-wrap');
   await clickText('.segment-btn', 'Calendar');
   await page.waitForSelector('.month-title-text');
   const month = await page.$eval('.month-title-text', element => element.textContent);
@@ -74,6 +90,9 @@ try {
   console.log('PASS calendar months and nested picker');
 
   await clickText('.segment-btn', 'Memories');
+  assert(await retainedCard.evaluate(card => card.isConnected && !!card.querySelector('.card-caption-strip')),
+    'Returning from Calendar should preserve the visible card and its metadata');
+  await retainedCard.dispose();
   await page.click('.grid-card-wrap'); await pause();
   assert(await exists('.feed-modal-backdrop'));
   await page.evaluate(async () => {

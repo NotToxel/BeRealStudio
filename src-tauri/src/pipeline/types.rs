@@ -144,7 +144,8 @@ pub struct ToolkitConfig {
     pub adjust_timezone: bool,
     #[serde(default)]
     pub fallback_timezone: Option<String>,
-    pub keep_original_filename: bool,
+    #[serde(default, skip_serializing)]
+    pub naming: super::naming::Naming,
     pub cleanup_intermediates: bool,
 }
 
@@ -173,7 +174,7 @@ impl Default for ToolkitConfig {
             embed_exif: true,
             adjust_timezone: true,
             fallback_timezone: None,
-            keep_original_filename: false,
+            naming: Default::default(),
             cleanup_intermediates: true,
         }
     }

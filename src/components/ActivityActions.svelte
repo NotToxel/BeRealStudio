@@ -31,18 +31,18 @@
 
       if (outputKind === 'file') {
         const video = item.type === 'recapper' || /\.(?:mp4|mov|m4v|webm|mkv|avi)$/i.test(path);
-        actions.push({ label: video ? 'Play directly' : 'Open file', path, icon: video ? Play : ExternalLink, run: openFile });
+        actions.push({ label: video ? 'Play Directly' : 'Open File', path, icon: video ? Play : ExternalLink, run: openFile });
       }
-      actions.push({ label: 'Show in folder', path, icon: FolderOpen, run: showInFolder });
+      actions.push({ label: 'Show in Folder', path, icon: FolderOpen, run: showInFolder });
     }
     if (item.recoveryPath) {
-      actions.push({ label: 'Open recovery folder', path: item.recoveryPath, icon: FolderOpen, run: showInFolder });
+      actions.push({ label: 'Open Recovery Folder', path: item.recoveryPath, icon: FolderOpen, run: showInFolder });
     }
     if (item.type === 'morphe' && item.inputPath) {
-      actions.push({ label: 'Show backup in folder', path: item.inputPath, icon: FolderOpen, run: showInFolder });
+      actions.push({ label: 'Show Backup in Folder', path: item.inputPath, icon: FolderOpen, run: showInFolder });
     }
     if (item.type === 'archive' && item.inputPath) {
-      actions.push({ label: 'Show archive in folder', path: item.inputPath, icon: FolderOpen, run: showInFolder });
+      actions.push({ label: 'Show Archive in Folder', path: item.inputPath, icon: FolderOpen, run: showInFolder });
     }
     return actions;
   }
@@ -54,7 +54,7 @@
       await action.run(action.path);
     } catch (error) {
       activeError.set({
-        title: 'Activity action failed',
+        title: 'Activity Action Failed',
         message: `Could not ${action.label.toLowerCase()}.\n${action.path}`,
         details: String(error),
       });

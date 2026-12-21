@@ -8,6 +8,7 @@
   import { explorerFilter, visualQuery, photoSearchMatches, photoSearchMode } from '$lib/memoriesStore';
   import { getPhotoSearchStatus, pausePhotoSearch, photoSearchSetup, startPhotoSearch, type SetupStatus } from '$lib/photoSearchSetup';
   import { safeInvoke } from '$lib/tauri';
+  import { currentView } from '$lib/stores';
   import type { ExplorerData } from '$lib/types';
 
   function searchMessage(error: string) {
@@ -67,13 +68,16 @@
   $: downloadSize = Math.ceil((status ? status.total - status.downloaded : 156_000_000) / 1_000_000);
   $: resumable = phase === 'paused' || phase === 'error' || (status?.savedIndex && !status.completedIndex)
     || (status && status.downloaded > 0 && !status.baseReady);
-  $: indexId = open && indexed > 0 ? setup?.id : undefined;
+  $: indexId = open && (indexed > 0 || setup?.metadataReady) ? setup?.id : undefined;
   $: schedule(indexId, open && $visualQuery ? JSON.stringify($visualQuery) : '', indexed, complete);
   $: ready = complete && indexed > 0;
   $: percent = progress?.total ? Math.round(100 * progress.completed / progress.total) : 0;
   $: label = ready || (!phase && status?.completedIndex && status.baseReady) ? 'AI Search'
     : busy ? (progress?.stage === 'downloading' || (!progress && !hasModel) ? 'Downloading' : 'Indexing') + ' · ' + percent + '%'
     : resumable ? 'AI Search · Resume' : status?.baseReady ? 'AI Search · Index' : 'AI Search · Setup';
+  $: if ((!panel || $currentView !== 'memories') && setup && phase === 'running' && progress?.stage === 'downloading') {
+    pausePhotoSearch(setup.id);
+  }
   $: if (ready && !searchError) panel = false;
   $: if (searchError) panel = true;
   onMount(() => { void readStatus(true); });
@@ -193,6 +197,7 @@
 
   onDestroy(() => {
     disposed = true;
+    if (setup && busy && progress?.stage !== 'indexing') pausePhotoSearch(setup.id);
     clearInterval(rotation);
     clearTimeout(timer);
     photoSearchMatches.set(null);
@@ -210,13 +215,13 @@
           </div>
           <button type="button" class="btn btn-primary btn-sm" disabled={checking && !status && !resumable} on:click={enable}>
             {#if !hasModel}<Download size={14} />{/if}
-            {#if resumable}Resume setup{:else if hasModel}Index this archive{:else}Download models and index · {downloadSize} MB{/if}
+            {#if phase === 'error'}Retry setup{:else if resumable}Resume setup{:else if hasModel}Index this archive{:else}Download models and index · {downloadSize} MB{/if}
           </button>
         </div>
         {#if otherBusy}
           <p class="hint">Starting here pauses setup for the other archive.</p>
         {:else if $explorerFilter.searchQuery}
-          <p class="hint">Your search will start when the first photos are ready.</p>
+          <p class="hint">Text and filters work locally. Visual matches appear as photos are indexed.</p>
         {:else if !hasModel && !resumable}
           <p class="hint">One-time download. You can keep browsing while your photos are indexed.</p>
         {/if}
@@ -254,9 +259,9 @@
           {:else if indexed > 0}
             {indexed.toLocaleString()} memories searchable so far. Results update as indexing continues.
           {:else if $explorerFilter.searchQuery}
-            Your search will start when the first photos are ready.
+            Text and filters work locally. Visual matches appear as photos are indexed.
           {:else}
-            You can close this panel and keep browsing.
+            {progress?.stage === 'downloading' ? 'Closing this panel pauses the download.' : 'You can close this panel and keep browsing.'}
           {/if}
         </p>
       {/if}

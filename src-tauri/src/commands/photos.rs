@@ -185,6 +185,7 @@ struct ModelProgress {
 
 #[tauri::command]
 pub async fn download_orientation_model(
+    transfer_id: String,
     app: AppHandle,
     force: Option<bool>,
 ) -> Result<OrientationModelStatus, String> {
@@ -192,7 +193,7 @@ pub async fn download_orientation_model(
         return Err("The orientation model is already downloading.".into());
     }
     let _guard = DownloadGuard;
-    let result = async {
+    let result = super::network::transfer(transfer_id, async {
         let path = model_path(&app).map_err(anyhow::Error::msg)?;
         let check_path = path.clone();
         let valid = tauri::async_runtime::spawn_blocking(move || {
@@ -205,7 +206,8 @@ pub async fn download_orientation_model(
                 PartialFile(path.with_extension(format!("{}.part", uuid::Uuid::new_v4())));
             let mut file = fs::File::create(&partial.0)?;
             let client = reqwest::Client::builder()
-                .connect_timeout(Duration::from_secs(30))
+                .connect_timeout(Duration::from_secs(6))
+                .read_timeout(Duration::from_secs(12))
                 .timeout(Duration::from_secs(600))
                 .build()?;
             let mut response = client.get(MODEL_URL).send().await?.error_for_status()?;
@@ -257,31 +259,18 @@ pub async fn download_orientation_model(
             bytes: MODEL_BYTES,
             version: MODEL_VERSION,
         })
-    }
-    .await;
-    result.map_err(|e| format!("Unable to download the orientation model: {e:#}"))
+    }).await;
+    result.map_err(|e| if e.is::<reqwest::Error>() {
+        "Connection interrupted. Check your internet connection and retry.".to_string()
+    } else { format!("Unable to download the orientation model: {e:#}") })
 }
 
-/// On Windows, rename cannot overwrite an existing file. Retain the previous
-/// model until the verified replacement is installed, and restore it on failure.
+/// The verified partial is a sibling, so replacement requires a single rename.
 fn replace_verified_model(partial: &Path, destination: &Path) -> anyhow::Result<()> {
     if destination.exists() && !destination.is_file() {
         anyhow::bail!("The orientation model destination is not a file");
     }
-    let backup = destination.with_extension(format!("{}.backup", uuid::Uuid::new_v4()));
-    let had_previous = destination.exists();
-    if had_previous {
-        fs::rename(destination, &backup)?;
-    }
-    if let Err(error) = fs::rename(partial, destination) {
-        if had_previous {
-            fs::rename(&backup, destination).map_err(|restore| anyhow::anyhow!("Model replacement failed ({error}); restore the previous model from {} ({restore})", backup.display()))?;
-        }
-        return Err(error.into());
-    }
-    if had_previous {
-        let _ = fs::remove_file(&backup);
-    }
+    fs::rename(partial, destination)?;
     Ok(())
 }
 

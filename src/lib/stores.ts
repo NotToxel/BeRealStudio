@@ -1,3 +1,5 @@
+import { recapName } from './exportDefaults';
+import { getSystemTimezone } from './timezones';
 import { DEFAULT_IMAGE_QUALITY } from './exportDefaults';
 import { navigation } from './navigation';
 import { get, writable } from 'svelte/store';
@@ -36,8 +38,7 @@ export const defaultToolkitConfig: ToolkitConfig = {
   packageLivePhotos: false,
   embedExif: true,
   adjustTimezone: true,
-  fallbackTimezone: 'Europe/London',
-  keepOriginalFilename: false,
+  fallbackTimezone: getSystemTimezone(),
   cleanupIntermediates: true,
 };
 
@@ -115,9 +116,9 @@ export function getSensibleRecapOutputPath(inputFolder: string): string {
   // If the input folder is inside combined/singles/etc., save recap.mp4 in the parent folder
   if (clean.endsWith('/combined') || clean.endsWith('/singles') || clean.endsWith('/combined_reversed')) {
     const parent = lastSlash !== -1 ? inputFolder.slice(0, lastSlash) : inputFolder;
-    return `${parent}${sep}BeReal_Recap.mp4`;
+    return `${parent}${sep}${recapName()}`;
   }
-  return `${inputFolder.replace(/[\\/]+$/, '')}${sep}BeReal_Recap.mp4`;
+  return `${inputFolder.replace(/[\\/]+$/, '')}${sep}${recapName()}`;
 }
 
 // Automatically link toolkit output to recapper input if recapper input is empty

@@ -4,6 +4,29 @@ use zip::ZipArchive;
 
 use crate::pipeline::{parser, types::ArchiveInfo};
 
+/// Normalize Windows ZIP entries before validating them on Unix.
+pub(super) fn zip_relative_path(name: &str) -> Option<std::path::PathBuf> {
+    let normalized = name.replace('\\', "/");
+    if normalized.contains('\0') || normalized.as_bytes().get(1) == Some(&b':') {
+        return None;
+    }
+    let path = Path::new(&normalized);
+    if !path.components().all(|part| matches!(part,
+        std::path::Component::Normal(_) | std::path::Component::CurDir
+    )) || path.file_name().is_none() {
+        return None;
+    }
+    Some(path.to_owned())
+}
+
+#[test]
+fn zip_paths_are_relative_after_normalization() {
+    assert_eq!(zip_relative_path(r"Photos\post\é.webp").unwrap(), Path::new("Photos/post/é.webp"));
+    for invalid in [r"..\file", r"Photos\..\file", r"\file", "/file", r"C:\file", "."] {
+        assert!(zip_relative_path(invalid).is_none());
+    }
+}
+
 /// Scan an input path (folder or extracted zip) and return archive metadata.
 #[tauri::command]
 pub async fn scan_archive(path: String, include_preview: Option<bool>) -> Result<ArchiveInfo, String> {
@@ -40,12 +63,12 @@ pub async fn extract_zip(zip_path: String, dest_dir: String) -> Result<String, S
 
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
-        let outpath = match entry.enclosed_name() {
+        let outpath = match zip_relative_path(entry.name()) {
             Some(p) => dest.join(p),
             None => continue,
         };
 
-        if entry.name().ends_with('/') {
+        if entry.is_dir() {
             std::fs::create_dir_all(&outpath).map_err(|e| e.to_string())?;
         } else {
             if let Some(parent) = outpath.parent() {

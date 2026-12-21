@@ -106,7 +106,7 @@
       <div class="title-info">
         <div class="stage-row">
           <h1 class="title-md font-bold text-white">
-            {!$isProcessing ? 'No operation running' : $progressState.stage === 'Starting' ? 'Starting job…' : $progressState.stage === 'Publishing' ? 'Saving output…' : !isRecapper ? 'Processing photos…' : 'Generating recap video…'}
+            {!$isProcessing ? 'No Operation Running' : $progressState.stage === 'Starting' ? 'Starting Job…' : $progressState.stage === 'Publishing' ? 'Saving Output…' : !isRecapper ? 'Processing Photos…' : 'Generating Recap Video…'}
           </h1>
           <span class="badge {isRecapper ? 'badge-purple' : 'badge-yellow'}" role="status">{processingStageLabel($progressState.stage)}</span>
         </div>
@@ -121,7 +121,7 @@
     <div class="actions-group">
       <button type="button" class="btn btn-secondary btn-sm" on:click={handleRunInBackground} title="Continue working while processing runs in background">
         <Minimize2 size={14} />
-        <span>{$isProcessing ? 'Run in background' : 'Return to configuration'}</span>
+        <span>{$isProcessing ? 'Run in Background' : 'Return to Configuration'}</span>
       </button>
 
       <button type="button" class="btn btn-danger btn-sm" on:click={handleCancelClick} disabled={!$isProcessing || pending || $progressState.stage === "Publishing" || $progressState.stage === "Starting"}>
@@ -141,11 +141,11 @@
     <p class="text-rose-400 text-sm" role="alert">{cancellationError}</p>
   {/if}
 
-  <Modal bind:open={showCancelModal} title="Cancel photo processing?" maxWidth="460px">
+  <Modal bind:open={showCancelModal} title="Cancel Photo Processing?" maxWidth="460px">
     <svelte:fragment slot="title">
       <div class="modal-head-row">
         <AlertTriangle size={20} class="text-amber-400" />
-        <h3 class="title-sm font-bold text-white">Cancel photo processing?</h3>
+        <h3 class="title-sm font-bold text-white">Cancel Photo Processing?</h3>
       </div>
     </svelte:fragment>
 
@@ -161,15 +161,15 @@
     <svelte:fragment slot="footer">
       <div class="cancel-modal-actions">
         <button type="button" class="btn btn-secondary btn-sm" on:click={() => (showCancelModal = false)}>
-          Continue processing
+          Continue Processing
         </button>
         <button type="button" class="btn btn-secondary btn-sm text-amber-400" on:click={() => handleConfirmCancel(false)}>
           <Check size={13} />
-          <span>Keep files and cancel</span>
+          <span>Keep Files and Cancel</span>
         </button>
         <button type="button" class="btn btn-danger btn-sm" disabled={!job} on:click={() => handleConfirmCancel(true)}>
           <Trash2 size={13} />
-          <span>Delete files and cancel</span>
+          <span>Delete Files and Cancel</span>
         </button>
       </div>
     </svelte:fragment>
@@ -180,7 +180,7 @@
       <div class="dest-info">
         <FolderOpen size={16} class={isRecapper ? 'text-purple-400' : 'text-amber-400'} />
         <div class="dest-text-group">
-          <span class="dest-label">Output folder</span>
+          <span class="dest-label">Output Folder</span>
           <span class="dest-path tabular-nums text-muted">{currentOutputPath}</span>
         </div>
       </div>
@@ -188,10 +188,10 @@
         type="button"
         class="btn btn-secondary btn-xs"
         on:click={handleOpenOutputFolder}
-        title="Open destination folder in system file explorer"
+        title="Open Destination Folder in system file explorer"
       >
         <ExternalLink size={12} />
-        <span>Open destination folder</span>
+        <span>Open Destination Folder</span>
       </button>
     </div>
   {/if}

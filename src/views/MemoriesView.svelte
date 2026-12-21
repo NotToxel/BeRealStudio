@@ -1,4 +1,6 @@
 <script lang="ts">
+  let guideOpen = false;
+  import ArchiveGuide from "$components/ArchiveGuide.svelte";
   import CircleCheck from "lucide-svelte/icons/circle-check";
   import { experimentalMorpheImport, details, profile } from '$lib/morphe';
   import { libraries, refreshLibraries, resolveLibrary, inspectLibrary, stage,report,finished } from '$lib/libraryManager';
@@ -9,12 +11,14 @@
   import EnhancedImport from '$components/memories/EnhancedImport.svelte';
   import People from '$components/memories/People.svelte';
   import SocialDetail from '$components/memories/SocialDetail.svelte';
+  import Toggle from '../components/Toggle.svelte';
   import Users from 'lucide-svelte/icons/users';
   import NavigationState from '$components/NavigationState.svelte';
   import { onMount } from 'svelte';
   import {
     explorerData,
     isLoadingMemories,
+    importPreviews,
     leaveMemoriesLoad,
     memoriesLoadError,
     activeExplorerView,
@@ -40,7 +44,8 @@
   import RefreshCw from 'lucide-svelte/icons/refresh-cw';
   import Sparkles from 'lucide-svelte/icons/sparkles';
   import ViewLoading from '$components/ViewLoading.svelte';
-  import ArrowRight from 'lucide-svelte/icons/arrow-right';
+  import Film from 'lucide-svelte/icons/film';
+  import type { ActivityRecord } from '$lib/types';
   import FileCode from 'lucide-svelte/icons/file-code';
   import ChevronDown from 'lucide-svelte/icons/chevron-down';
   import X from 'lucide-svelte/icons/circle-x';
@@ -113,9 +118,16 @@
   }
 
   import { friendDirectory } from '$lib/interactionStats';
+  let demoSidecar = false;
+  function setDemoSidecar(enabled: boolean) {
+    demoSidecar = enabled;
+    if (!enabled && $activeExplorerView === "people") activeExplorerView.set("grid");
+    loadDemoExplorer(enabled);
+  }
+
   $: library = $explorerData?.enhanced;
-  $: hasPeople = library ? $experimentalMorpheImport : friendDirectory($explorerData?.friends).size > 0;
-  $: activePath = $explorerData ? $lastScannedArchivePath : '';
+  $: hasPeople = library ? $explorerData?.demo || $experimentalMorpheImport : friendDirectory($explorerData?.friends).size > 0;
+  $: activePath = $explorerData && !$explorerData.demo ? $lastScannedArchivePath : '';
   $: history = $activityHistory.filter(item => !item.id.startsWith('demo_') && ['success','warning'].includes(item.status));
   $: archives = history.filter(item => item.type === 'archive');
   $: links = $experimentalMorpheImport ? $libraries : [];
@@ -151,7 +163,24 @@
       findSource='';
     }catch(e){removeError=String(e)}finally{deleting=false}
   }
-  $: outputs = [...new Set(history.filter(item => item.type !== 'archive').map(item => item.outputPath).filter(Boolean))].slice(0, 3);
+  $: outputs = history.filter((item, index, list) =>
+    item.type !== 'archive' && item.outputPath &&
+    list.findIndex(other => other.type !== 'archive' && other.outputPath === item.outputPath) === index
+  ).slice(0, 3);
+
+  function activityDate(timestamp: string) {
+    const date = new Date(timestamp);
+    return Number.isNaN(date.valueOf()) ? '' : date.toLocaleDateString(undefined, { dateStyle: 'medium' });
+  }
+
+  function exportSummary(item: ActivityRecord) {
+    const kind = item.type === 'recapper' ? 'Recap video'
+      : item.outputKind === 'live-photo-pair' ? 'Live Photo'
+      : item.type === 'toolkit' ? 'Photo export'
+      : item.type === 'morphe' ? 'Morphe' : 'Memory export';
+    const count = item.memoriesCount ?? item.itemCount;
+    return [kind, count > 1 && count.toLocaleString() + ' items', activityDate(item.timestamp)].filter(Boolean).join(' · ');
+  }
   let outputError = '';
 
   async function reveal(path: string) {
@@ -204,7 +233,18 @@
   }
 
   let restoringArchive = !isDemoExplicitlyRequested() && !!$lastScannedArchivePath && !$explorerData;
+  // The route has already delayed its loader while fetching this view.
+  let initialLoad = restoringArchive || $isLoadingMemories;
   $: opening = restoringArchive || $isLoadingMemories;
+  $: if (!opening) initialLoad = false;
+  function leaveImport() {
+    restoringArchive = false;
+    leaveMemoriesLoad();
+  }
+  // Defer the calendar's date groups and photo cards until its first visit.
+  let calendarVisited = false;
+  $: if (opening || !$explorerData) calendarVisited = false;
+  else if ($activeExplorerView === 'calendar') calendarVisited = true;
 
   onMount(() => {
     if (isDemoExplicitlyRequested()) {
@@ -252,7 +292,7 @@
       const edge = Math.min(right, Math.max(button.right, left + menu.offsetWidth));
       menu.style.right = (button.right - edge) + 'px';
       const space = Math.min(window.innerHeight, bounds.bottom) - button.bottom - 16;
-      menu.style.maxHeight = Math.max(0, Math.min(680, space)) + 'px';
+      menu.style.maxHeight = Math.max(0, space) + 'px';
     }
     const observer = new ResizeObserver(fit);
     observer.observe(view);
@@ -273,30 +313,40 @@
           <div class="library-title">Your archives <small>{sources.length}</small></div>
           {#if sources.length>4}<input class="find-source" placeholder="Search archives" aria-label="Search archives" bind:value={findSource}/>{/if}
           {#each sources.filter(path=>[path,links.find(l=>l.path===path)?.original,links.find(l=>l.path===path)?.folder].join(' ').toLowerCase().includes(findSource.toLowerCase())) as path}
-            {@const record = archives.find(item => item.inputPath === path)}
             {@const link=links.find(l=>l.path===path)}
+            {@const record = archives.find(item => item.inputPath === path || item.inputPath === link?.original)}
             {@const label=sourceName(link?.original||link?.folder||path)}
             <div class="source-row" class:current={path===activePath}>
             <button disabled={path===activePath||deleting} class="source-open" title={link?[link.original,link.folder].filter(Boolean).join(' + '):path} on:click={() => {closeArchiveMenu();handleLoadArchive(path)}}>
               {#if path===activePath}<CircleCheck size={17}/>{:else}<FolderOpen size={17}/>{/if}
               <span><b>{label}</b>
-              <small>{link?.original?'Linked to '+sourceName(link.folder):link?'Morphe metadata':path.toLowerCase().endsWith('.zip')?'ZIP archive':'Folder'}{#if link||record} · {(link?.total||record?.memoriesCount||0).toLocaleString()} memories{/if}</small>
+              <small>{link?.original?'Linked to '+sourceName(link.folder):link?'Morphe metadata':path.toLowerCase().endsWith('.zip')?'ZIP archive':'Folder'}{#if (link?.total ?? record?.memoriesCount) != null}&nbsp;· {(link?.total ?? record?.memoriesCount)?.toLocaleString()} memories{/if}</small>
+              {#if record?.dateRange || record?.timestamp}<small>{record.dateRange || activityDate(record.timestamp)}</small>{/if}
               <small class="source-path">{link?.original||link?.folder||path}</small></span>
               <span class="opened">{path===activePath ? 'Current' : 'Open'}</span>
             </button>
-            <button class="remove-source" aria-label={'Remove '+label+' from Studio'} disabled={deleting} title="Remove from Studio…" on:click={()=>requestRemove(path)}><Trash size={15}/></button>
+            <button class="remove-source" aria-label={'Remove '+label+' from Studio'} disabled={deleting} title="Remove from Studio…" on:click={()=>requestRemove(path)}><Trash size={16}/><span>Remove from Studio</span></button>
             </div>
           {:else}<p>No matching archives</p>{/each}
           </div>
         {/if}
         {#if outputs.length}
-          <span class="dropdown-label">Recent exports · Show in folder</span>
-          {#each outputs as path}
-            <button class="archive-dropdown-item" title={path} on:click={() => reveal(path)}>
-              <ArrowRight size={14} /><span class="item-title">{path.split(/[\\/]/).pop() || path}</span>
-            </button>
-          {/each}
-          {#if outputError}<span role="alert">{outputError}</span>{/if}
+          <section class="source-library exports">
+            <h3 class="library-title">Recent exports</h3>
+            {#each outputs as item}
+              {@const path = item.outputPath}
+              <button class="source-row source-open" class:recap-export={item.type === "recapper"} aria-label={"Show in folder - " + path} title={'Show in folder · ' + path} on:click={() => reveal(path)}>
+                {#if item.type === 'recapper'}<Film size={18}/>{:else}<Images size={18}/>{/if}
+                <span>
+                  <b>{path.split(/[\\/]/).filter(Boolean).at(-1) || path}</b>
+                  <small>{exportSummary(item)}</small>
+                  <small class="source-path">{path}</small>
+                </span>
+                <span class="reveal-action" aria-hidden="true"><FolderOpen size={17}/></span>
+              </button>
+            {/each}
+            {#if outputError}<span role="alert">{outputError}</span>{/if}
+          </section>
         {/if}
 {/snippet}
 
@@ -422,7 +472,7 @@
               aria-expanded={isArchiveMenuOpen} title="Switch archive or manage the current archive"
             >
               <FolderOpen size={14} />
-              <span class="archive-name-text">{library?.original ? "GDPR + Morphe" : "Archive"}</span>
+              <span class="archive-name-text">{$explorerData.demo ? "Demo archive" : library?.original ? "GDPR + Morphe" : "Archive"}</span>
               <ChevronDown size={11} class="chevron-icon {isArchiveMenuOpen ? 'rotate-180' : ''}" />
             </button>
 
@@ -436,88 +486,96 @@
                 aria-label="Close archive menu"
               ></button>
 
-              <div class="archive-dropdown-menu" use:fitHeaderMenu>
-                <div class="archive-dropdown-header">
-                  <strong>{$explorerData.memories.length.toLocaleString()} memories</strong>
-                  {#if library?.original || !library}
-                    <span class="dropdown-path" title={library?.original || activePath}><b>GDPR archive</b><span>{library?.original || activePath || 'Demo'}</span></span>
-                  {/if}
-                  {#if library}
-                    <span class="dropdown-path" title={library.folder}><b>Morphe sidecars</b><span>{library.folder}</span></span>
-                    {#if library.matched != null && library.retained != null && library.added != null}
-                      <div class="merge-counts">
-                        <span><b>{library.matched.toLocaleString()}</b>Matched</span>
-                        <span><b>{library.retained.toLocaleString()}</b>GDPR only</span>
-                        <span><b>{library.added.toLocaleString()}</b>Morphe only</span>
-                      </div>
+              <div class="archive-dropdown-menu" class:split={sources.length + outputs.length >= 4} use:fitHeaderMenu>
+                <div class="archive-controls">
+                  <div class="archive-dropdown-header">
+                    <strong>{$explorerData.memories.length.toLocaleString()} memories</strong>
+                    {#if library?.original || !library}
+                      <span class="dropdown-path" title={library?.original || activePath}><b>GDPR archive</b><span>{library?.original || activePath || 'Demo'}</span></span>
                     {/if}
-                  {/if}
-                </div>
+                    {#if library}
+                      <span class="dropdown-path" title={library.folder}><b>Morphe sidecars</b><span>{library.folder}</span></span>
+                      {#if library.matched != null && library.retained != null && library.added != null}
+                        <div class="merge-counts">
+                          <span><b>{library.matched.toLocaleString()}</b>Matched</span>
+                          <span><b>{library.retained.toLocaleString()}</b>GDPR only</span>
+                          <span><b>{library.added.toLocaleString()}</b>Morphe only</span>
+                        </div>
+                      {/if}
+                    {/if}
+                  </div>
 
-                {#if $experimentalMorpheImport}
+                  {#if $explorerData.demo}
+                    <div class="demo-switch">
+                      <Toggle label="Morphe sidecar" checked={!!library} onChange={setDemoSidecar} accentColor="cyan" />
+                    </div>
+                  {:else if $experimentalMorpheImport}
+                    <div class="archive-dropdown-divider"></div>
+                    <span class="dropdown-label">Metadata &amp; sidecars</span>
+                    <EnhancedImport close={closeArchiveMenu} />
+                  {/if}
+
                   <div class="archive-dropdown-divider"></div>
-                  <span class="dropdown-label">Metadata &amp; sidecars</span>
-                  <EnhancedImport close={closeArchiveMenu} />
-                {/if}
+                  <span class="dropdown-label">Switch or manage</span>
+
+                  <button
+                    type="button"
+                    class="archive-dropdown-item zip-action"
+                    on:click={handlePickNewZip}
+                  >
+                    <FileCode size={18} />
+                    <div class="item-text">
+                      <span class="item-title">Open BeReal ZIP archive…</span>
+                      <span class="item-sub">Pick a new .zip export file</span>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    class="archive-dropdown-item"
+                    on:click={handlePickNewFolder}
+                  >
+                    <FolderOpen size={18} />
+                    <div class="item-text">
+                      <span class="item-title">Open folder…</span>
+                      <span class="item-sub">{ $experimentalMorpheImport ? 'BeReal export or Morphe metadata' : 'Extracted BeReal export' }</span>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    class="archive-dropdown-item reload-action"
+                    on:click={() => {
+                      closeArchiveMenu();
+                      if ($explorerData?.demo) loadDemoExplorer(!!library);
+                      else handleLoadArchive($lastScannedArchivePath);
+                    }}
+                  >
+                    <RefreshCw size={18} />
+                    <div class="item-text">
+                      <span class="item-title">Reload current archive</span>
+                      <span class="item-sub">Reopen the saved index and photos</span>
+                    </div>
+                  </button>
+
+                  <div class="archive-dropdown-divider"></div>
+
+                  <button
+                    type="button"
+                    class="archive-dropdown-item item-danger"
+                    on:click={handleDisconnectArchive}
+                  >
+                    <X size={18} />
+                    <div class="item-text">
+                      <span class="item-title">Close archive</span>
+                      <span class="item-sub">Return to archive connection view</span>
+                    </div>
+                  </button>
+                </div>
                 {#if sources.length || outputs.length}
                   <div class="archive-dropdown-divider"></div>
                   {@render recent()}
                 {/if}
-                <div class="archive-dropdown-divider"></div>
-                <span class="dropdown-label">Switch or manage</span>
-
-                <button
-                  type="button"
-                  class="archive-dropdown-item"
-                  on:click={handlePickNewZip}
-                >
-                  <FileCode size={14} class="text-amber-400" />
-                  <div class="item-text">
-                    <span class="item-title">Open BeReal ZIP archive…</span>
-                    <span class="item-sub">Pick a new .zip export file</span>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  class="archive-dropdown-item"
-                  on:click={handlePickNewFolder}
-                >
-                  <FolderOpen size={14} class="text-sky-400" />
-                  <div class="item-text">
-                    <span class="item-title">Open folder…</span>
-                    <span class="item-sub">{ $experimentalMorpheImport ? 'BeReal export or Morphe metadata' : 'Extracted BeReal export' }</span>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  class="archive-dropdown-item"
-                  on:click={() => {
-                    closeArchiveMenu();
-                    handleLoadArchive($lastScannedArchivePath);
-                  }}
-                >
-                  <RefreshCw size={14} class="text-emerald-400" />
-                  <div class="item-text">
-                    <span class="item-title">Reload current archive</span>
-                    <span class="item-sub">Reopen the saved index and photos</span>
-                  </div>
-                </button>
-
-                <div class="archive-dropdown-divider"></div>
-
-                <button
-                  type="button"
-                  class="archive-dropdown-item item-danger"
-                  on:click={handleDisconnectArchive}
-                >
-                  <X size={14} class="text-rose-400" />
-                  <div class="item-text">
-                    <span class="item-title">Close archive</span>
-                    <span class="item-sub">Return to archive connection view</span>
-                  </div>
-                </button>
               </div>
             {/if}
           </div>
@@ -542,13 +600,13 @@
     </div>
   {/if}
   {#if opening}
-    <ViewLoading name="Memories" detail="Reading photos and indexing your archive."
-      leave={$isLoadingMemories ? leaveMemoriesLoad : undefined} />
+    <ViewLoading name="Memories" immediate={initialLoad} previews={$importPreviews} detail="Reading photos and indexing your archive."
+      leave={$isLoadingMemories ? leaveImport : undefined} />
   {:else if !$explorerData}
-    <div class="connect-archive-card card">
+    <div class="connect-archive-card">
       <div class="connect-head">
         <div class="connect-icon-wrap">
-          <Images size={28} class="text-sky-400" />
+          <Images size={28}/>
         </div>
         <div class="connect-text">
           <h2 class="title-md">Open your memories</h2>
@@ -566,9 +624,17 @@
       {/if}
 
       <div class="source-actions">
-        <button class="btn btn-accent-sky" on:click={handlePickNewZip}><FileCode size={17}/>Open ZIP</button>
+        <button class="btn btn-secondary zip-action" on:click={handlePickNewZip}><FileCode size={17}/>Open ZIP</button>
         <button class="btn btn-secondary" on:click={handlePickNewFolder}><FolderOpen size={17}/>Open folder</button>
-        <button class="btn btn-secondary btn-sm" on:click={() => loadDemoExplorer()}><Sparkles size={13}/>Try demo archive</button>
+        <button type="button" class="btn btn-secondary btn-sm" on:click={() => guideOpen = true}>How do I get my archive?</button>
+      </div>
+      <div class="demo-actions">
+        <Sparkles size={20}/>
+        <div><strong>Explore sample memories</strong>
+          <p class="demo-note">Explore 48 of Lina’s memories. Turn on the Morphe sidecar to add RealMojis, comments, music and 24 friends.</p>
+        </div>
+        <Toggle label="Morphe sidecar" bind:checked={demoSidecar} accentColor="cyan" />
+        <button class="btn btn-secondary" on:click={() => loadDemoExplorer(demoSidecar)}>Open demo</button>
       </div>
       {#if $memoriesLoadError && selectedPathInput}
         <button class="btn btn-secondary" on:click={() => handleLoadArchive(selectedPathInput)}>Retry import</button>
@@ -576,7 +642,7 @@
       <div class="recent-list">{@render recent()}</div>
     </div>
 
-  <!-- Main Explorer View (Both Grid and Calendar retained in DOM for 0ms instant tab switching) -->
+  <!-- Keep visited views mounted to preserve their scroll and selection. -->
   {:else}
     <div class="explorer-content-layout">
       <!-- Active Grid or Calendar View -->
@@ -585,7 +651,7 @@
           <MemoriesGrid />
         </div>
         <div class="explorer-view-stage" class:is-active={$activeExplorerView === 'calendar'} aria-hidden={$activeExplorerView !== 'calendar'}>
-          <CalendarGrid />
+          {#if calendarVisited}<CalendarGrid />{/if}
         </div>
         {#if $activeExplorerView==='people' && hasPeople}
           <div class="explorer-view-stage is-active">{#key $explorerData}<People/>{/key}</div>
@@ -616,27 +682,70 @@
   <TravelTimezoneReview bind:open={travelTimezoneOpen} memories={archiveMemories} {homeTimezone} defaultSuggestions={travelSuggestions} />
 {/if}
 
+<ArchiveGuide bind:open={guideOpen} withinView />
+
 <style>
   .source-library{padding:8px;display:grid;gap:5px;font:13px var(--font-ui);min-width:0}
   .library-title{display:flex;gap:10px;align-items:center;font:600 19px var(--font-ui);padding:5px}
-  .library-title small,.source-open small{color:#a6b4c8;font:12px var(--font-ui)}
+  .library-title small,.source-open small{color:var(--text-secondary);font:12px var(--font-ui)}
   .source-row,.source-open,.remove-copy footer{display:flex;align-items:center;gap:10px}
   .source-row{padding:9px;border-radius:10px;min-width:0}
-  .source-open{flex:1;min-width:0;text-align:left;color:#ecf3ff}
-  .source-open span:not(.opened){min-width:0;flex:1}
+  .source-open{flex:1;min-width:0;text-align:left;color:var(--text-main)}
+  .source-open > span:first-of-type{min-width:0;flex:1}
   .archive-dropdown-menu .source-library{padding:0;gap:2px;grid-template-columns:minmax(0,1fr)}
   .archive-dropdown-menu .library-title{padding:6px 10px 4px;font:700 10px var(--font-ui);letter-spacing:.05em;text-transform:uppercase;color:var(--text-muted)}
   .archive-dropdown-menu .library-title small{font-size:var(--type-caption)}
-  .archive-dropdown-menu .source-row{padding:6px 4px 6px 10px;gap:4px;border-radius:var(--radius-sm)}
+  .archive-dropdown-menu .source-row{padding:6px 6px 6px 10px;gap:10px;border-radius:var(--radius-sm)}
   .source-open:disabled{opacity:1;cursor:default}
   .source-open .opened{flex:none;width:55px;text-align:center;font-weight:600}
-  .current .opened,.review-count{background:#86caff18;color:var(--status-info);border-radius:20px;padding:3px 6px}
+  .review-count{background:#86caff18;color:var(--status-info);border-radius:20px;padding:3px 6px}
   .review-count{margin-left:auto;font:600 var(--type-caption) var(--font-ui);font-variant-numeric:tabular-nums}
   .source-open b,.source-open small{display:block;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;line-height:1.6}
   .source-open .source-path{font-size: var(--type-caption);direction:rtl;text-align:left}
-  .source-row.current,.source-row:hover{background:#86caff12}
-  .opened,.source-open :global(svg){color:#8ad7ff;font-size: var(--type-caption)}
-  .remove-source{padding:8px;color:#b4bac4;border-radius:7px}
+  .memories-view-container {
+    --archive-blue: color-mix(in srgb, var(--status-info) 52%, var(--text-secondary));
+  }
+  .zip-action { --icon-accent: var(--status-warning) }
+  .reload-action, .source-row.current { --icon-accent: var(--status-success) }
+  .item-danger { --icon-accent: var(--status-error) }
+  .recap-export { --icon-accent: var(--accent-recap) }
+  .source-row.current { background:color-mix(in srgb, var(--status-success) 6%, var(--bg-card)) }
+  .source-actions :global(svg), .source-open > :global(svg), .archive-dropdown-item :global(svg) {
+    color:color-mix(in srgb, var(--icon-accent, var(--status-info)) 52%, var(--text-secondary));
+  }
+  .demo-actions > :global(svg) { color:color-mix(in srgb, var(--accent-yellow) 50%, var(--text-secondary)) }
+  .connect-icon-wrap, .reveal-action :global(svg) { color:var(--archive-blue) }
+  .source-open :global(svg), .archive-dropdown-item :global(svg) {
+    flex: none;
+    width: 18px;
+    height: 18px;
+  }
+  .opened, .reveal-action, .remove-source {
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
+    flex:none;
+    height:32px;
+    min-width:32px;
+    color:var(--text-secondary);
+    border-radius:var(--radius-sm);
+    font-size:var(--type-caption);
+    transition:background var(--transition-fast), border-color var(--transition-fast);
+  }
+  .current .opened { color:color-mix(in srgb, var(--status-success) 55%, var(--text-secondary)) }
+  .source-open:enabled .opened, .reveal-action {
+    background:var(--bg-card-subtle);
+    border:1px solid var(--border-medium);
+    color:var(--text-main);
+  }
+  .source-open:enabled:is(:hover,:focus-visible) :is(.opened,.reveal-action) {
+    background:color-mix(in srgb, var(--status-info) 14%, var(--bg-card-hover));
+    border-color:color-mix(in srgb, var(--status-info) 40%, var(--border-medium));
+    color:var(--archive-blue);
+  }
+  .source-open:enabled:active :is(.opened,.reveal-action) { background:var(--border-focus) }
+  .archive-dropdown-menu .source-row:has(.source-open:enabled:hover),
+  .archive-dropdown-menu .exports button:hover { background:var(--bg-card-hover) }
   .remove-source:hover{color:#ffa6a6;background:#ff666619}
   .find-source{background:#090b10;color:white;padding:9px 12px;border-radius:9px;border:1px solid #ffffff24}
   .remove-copy{display:grid;gap:16px;font:14px/1.55 var(--font-ui)}
@@ -690,7 +799,7 @@
     display: flex;
   }
 
-  .explorer-view-stage.is-active, .connect-archive-card {
+  .connect-archive-card {
     animation: studio-enter var(--transition-normal);
   }
 
@@ -812,10 +921,10 @@
     position: absolute;
     top: calc(100% + 8px);
     right: 0;
-    max-height: min(680px, 65vh);
+    max-height: 100vh;
     overflow-y: auto;
     overscroll-behavior: contain;
-    scrollbar-gutter: stable;
+    scrollbar-gutter: auto;
     width: min(435px, calc(100vw - 2 * var(--workspace-gutter)));
     background: #121218;
     border: 1px solid var(--border-medium);
@@ -878,6 +987,31 @@
       opacity: 1;
       transform: translateY(0) scale(1);
     }
+  }
+
+  .archive-controls {
+    display:flex;
+    flex-direction:column;
+    gap:3px;
+    min-width:0;
+  }
+  @media (min-width: 1100px) {
+    .archive-dropdown-menu.split {
+      width: 810px;
+      display:grid;
+      grid-template-columns:minmax(0, 1fr) minmax(0, 1.2fr);
+      grid-template-rows:auto auto 1fr;
+      column-gap:8px;
+      align-items:start;
+    }
+    .split .archive-controls {
+      grid-row:1 / -1;
+      border-right:1px solid var(--border-subtle);
+      padding-right:8px;
+      align-self:stretch;
+    }
+    .split > .archive-dropdown-divider { display:none }
+    .split .source-library { grid-column:2 }
   }
 
   .archive-dropdown-header {
@@ -987,19 +1121,71 @@
     display: flex;
   }
 
+  .map-stage {
+    /* Use the same geometry while loading the module, renderer and live map. */
+    --map-panel-width: clamp(300px, 36%, 420px);
+    --map-tool-left: 88px;
+    --dock-space: 78px;
+    --credit-inset: 0px;
+  }
+
+  @media (max-width: 1420px) { .map-stage { --credit-inset: var(--dock-space); } }
+  @media (max-width: 900px) { .map-stage { --dock-space: 122px; } }
+
   /* Connect Archive Card */
   .connect-archive-card {
-    width: min(1020px, 96%);
-    max-height: 94%;
-    margin: auto;
+    width: 100%;
+    height: 100%;
+    container-type: inline-size;
     overflow-y: auto;
     display: flex;
     flex-direction: column;
-    gap: 20px;
-    padding: 32px;
-    background: #111116;
+    gap: 24px;
+    padding: clamp(16px, 3vw, 64px);
+  }
+
+  .connect-archive-card > * { flex-shrink: 0 }
+  .demo-actions {
+    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+    padding: 20px; background: var(--bg-card); border: 1px solid var(--border-medium);
+    border-radius: var(--radius-md); font-size: 15px;
+  }
+  .demo-switch { padding: 0 10px; }
+  .demo-actions > div { flex: 1 1 320px }
+  .demo-note { margin-top: 4px; align-self: center; color: var(--text-muted); font-size: var(--type-control) }
+
+  .recent-list .source-library { padding: 0; gap: 12px; align-content: start; grid-template-columns: minmax(0,1fr) }
+  .recent-list .library-title { padding: 0 0 6px; color: var(--text-main) }
+
+  .source-open:enabled, .remove-source:enabled { cursor: pointer }
+  .source-open :global(svg), .remove-source { flex-shrink: 0 }
+  .remove-source { display: flex; align-items: center; gap: 7px; font-weight: 500 }
+  .remove-source span { display: none }
+  .recent-list .remove-source, .recent-list .opened {
     border: 1px solid var(--border-medium);
-    border-radius: var(--radius-lg);
+    border-radius: var(--radius-sm);
+    padding: 0 12px;
+    height: 40px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: auto;
+    font-size: var(--type-control);
+  }
+  .recent-list .opened { min-width: 80px }
+  .recent-list .reveal-action { width:40px; height:40px }
+  .recent-list .remove-source:hover { border-color: #ffa6a680 }
+  .source-open:focus-visible, .remove-source:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px }
+  @container (min-width: 1080px) {
+    .recent-list:has(.source-library + .exports) { grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr) }
+  }
+  @container (min-width: 800px) {
+    .recent-list .remove-source span { display: inline }
+  }
+  @container (max-width: 480px) {
+    .recent-list .source-open { gap: 6px }
+    .recent-list .source-open > :global(svg:first-child) { display: none }
+    .recent-list .opened { min-width: 0 }
   }
 
   .target { overflow-wrap:anywhere; font-size: var(--type-support) }
@@ -1010,7 +1196,8 @@
   .removed div { min-width:0; flex:1; overflow-wrap:anywhere; }
   .removed span { display:block; color:#bbd6cb; margin-top:3px; font-size: var(--type-support); }
   .connect-text h2 { font-size:clamp(24px, 3vw, 36px); line-height:1.2 }
-  .recent-list .source-row { padding:16px; background:#ffffff05; border:1px solid #ffffff0c }
+  .recent-list .source-row { padding:clamp(12px, 1.3vw, 24px); background:var(--bg-card); border:1px solid var(--border-medium); width:100% }
+  .recent-list .source-row:has(.source-open:hover), .recent-list .exports button:hover { border-color:var(--border-focus); background:var(--bg-card-hover) }
   .recent-list .source-open b { font-size:16px }
   .recent-list .source-open small { font-size: var(--type-control) }
   .connect-head {
@@ -1023,8 +1210,8 @@
     width: 52px;
     height: 52px;
     border-radius: var(--radius-md);
-    background: rgba(56, 189, 248, 0.1);
-    border: 1px solid rgba(56, 189, 248, 0.25);
+    background: var(--bg-card);
+    border: 1px solid var(--border-medium);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -1050,7 +1237,7 @@
   }
 
   .source-actions { display: flex; gap: 10px; flex-wrap: wrap; }
-  .recent-list { display: grid; gap: 4px; }
+  .recent-list { display: grid; gap: 32px; grid-template-columns:minmax(0,1fr); }
   .recent-list:empty { display: none; }
   .dropdown-label { display: block; padding: 6px 10px 4px; }
   .archive-dropdown-item { overflow-wrap: anywhere; flex-shrink: 0; }

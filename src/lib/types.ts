@@ -78,14 +78,13 @@ export interface ToolkitConfig {
   embedExif: boolean;
   adjustTimezone?: boolean;
   fallbackTimezone?: string;
-  keepOriginalFilename: boolean;
   cleanupIntermediates: boolean;
 }
 
 export type PhotoExportSettings = Pick<ToolkitConfig,
   'mediaFilter' | 'convertFormat' | 'quality' | 'createCombined' | 'combineMode' | 'createReversed'
   | 'createMotionPhotos' | 'createLivePhotos' | 'packageLivePhotos' | 'embedExif' | 'adjustTimezone'
-  | 'fallbackTimezone' | 'keepOriginalFilename' | 'cleanupIntermediates'>;
+  | 'fallbackTimezone' | 'cleanupIntermediates'>;
 
 export interface RecapPhoto {
   path: string;
@@ -387,8 +386,8 @@ export interface ExplorerMemory {
 }
 
 export interface ExplorerData {
-  demo?: boolean;
   friends?: unknown[];
+  demo?: boolean;
   enhanced?: import('./morphe').Library;
   memories: ExplorerMemory[];
   totalCount: number;

@@ -222,7 +222,7 @@ fn scan_zip_archive(zip_path: &Path, include_preview: bool) -> Result<ArchiveInf
         }
     }
 
-    if profile_picture_data_url.is_none() {
+    if !profile_picture_data_url.as_deref().is_some_and(|url| url.starts_with("data:image")) {
         let mut found_pic_entry = None;
         let clean_tp = target_profile_path.as_deref().map(|s| s.trim_start_matches('/').trim_start_matches("./"));
         let target_filename = clean_tp.and_then(|s| Path::new(s).file_name().and_then(|f| f.to_str()));
@@ -491,9 +491,8 @@ pub(crate) fn read_directory_profile(
     let mut target_profile_path: Option<String> = None;
 
     let user_json_candidates = [
-        media_base.join("user.json"),
-        base_dir.join("user.json"),
-        media_base.join("User.json"),
+        archive_metadata_file(media_base, "user.json"),
+        archive_metadata_file(base_dir, "user.json"),
     ];
     let mut has_user_json = false;
     for u_path in &user_json_candidates {
@@ -512,13 +511,15 @@ pub(crate) fn read_directory_profile(
         }
     }
 
-    if profile_picture_data_url.is_none() {
+    if !profile_picture_data_url.as_deref().is_some_and(|url| url.starts_with("data:image")) {
         let mut candidate_paths = Vec::new();
         let clean_tp = target_profile_path.as_deref().map(|s| s.trim_start_matches('/').trim_start_matches("./"));
         let target_filename = clean_tp.and_then(|s| Path::new(s).file_name().and_then(|f| f.to_str()));
 
         // Check exact target paths
-        if let Some(tp) = clean_tp {
+        if let Some(tp) = clean_tp.filter(|path| Path::new(path).components().all(|part| {
+            matches!(part, std::path::Component::Normal(_) | std::path::Component::CurDir)
+        })) {
             candidate_paths.push(media_base.join(tp));
             candidate_paths.push(base_dir.join(tp));
         }
@@ -563,7 +564,7 @@ pub(crate) fn read_directory_profile(
         }
 
         // If still none, scan `profile` subfolders for any image file
-        if profile_picture_data_url.is_none() {
+        if !profile_picture_data_url.as_deref().is_some_and(|url| url.starts_with("data:image")) {
             let search_dirs = [
                 media_base.join("Photos").join("profile"),
                 media_base.join("photos").join("profile"),
@@ -927,7 +928,7 @@ fn read_preview_file(path: &Path, root: &Path) -> Option<DynamicImage> {
     read_preview_image(File::open(path).ok()?)
 }
 
-fn read_preview_image(reader: impl Read) -> Option<DynamicImage> {
+pub(crate) fn read_preview_image(reader: impl Read) -> Option<DynamicImage> {
     const MAX_BYTES: u64 = 24 * 1024 * 1024;
     let mut bytes = Vec::new();
     reader.take(MAX_BYTES + 1).read_to_end(&mut bytes).ok()?;
@@ -967,13 +968,14 @@ fn build_photo_preview(
     })
 }
 
+pub(crate) fn preview_jpeg(image: &DynamicImage) -> Option<String> {
+    let mut bytes = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 78)
+        .encode_image(image).ok()?;
+    Some(bytes_to_data_url(&bytes, "jpg"))
+}
+
 fn encode_photo_preview(primary: DynamicImage, secondary: Option<DynamicImage>) -> Option<ArchivePhotoPreview> {
-    fn as_jpeg(image: &DynamicImage) -> Option<String> {
-        let mut bytes = Vec::new();
-        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 78)
-            .encode_image(image).ok()?;
-        Some(bytes_to_data_url(&bytes, "jpg"))
-    }
 
     fn side_by_side(left: DynamicImage, right: DynamicImage) -> Option<String> {
         // A narrow panorama can grow dramatically when matched to the other camera's height.
@@ -981,11 +983,11 @@ fn encode_photo_preview(primary: DynamicImage, secondary: Option<DynamicImage>) 
         if u64::from(left.width()) + right_width > 1920 {
             return None;
         }
-        compose_side_by_side(left, right).ok().and_then(|image| as_jpeg(&image))
+        compose_side_by_side(left, right).ok().and_then(|image| preview_jpeg(&image))
     }
 
     let mut preview = ArchivePhotoPreview {
-        primary: as_jpeg(&primary)?,
+        primary: preview_jpeg(&primary)?,
         secondary: None,
         combined_pip: None,
         reversed_pip: None,
@@ -993,11 +995,11 @@ fn encode_photo_preview(primary: DynamicImage, secondary: Option<DynamicImage>) 
         reversed_side_by_side: None,
     };
     if let Some(secondary) = secondary {
-        preview.secondary = as_jpeg(&secondary);
+        preview.secondary = preview_jpeg(&secondary);
         preview.combined_pip = compose_pip(primary.clone(), secondary.clone(), PipCorner::TopLeft)
-            .ok().and_then(|image| as_jpeg(&image));
+            .ok().and_then(|image| preview_jpeg(&image));
         preview.reversed_pip = compose_pip(secondary.clone(), primary.clone(), PipCorner::TopLeft)
-            .ok().and_then(|image| as_jpeg(&image));
+            .ok().and_then(|image| preview_jpeg(&image));
         preview.combined_side_by_side = side_by_side(primary.clone(), secondary.clone());
         preview.reversed_side_by_side = side_by_side(secondary, primary);
     }
@@ -1104,19 +1106,46 @@ fn check_disk_media_presence(
     (total, found, missing, missing_sample)
 }
 
+/// Prefer the exact archive name. Avoid guessing between conflicting case variants.
+pub(crate) fn archive_metadata_file(dir: &Path, name: &str) -> PathBuf {
+    let exact = dir.join(name);
+    if exact.is_file() {
+        return exact;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else { return exact };
+    let mut matches = entries.flatten()
+        .filter(|entry| entry.file_name().eq_ignore_ascii_case(name))
+        .map(|entry| entry.path())
+        .filter(|path| path.is_file());
+    match (matches.next(), matches.next()) {
+        (Some(path), None) => path,
+        _ => exact,
+    }
+}
+
+#[test]
+fn finds_mixed_case_nested_archive_metadata() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("Export");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("MeMoRiEs.JSON"), "[]").unwrap();
+    std::fs::write(dir.join("posts.json"), "[{}]").unwrap();
+    assert_eq!(std::fs::read_to_string(find_posts_json(root.path()).unwrap()).unwrap(), "[]");
+}
+
 /// Find memories.json or posts.json by searching common locations in the archive directory.
 pub fn find_posts_json(base: &Path) -> Result<PathBuf> {
     if let Some(file) = crate::commands::morphe::index(base) {
         return Ok(file);
     }
     // 1. Direct: base/memories.json (Highest priority for rich metadata)
-    let direct_memories = base.join("memories.json");
+    let direct_memories = archive_metadata_file(base, "memories.json");
     if direct_memories.exists() {
         return Ok(direct_memories);
     }
 
     // 2. Direct: base/posts.json
-    let direct_posts = base.join("posts.json");
+    let direct_posts = archive_metadata_file(base, "posts.json");
     if direct_posts.exists() {
         return Ok(direct_posts);
     }
@@ -1127,7 +1156,7 @@ pub fn find_posts_json(base: &Path) -> Result<PathBuf> {
             let p = entry.path();
             if p.is_dir() {
                 for name in &["memories.json", "posts.json"] {
-                    let candidate = p.join(name);
+                    let candidate = archive_metadata_file(&p, name);
                     if candidate.exists() {
                         return Ok(candidate);
                     }
@@ -1138,7 +1167,7 @@ pub fn find_posts_json(base: &Path) -> Result<PathBuf> {
                         let sub_p = sub.path();
                         if sub_p.is_dir() {
                             for name in &["memories.json", "posts.json"] {
-                                let sub_cand = sub_p.join(name);
+                                let sub_cand = archive_metadata_file(&sub_p, name);
                                 if sub_cand.exists() {
                                     return Ok(sub_cand);
                                 }

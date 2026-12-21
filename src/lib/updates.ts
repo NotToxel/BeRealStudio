@@ -1,6 +1,6 @@
 import { derived, get, writable } from 'svelte/store';
 import { Channel } from '@tauri-apps/api/core';
-import { installingUpdate, isTauri, nativeOperations, safeInvoke } from './tauri';
+import { installingUpdate, isTauri, nativeOperations, safeInvoke, transfer } from './tauri';
 import { downloads as imageDownloads } from './morphe';
 import { activeJobs, isScanning, processingSettingsSaveStatus } from './stores';
 import { APP_VERSION } from './version';
@@ -95,13 +95,18 @@ export function initializeUpdates() {
   if (get(startupUpdates)) void checkUpdates(true);
 }
 
-export async function checkUpdates(automatic = false) {
+export function cancelManualDownload() {
+  if (!background && get(downloading)) discard();
+}
+
+export async function checkUpdates(automatic = false, signal?: AbortSignal) {
   if (get(updateBusy)) return;
   checkingUpdates.set(true);
   updateMessage.set('');
   let fetchPackage = false;
   try {
-    const release = await safeInvoke<Release>('check_for_updates');
+    const release = await transfer<Release>('check_for_updates', {}, signal ?? new AbortController().signal);
+    if (signal?.aborted) return;
     if (automatic && !get(startupUpdates)) return;
     showRelease(release);
     const checked = Date.now();
@@ -116,7 +121,7 @@ export async function checkUpdates(automatic = false) {
     if (!release.version) updateMessage.set('You’re up to date.');
     fetchPackage = get(startupUpdates) && get(autoDownload);
   } catch {
-    if (!automatic) updateMessage.set(isTauri() ? 'Couldn’t check GitHub. Try again later.' : 'Update checks are available in the desktop app.');
+    if (!automatic && !signal?.aborted) updateMessage.set(isTauri() ? 'Couldn’t check GitHub. Try again later.' : 'Update checks are available in the desktop app.');
   } finally {
     checkingUpdates.set(false);
   }

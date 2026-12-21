@@ -1,10 +1,10 @@
-import { DEFAULT_IMAGE_QUALITY } from '$lib/exportDefaults';
+import { get } from 'svelte/store';
 import { getSystemTimezone } from '$lib/timezones';
-import { exportMedia } from '$lib/downloadMemory';
+import { exportMedia, saveWithFeedback } from '$lib/downloadMemory';
 import type { Layout } from '$lib/viewerLayout';
 import type { ExplorerMemory, ExportSinglePostOptions } from '$lib/types';
-import { isMemoryVideo, getFormattedExportFilename, memoryExportSavePath } from '$lib/memoriesStore';
-import { exportSingleMemory, renderPhotoPreview } from '$lib/tauri';
+import { directSavePreferences, isMemoryVideo, getFormattedExportFilename, memoryExportSavePath } from '$lib/memoriesStore';
+import { renderPhotoPreview } from '$lib/tauri';
 import { save } from '@tauri-apps/plugin-dialog';
 
 export function timestamps(post: ExplorerMemory, showWeekday = false) {
@@ -69,10 +69,11 @@ export async function performWriteToClipboard(text: string): Promise<boolean> {
 
 export async function saveMemory(memory: ExplorerMemory, exportType: ExportSinglePostOptions['exportType'], layout: Layout) {
   if (!memory.primaryPath) return;
+  const prefs = get(directSavePreferences);
   const media = exportMedia(memory, memory.primaryPath, exportType, layout);
   const isVideo = isMemoryVideo(memory) || exportType === 'bts_only';
   const ext = isVideo ? 'mp4' : exportType === 'apple_live_photo_pvt' ? 'pvt' : 'jpg';
-  const defaultFilename = getFormattedExportFilename(memory, exportType, ext);
+  const defaultFilename = getFormattedExportFilename(memory, exportType, ext, media.primaryPath !== memory.primaryPath);
   const filters = isVideo
     ? [{ name: 'MP4 Video', extensions: ['mp4'] }]
     : exportType === 'apple_live_photo_pvt'
@@ -86,19 +87,19 @@ export async function saveMemory(memory: ExplorerMemory, exportType: ExportSingl
 
   if (!savePath) return;
 
-  await exportSingleMemory({
+  await saveWithFeedback({
     memoryIndex: memory.index,
     ...media,
     btsPath: memory.btsPath,
     outputPath: savePath,
     exportType,
     format: 'Jpeg',
-    quality: DEFAULT_IMAGE_QUALITY,
-    embedExif: true,
+    quality: prefs.quality,
+    embedExif: prefs.embedExif,
     takenAt: memory.takenAt,
-    fallbackTimezone: memory.timezoneOverride,
-    latitude: memory.location?.latitude,
-    longitude: memory.location?.longitude,
-    caption: memory.caption,
+    fallbackTimezone: memory.timezoneOverride ?? memory.timezone ?? getSystemTimezone(),
+    latitude: prefs.embedExif && prefs.embedGps ? memory.location?.latitude : undefined,
+    longitude: prefs.embedExif && prefs.embedGps ? memory.location?.longitude : undefined,
+    caption: prefs.embedExif ? memory.caption : undefined,
   });
 }

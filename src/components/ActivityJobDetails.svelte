@@ -17,42 +17,41 @@
     const facts: { label: string; value: string }[] = [];
     if (item.type === 'recapper') {
       if (item.itemCount > 0 && item.outputPath) facts.push({ label: 'Video', value: item.outputPath.split(/[\\/]/).at(-1) || item.outputPath });
-      if (item.recap?.videoDurationSecs) facts.push({ label: 'Video length', value: formatRecapDuration(item.recap.videoDurationSecs) });
-      if (item.memoriesCount !== undefined) facts.push({ label: 'Photos included', value: count(item.memoriesCount, 'photo') });
+      if (item.recap?.videoDurationSecs) facts.push({ label: 'Video Length', value: formatRecapDuration(item.recap.videoDurationSecs) });
+      if (item.memoriesCount !== undefined) facts.push({ label: 'Photos Included', value: count(item.memoriesCount, 'photo') });
       if (item.recap?.soundtrack) facts.push({ label: 'Soundtrack', value: item.recap.soundtrack });
       if (!compact && item.recap && item.itemCount > 0) {
-        facts.push({ label: 'Video format', value: `${item.recap.resolution.join(' × ')} · ${item.recap.fps} fps` });
+        facts.push({ label: 'Video Format', value: `${item.recap.resolution.join(' × ')} · ${item.recap.fps} fps` });
       }
     } else if (item.type === 'toolkit') {
       if (item.memoriesCount !== undefined) facts.push({ label: 'Processed', value: count(item.memoriesCount, 'memory', 'memories') + ' processed' });
-      if (item.photoExport?.photosExported !== undefined) facts.push({ label: 'Individual photos saved', value: count(item.photoExport.photosExported, 'photo') + ' saved' });
-      if (item.itemCount > 0) facts.push({ label: 'Total output', value: count(item.itemCount, 'output') });
-      if (item.photoExport) facts.push({ label: 'Image format', value: imageFormat(item.photoExport.settings) });
+      if (item.photoExport?.photosExported !== undefined) facts.push({ label: 'Individual Photos Saved', value: count(item.photoExport.photosExported, 'photo') + ' saved' });
+      if (item.itemCount > 0) facts.push({ label: 'Total Output', value: count(item.itemCount, 'output') });
+      if (item.photoExport) facts.push({ label: 'Image Format', value: imageFormat(item.photoExport.settings) });
     } else {
       return facts;
     }
     if (item.captureRange) {
       const { start, end } = item.captureRange;
-      facts.push({ label: 'Capture dates', value: start === end ? dateText(start) : `${dateText(start)} – ${dateText(end)}` });
+      facts.push({ label: 'Capture Dates', value: start === end ? dateText(start) : `${dateText(start)} – ${dateText(end)}` });
     }
     if (item.dateRange && (!compact || !item.captureRange && !['All Dates', 'Full Timeline'].includes(item.dateRange))) {
-      facts.push({ label: 'Date filter', value: compact ? `Filter · ${item.dateRange}` : item.dateRange });
+      facts.push({ label: 'Date Filter', value: compact ? `Filter · ${item.dateRange}` : item.dateRange });
     }
-    if (!compact && item.durationSecs > 0) facts.push({ label: 'Processing time', value: formatRecapDuration(item.durationSecs) });
+    if (!compact && item.durationSecs > 0) facts.push({ label: 'Processing Time', value: formatRecapDuration(item.durationSecs) });
     return facts;
   }
 
   function exportSettings(settings: PhotoExportSettings) {
     return [
-      { label: 'Media', value: settings.mediaFilter === 'PhotosOnly' ? 'Photos only' : settings.mediaFilter === 'VideosOnly' ? 'Videos only' : 'Photos and videos' },
-      { label: 'Combine photos', value: settings.createCombined ? (settings.combineMode === 'SideBySide' ? 'Side by side' : 'Picture in picture') : 'Off' },
-      { label: 'Reversed combinations', value: onOff(settings.createReversed) },
+      { label: 'Media', value: settings.mediaFilter === 'PhotosOnly' ? 'Photos Only' : settings.mediaFilter === 'VideosOnly' ? 'Videos Only' : 'Photos and Videos' },
+      { label: 'Combine Photos', value: settings.createCombined ? (settings.combineMode === 'SideBySide' ? 'Side by Side' : 'Picture in Picture') : 'Off' },
+      { label: 'Reversed Combinations', value: onOff(settings.createReversed) },
       { label: 'Motion Photos', value: onOff(settings.createMotionPhotos) },
-      { label: 'Apple Live Photos', value: settings.createLivePhotos ? (settings.packageLivePhotos ? 'PVT packages' : 'JPG + MOV') : 'Off' },
-      { label: 'Restore metadata', value: onOff(settings.embedExif) },
-      { label: 'Adjust capture timezone', value: settings.adjustTimezone ? settings.fallbackTimezone || 'On' : 'Off' },
-      { label: 'Keep original names', value: onOff(settings.keepOriginalFilename) },
-      { label: 'Remove intermediate files', value: onOff(settings.cleanupIntermediates) },
+      { label: 'Apple Live Photos', value: settings.createLivePhotos ? (settings.packageLivePhotos ? 'PVT Packages' : 'JPG + MOV') : 'Off' },
+      { label: 'Restore Metadata', value: onOff(settings.embedExif) },
+      { label: 'Adjust Capture Timezone', value: settings.adjustTimezone ? settings.fallbackTimezone || 'On' : 'Off' },
+      { label: 'Remove Intermediate Files', value: onOff(settings.cleanupIntermediates) },
     ];
   }
 
@@ -61,7 +60,7 @@
 
 {#if facts.length}
   {#if compact}
-    <ul class="compact-facts" aria-label="Job summary">
+    <ul class="compact-facts" aria-label="Job Summary">
       {#each facts as fact (fact.label)}
         <li><span class="sr-only">{fact.label} </span><span class:metadata-chip={fact.label.endsWith('format')}>{fact.value}</span></li>
       {/each}
@@ -77,7 +76,7 @@
     </dl>
     {#if activity.photoExport}
       <details class="export-settings">
-        <summary class="studio-disclosure">Export settings</summary>
+        <summary class="studio-disclosure">Export Settings</summary>
         <dl class="job-facts">
           {#each exportSettings(activity.photoExport.settings) as setting (setting.label)}
             <div>

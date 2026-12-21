@@ -703,3 +703,17 @@ details[open] > .studio-disclosure::before { transform: rotate(45deg); }
     scroll-behavior: auto !important;
   }
 }
+
+/* Preserve the native indeterminate animation while styling known totals. */
+progress[value] {
+  -webkit-appearance: none;
+  appearance: none;
+  border: 0;
+  border-radius: 4px;
+  height: 6px;
+  overflow: hidden;
+  background: var(--bg-input);
+}
+progress[value]::-webkit-progress-bar { background: var(--bg-input); }
+progress[value]::-webkit-progress-value { background: var(--progress-color, var(--accent-yellow)); }
+progress[value]::-moz-progress-bar { background: var(--progress-color, var(--accent-yellow)); }
