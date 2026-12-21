@@ -347,6 +347,7 @@ export interface HardwareAccelerationInfo {
 // ─── Memories Explorer Types ──────────────────────────────────────────────────
 
 export interface ExplorerMemory {
+  demoTags?: string;
   social?: import('./morphe').Social;
   id: string;
   index: number;
@@ -386,6 +387,7 @@ export interface ExplorerMemory {
 }
 
 export interface ExplorerData {
+  demo?: boolean;
   friends?: unknown[];
   enhanced?: import('./morphe').Library;
   memories: ExplorerMemory[];
