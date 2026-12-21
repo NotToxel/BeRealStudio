@@ -1,0 +1,10 @@
+{
+  "primary_only": "primary",
+  "secondary_only": "secondary",
+  "combined_pip": "combined",
+  "combined_sidebyside": "sidebyside",
+  "bts_only": "bts",
+  "motion_photo": "combined",
+  "apple_live_photo": "combined",
+  "apple_live_photo_pvt": "combined"
+}

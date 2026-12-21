@@ -1,3 +1,4 @@
+pub mod naming;
 pub mod cleanup;
 pub mod date_filter;
 pub mod exif_writer;
