@@ -174,7 +174,7 @@ pub(super) fn load_explorer_memories_inner(
         }
 
         // Keep extracted media reusable when the index schema or location data changes.
-        const INDEX_VERSION: u32 = 6; // Include exported RealMojis.
+        const INDEX_VERSION: u32 = 7; // Reindex postedAt records and images missing from realmojis.json.
         let geodata = app
             .and_then(|app| geocoder::get_geodata_path(app).ok())
             .and_then(|path| path.metadata().ok())
@@ -530,27 +530,57 @@ fn read_realmojis(base: &Path, index: Option<&OnceLock<HashMap<String, PathBuf>>
             file = parser::archive_metadata_file(posts.parent().unwrap_or(base), "realmojis.json");
         }
     }
-    let Ok(bytes) = fs::read(file) else { return vec![] };
-    let Ok(mut data) = serde_json::from_slice::<serde_json::Value>(
-        bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes)
-    ) else { return vec![] };
+    let mut data = fs::read(&file).ok().and_then(|bytes| {
+        serde_json::from_slice::<serde_json::Value>(
+            bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes)
+        ).ok()
+    }).unwrap_or_default();
     if data.is_object() { data = data["realmojis"].take(); }
+
     let fallback = OnceLock::new();
+    let index = index.unwrap_or(&fallback);
     let root = base.canonicalize().ok();
-    data.as_array().into_iter().flatten().filter_map(|row| {
-        let created = row["createdAt"].as_str()?;
-        chrono::DateTime::parse_from_rfc3339(created).ok()?;
-        let path = serde_json::from_value::<crate::pipeline::types::MediaAsset>(row["media"].clone()).ok()
-            .and_then(|asset| {
-                let relative = asset.path.trim_start_matches('/').replace('\\', "/");
-                if !Path::new(&relative).components().all(|c| matches!(c, std::path::Component::Normal(_))) {
-                    return None;
-                }
-                let path = resolve_indexed_media_path(&asset, base, Some(index.unwrap_or(&fallback)))?;
-                (path.is_file() && path.canonicalize().ok()?.starts_with(root.as_ref()?)).then_some(path)
-            });
-        Some(serde_json::json!({"emoji": row["emoji"].as_str().unwrap_or("\u{26a1}"), "createdAt": created, "path": path}))
-    }).collect()
+    let mut linked = HashSet::new();
+    let mut items = Vec::new();
+    for row in data.as_array().into_iter().flatten() {
+        let created = ["postedAt", "createdAt"].into_iter()
+            .filter_map(|key| row[key].as_str())
+            .find(|stamp| chrono::DateTime::parse_from_rfc3339(stamp).is_ok());
+        let path = row["media"]["path"].as_str().and_then(|raw| {
+            let relative = raw.trim_start_matches('/').replace('\\', "/");
+            if !Path::new(&relative).components().all(|c| matches!(c, std::path::Component::Normal(_))) {
+                return None;
+            }
+            let asset = crate::pipeline::types::MediaAsset { path: relative, ..Default::default() };
+            let path = resolve_indexed_media_path(&asset, base, Some(index))?;
+            (path.is_file() && path.canonicalize().ok()?.starts_with(root.as_ref()?)).then_some(path)
+        });
+        if let Some(path) = &path {
+            linked.insert(path.clone());
+        } else if created.is_none() {
+            continue;
+        }
+        let emoji = row["emoji"].as_str().unwrap_or_else(|| {
+            if row["isInstant"] == true { "\u{26a1}" } else { "" }
+        });
+        items.push(serde_json::json!({"emoji": emoji, "createdAt": created, "path": path}));
+    }
+
+    // The export can include many more photos than the JSON activity history.
+    // Preserve repeated uses above, but only add unlisted files once.
+    let mut extra: Vec<_> = index.get_or_init(|| build_media_file_index(base)).values()
+        .filter(|path| {
+            path.parent().and_then(Path::file_name).and_then(|n| n.to_str())
+                .is_some_and(|dir| dir.eq_ignore_ascii_case("realmoji"))
+                && path.extension().and_then(|e| e.to_str()).is_some_and(|ext|
+                    matches!(ext.to_ascii_lowercase().as_str(), "jpg" | "jpeg" | "webp" | "png"))
+                && !linked.contains(*path) && !path.is_symlink()
+        }).collect();
+    extra.sort_unstable();
+    items.extend(extra.into_iter().map(|path| serde_json::json!({
+        "emoji": "", "createdAt": null, "path": path
+    })));
+    items
 }
 
 pub(super) fn read_friends(path: &Path) -> Vec<serde_json::Value> {
@@ -1645,6 +1675,29 @@ mod explorer_cache_tests {
         assert_eq!(items.len(), 2);
         assert_eq!(items[0]["path"], serde_json::json!(root.join("nested").join("self.jpg")));
         assert!(items[1]["path"].is_null());
+        Ok(())
+    }
+
+    #[test]
+    fn realmoji_history_and_unlisted_images() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let photos = root.join("Photos").join("realmoji");
+        fs::create_dir_all(&photos)?;
+        for name in ["instant.webp", "extra.jpg", "ignore.txt"] {
+            fs::write(photos.join(name), b"sample")?;
+        }
+        fs::write(root.join("realmojis.json"), r#"[
+            {"postedAt":"2025-01-11T18:51:28.257Z","isInstant":true,"media":{"path":"Photos/user/realmoji/instant.webp","mediaType":"image"}},
+            {"postedAt":"2025-01-12T18:51:28Z","emoji":"x","media":{"path":"Photos/user/realmoji/instant.webp"}}
+        ]"#)?;
+        let items = read_realmojis(root, None);
+        assert_eq!(items.len(), 3);
+        assert_eq!(items[0]["createdAt"], "2025-01-11T18:51:28.257Z");
+        assert_eq!(items[0]["path"], serde_json::json!(photos.join("instant.webp")));
+        assert_eq!(items[1]["path"], items[0]["path"]);
+        assert_eq!(items[2]["path"], serde_json::json!(photos.join("extra.jpg")));
+        assert!(items[2]["createdAt"].is_null());
         Ok(())
     }
 

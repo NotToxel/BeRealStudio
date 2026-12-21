@@ -390,7 +390,7 @@ export interface ExplorerMemory {
 }
 
 export interface ExplorerData {
-  ownRealmojis?: { createdAt: string; emoji: string; path: string | null }[];
+  ownRealmojis?: { createdAt: string | null; emoji: string; path: string | null }[];
   friends?: unknown[];
   demo?: boolean;
   enhanced?: import('./morphe').Library;

@@ -884,10 +884,24 @@ fn save_reaction(
     user: &str,
     emoji: &str,
 ) -> Result<()> {
+    ensure!(output.is_absolute(), "Choose an absolute destination");
+    if let Ok(existing) = output.canonicalize() {
+        ensure!(source.canonicalize()? != existing, "Choose a destination outside the source file");
+    }
+    // Unlisted images have no reliable timestamp. Preserve the original bytes,
+    // including embedded metadata, instead of writing a synthetic capture time.
+    if posted.is_empty() {
+        let ext = source.extension().and_then(|e| e.to_str()).unwrap_or_default();
+        ensure!(matches!(ext.to_ascii_lowercase().as_str(), "jpg" | "jpeg" | "webp" | "png")
+            && output.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext)), "Keep the original image format");
+        image::image_dimensions(source)?;
+        let mut tmp = tempfile::NamedTempFile::new_in(output.parent().context("Missing destination")?)?;
+        std::io::copy(&mut fs::File::open(source)?, &mut tmp)?;
+        tmp.persist(output)?;
+        return Ok(());
+    }
     ensure!(
-        output.is_absolute()
-            && output
-                .extension()
+        output.extension()
                 .and_then(|e| e.to_str())
                 .is_some_and(|e| matches!(e.to_lowercase().as_str(), "jpg" | "jpeg")),
         "Choose a JPEG file"
@@ -915,12 +929,17 @@ fn save_reaction(
 #[tauri::command]
 pub async fn export_realmoji(
     key: String,
+    local_image: Option<PathBuf>,
     output: String,
     posted: String,
     username: String,
     emoji: String,
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || -> Result<()> {
+        if let Some(source) = local_image {
+            ensure!(key.is_empty() && source.is_absolute() && source.is_file(), "Missing local RealMoji");
+            return save_reaction(&source, Path::new(&output), &posted, &username, &emoji);
+        }
         let (d, db) = cache()?;
         let file: String = db
             .query_row("SELECT file FROM assets WHERE key=?", [key], |r| r.get(0))
@@ -1425,6 +1444,19 @@ mod tests {
         assert!(data.windows(5).any(|w| w == b"@alex"));
         Ok(())
     }
+    #[test]
+    fn undated_realmoji_preserves_original() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let src = dir.path().join("source.webp");
+        let out = dir.path().join("copy.webp");
+        image::RgbImage::new(16, 16).save(&src)?;
+        save_reaction(&src, &out, "", "alex", "")?;
+        assert_eq!(fs::read(&src)?, fs::read(&out)?);
+        assert!(save_reaction(&src, &src, "", "alex", "").is_err());
+        assert!(save_reaction(&src, &out.with_extension("jpg"), "", "alex", "").is_err());
+        Ok(())
+    }
+
     #[test]
     fn only_selected_extraction_is_removed() -> Result<()> {
         let tmp = tempfile::tempdir()?;

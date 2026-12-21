@@ -10,9 +10,8 @@
   import Loader from 'lucide-svelte/icons/loader-circle';
   import Check from 'lucide-svelte/icons/check';
   import { cache, type Reaction } from '$lib/morphe';
-  import { safeInvoke, transfer } from '$lib/tauri';
-  import { save } from '@tauri-apps/plugin-dialog';
-  import { exportModalState, showMemoryOnMap, memoryExportSavePath } from '$lib/memoriesStore';
+  import { saveRealmoji } from '$lib/saveRealmoji';
+  import { exportModalState, showMemoryOnMap } from '$lib/memoriesStore';
   import { orientationReviewOpen } from '$lib/photoEdits';
   import MemoryActionMenu from './MemoryActionMenu.svelte';
   import Download from 'lucide-svelte/icons/download';
@@ -43,20 +42,8 @@
     saving = true;
     failure = saved = '';
     try {
-      const { username, emoji, postedAt, url } = reaction;
-      const slug = username.replace(/[^\p{L}\p{N}._-]/gu, '_').slice(0, 64);
-      const date = new Date(postedAt).toISOString().replaceAll(':', '-');
-      const output = await save({
-        defaultPath: await memoryExportSavePath(date + '_RealMoji_' + slug + '.jpg'),
-        filters: [{ name: 'JPEG with EXIF', extensions: ['jpg', 'jpeg'] }],
-      });
-      if (!output || signal.aborted) return;
-      if (!$cache[url]) {
-        const path = await transfer<string>('download_morphe_image', { key: url }, signal);
-        cache.update(c => ({ ...c, [url]: path }));
-      }
-      await safeInvoke('export_realmoji', { key: url, output, posted: postedAt, username, emoji });
-      if (current === reaction) saved = output;
+      const output = await saveRealmoji(reaction, signal);
+      if (output && current === reaction) saved = output;
     } catch (e) {
       if (signal.aborted || current !== reaction) return;
       failure = typeof e === 'string' ? e : 'Could not save this RealMoji. Check your connection and destination, then retry.';

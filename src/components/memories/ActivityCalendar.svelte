@@ -2,7 +2,8 @@
   import type { Interaction } from '$lib/interactionStats';
   import SocialAvatar from './SocialAvatar.svelte';
 
-  export let groups: [string, Interaction[]][];
+  export let groups: [string, Pick<Interaction, 'event' | 'user'>[]][];
+  export let personal = false;
   export let individual: boolean;
   export let yearly: boolean;
   export let bucket: string;
@@ -45,10 +46,10 @@
   <section>
     <header>
       <strong>{yearly ? 'Yearly totals' : 'Monthly activity'}</strong>
-      {#if yearly}
+      {#if yearly && !personal}
         <span class="legend">RealMojis</span><span class="legend comments">Comments</span>
       {:else}
-        <span>Peak · {data.peak.toLocaleString()} {data.peak === 1 ? 'interaction' : 'interactions'}</span>
+        <span>Peak · {data.peak.toLocaleString()} {personal ? 'RealMojis' : data.peak === 1 ? 'interaction' : 'interactions'}</span>
       {/if}
     </header>
     <div class="scroll">
@@ -58,7 +59,7 @@
       {#each data.years as [year, row]}
         {#if yearly}
           <button class="annual" aria-pressed={bucket===year} on:click={() => bucket = bucket===year ? '' : year}
-            aria-label={year + ', ' + row.reactions + ' RealMojis, ' + (row.total-row.reactions) + ' comments'}>
+            aria-label={year + ', ' + row.reactions + ' RealMojis' + (personal ? '' : ', ' + (row.total-row.reactions) + ' comments')}>
             {year}
             <span class="track"><i style:width={100*row.reactions/data.peak+'%'}></i><i style:width={100*(row.total-row.reactions)/data.peak+'%'}></i></span>
             <b>{row.total.toLocaleString()}</b>
@@ -71,7 +72,7 @@
               {@const n = data.counts.get(key) ?? 0}
               <button disabled={!n} aria-pressed={key===bucket} class:bright={n/data.peak > .76}
                 style:--strength={.05 + .78 * (n/data.peak)**1.7}
-                aria-label={month+' '+year+', '+n+' interactions'}
+                aria-label={month+' '+year+', '+n+(personal ? ' RealMojis' : ' interactions')}
                 on:click={() => bucket = key===bucket ? '' : key}>{n ? n.toLocaleString() : '–'}</button>
             {/each}
             <b>{row.total.toLocaleString()}</b>

@@ -43,6 +43,37 @@ try {
     await page.click('.archive-info-badge');
     assert.equal(await page.$('.enhanced'), null);
     await page.click('.archive-menu-backdrop');
+
+    // A plain GDPR export can have more local photos than dated reactions.
+    await page.evaluate(async () => {
+      const { explorerData, activeExplorerView } = await import('/src/lib/memoriesStore.ts');
+      explorerData.update(data => {
+        window.restoreDemo = () => { activeExplorerView.set('grid'); explorerData.set(data); };
+        return { ...data, demo: false, friends: [{ friendUsername: 'friend' }],
+          ownRealmojis: [
+            { createdAt: '2025-03-02T12:00:00Z', emoji: '👍', path: '/demo/front1.webp' },
+            { createdAt: null, emoji: '', path: '/demo/front2.webp' },
+          ] };
+      });
+      activeExplorerView.set('people');
+    });
+    await page.waitForSelector('.people .directory');
+    assert.deepEqual(await page.$$eval('.people nav button', buttons => buttons.map(b => b.innerText)), ['Directory', 'My RealMojis']);
+    await page.click('.people nav button:nth-child(2)');
+    await page.waitForSelector('.reaction-preview');
+    assert.equal(await page.$$eval('.reaction-preview', buttons => buttons.length), 2);
+    await page.click('.reaction-preview');
+    await page.waitForSelector('.gallery [aria-label="Download RealMoji"]');
+    assert.equal(await page.$('.gallery .post-details'), null);
+    await page.$eval('.gallery', el => el.dispatchEvent(new WheelEvent('wheel', {deltaY:120, cancelable:true})));
+    await page.waitForFunction(() => document.querySelector('.gallery')?.innerText.includes('Download original'));
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.gallery', {hidden:true});
+    await page.click('[aria-label="My RealMojis view"] button:last-child');
+    await page.waitForSelector('.personal-overview .matrix button:enabled');
+    assert.equal(await page.$$eval('.reaction-preview', buttons => buttons.length), 1);
+    await page.evaluate(() => window.restoreDemo());
+    await page.waitForSelector('.grid-card-wrap');
     await page.click('[title="Settings"]');
     await page.waitForSelector('.settings-nav');
     await page.evaluate(() =>
@@ -792,17 +823,17 @@ try {
     assert(await page.$$eval('.collection article', els => els.length > 1));
     assert.equal(await page.$('.collection .post-link'), null);
     await page.click('.collection button');
-    await page.waitForSelector('.gallery button');
+    await page.waitForSelector('.gallery .post-details');
     await page.keyboard.press('ArrowRight');
-    await page.click('.gallery button');
+    await page.click('.gallery .post-details');
     await page.waitForSelector('dialog .view-post');
     await page.click('dialog .view-post');
     await page.waitForSelector('dialog .layout');
     await page.click('dialog [aria-label="Close"]');
     await page.click('.collection button');
-    await page.waitForSelector('.gallery button');
+    await page.waitForSelector('.gallery .post-details');
     await page.keyboard.press('ArrowRight');
-    await page.click('.gallery button');
+    await page.click('.gallery .post-details');
     await page.waitForSelector('dialog .large');
     await page.click('dialog .portrait-link');
     await page.waitForSelector('dialog .large', {hidden:true});
