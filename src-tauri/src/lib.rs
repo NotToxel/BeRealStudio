@@ -49,6 +49,7 @@ pub fn run() {
             commands::photos::scan_photo_orientations,
             commands::photos::cancel_orientation_scan,
             commands::photos::orientation_model_status,
+            commands::network::cancel_transfer,
             commands::photos::download_orientation_model,
             commands::photos::render_photo_preview,
             commands::photo_search::prepare_photo_search,

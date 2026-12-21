@@ -60,12 +60,26 @@ export async function processImages(
 ) {
   const queue = tasks.map((task) => ({ task, attempt: 0 }));
   let nextProfile = 0;
+  let consecutiveFailures = 0;
+  // Preserve the remaining tasks for Retry instead of waiting per image offline.
+  function deferQueue(issue: Issue) {
+    for (const work of [profilesQueue, imagesQueue]) {
+      for (const { task } of work) state.failures.push({ ...task, issue });
+      state.done += work.length;
+      work.length = 0;
+    }
+  }
   const profilesQueue = queue.filter(({ task }) => task.category === 'Profiles');
   const imagesQueue = queue.filter(({ task }) => task.category !== 'Profiles');
   async function worker(profiles: boolean) {
     const work = profiles ? profilesQueue : imagesQueue;
     while (active() && work.length) {
       const until = Math.max(state.waitUntil, profiles ? nextProfile : 0);
+      if (until - now() > 120_000) {
+        deferQueue({ kind: 'limited', stage: 'request' });
+        emit();
+        return;
+      }
       if (paused() || until > now()) {
         await wait(Math.min(500, Math.max(100, until - now())));
         continue;
@@ -78,6 +92,7 @@ export async function processImages(
       try {
         const result = await request(task);
         if (!active()) return;
+        consecutiveFailures = 0;
         if (result === 'unchanged') state.unchanged++;
         else state.saved++;
       } catch (error) {
@@ -93,10 +108,15 @@ export async function processImages(
           state.waitUntil = Math.max(state.waitUntil, now() + Math.max(1, seconds) * 1000);
           state.waitReason = (labels[issue.kind] || issue.kind) + (issue.status ? ' · HTTP ' + issue.status : '');
         }
-        if (transient && entry.attempt < 2) {
+        const disconnected = issue.kind === 'network' || issue.kind === 'timeout';
+        consecutiveFailures = disconnected ? consecutiveFailures + 1 : 0;
+        if (consecutiveFailures >= 3 || (issue.retryAfter ?? 0) > 120) {
+          deferQueue(issue);
+        } else if (transient && entry.attempt < 2) {
           state.retries++;
           emit();
           if (!issue.retryAfter && issue.kind !== 'limited') await wait(1000 * 2 ** entry.attempt);
+          if (!active()) return;
           work.unshift({ task, attempt: entry.attempt + 1 });
           continue;
         }

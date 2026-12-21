@@ -96,3 +96,16 @@ test('a matching profile hash completes the check without counting a save', asyn
   await processImages([profile], async () => 'unchanged' as const, state, () => {}, () => true, () => false);
   expect(state).toMatchObject({done: 1, saved: 0, unchanged: 1, failures: []});
 });
+
+test('an offline batch keeps the unattempted profiles available for retry', async () => {
+  const state = emptyProgress();
+  const tasks = Array.from({ length: 100 }, (_, i) => ({ ...profile, key: '@' + i }));
+  let calls = 0, now = 0;
+  await processImages(tasks, async () => {
+    calls++;
+    throw { kind: 'network', stage: 'profile' };
+  }, state, () => {}, () => true, () => false, async ms => { now += ms; }, () => now);
+  expect(calls).toBe(3);
+  expect(state.done).toBe(tasks.length);
+  expect(new Set(state.failures.map(f => f.key)).size).toBe(tasks.length);
+});
