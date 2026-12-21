@@ -7,6 +7,8 @@ const host = process.env.TAURI_DEV_HOST;
 // https://vite.dev/config/
 export default defineConfig(async () => ({
   plugins: [tailwindcss(), sveltekit()],
+  // Prefix backdrop-filter for older WKWebView releases.
+  build: { cssTarget: "safari15" },
   optimizeDeps: {
     // Include lazy views in the initial scan so first navigation does not reload the WebView.
     entries: ["src/**/*.{svelte,ts}"],

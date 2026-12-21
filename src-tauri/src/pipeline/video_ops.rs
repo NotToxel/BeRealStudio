@@ -68,25 +68,43 @@ pub(crate) fn bounded_output_until(
     })
 }
 
-/// Detect FFmpeg on PATH and return its path.
+// Finder launches do not inherit shell PATH customizations.
+fn media_tool(name: &str) -> PathBuf {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        for dir in std::env::split_paths(&path).chain(
+            ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/opt/local/bin"].map(PathBuf::from)
+        ) {
+            let file = dir.join(name);
+            if file.is_absolute() && file.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0) {
+                return file;
+            }
+        }
+    }
+    PathBuf::from(name)
+}
+
+/// Detect FFmpeg and return its path.
 pub fn detect_ffmpeg() -> Result<PathBuf> {
     let cmd = if cfg!(target_os = "windows") { "ffmpeg.exe" } else { "ffmpeg" };
-    let output = bounded_output(silent_command(cmd).arg("-version"), 10)
+    let executable = media_tool(cmd);
+    let output = bounded_output(silent_command(&executable).arg("-version"), 10)
         .with_context(|| {
             "FFmpeg not found. Please install FFmpeg and ensure it is on your PATH.\n\
              Download: https://ffmpeg.org/download.html"
         })?;
 
     if output.status.success() {
-        // Find the actual path via `where`/`which`
-        let which_cmd = if cfg!(target_os = "windows") { "where" } else { "which" };
-        if let Ok(out) = bounded_output(silent_command(which_cmd).arg(cmd), 10) {
+        #[cfg(windows)]
+        if let Ok(out) = bounded_output(silent_command("where").arg(cmd), 10) {
             if let Ok(path_str) = String::from_utf8(out.stdout) {
                 let path = PathBuf::from(path_str.lines().next().unwrap_or(cmd).trim());
                 return Ok(path);
             }
         }
-        Ok(PathBuf::from(cmd))
+        Ok(executable)
     } else {
         anyhow::bail!("FFmpeg found but returned an error. Please reinstall FFmpeg.");
     }
@@ -189,15 +207,10 @@ pub fn combine_videos_side_by_side(
 
 /// Set video file metadata (creation date) via FFmpeg.
 pub fn set_video_metadata(video_path: &Path, datetime: &chrono::DateTime<chrono::Utc>) -> Result<()> {
-    // Set file timestamps
-    let ts = filetime::FileTime::from_unix_time(datetime.timestamp(), 0);
-    filetime::set_file_times(video_path, ts, ts)
-        .context("Failed to set file timestamps")?;
-
     // Try FFmpeg metadata (optional — don't fail if FFmpeg not available)
     if let Ok(ffmpeg) = detect_ffmpeg() {
-        let date_str = datetime.format("%Y-%m-%dT%H:%M:%S").to_string();
-        let temp_out = video_path.with_extension("_meta_tmp.mp4");
+        let date_str = datetime.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let temp_out = video_path.with_extension(format!("{}.tmp.mp4", uuid::Uuid::new_v4()));
         let status = bounded_output(silent_command(&ffmpeg)
             .args([
                 "-i", video_path.to_str().unwrap_or(""),
@@ -209,18 +222,23 @@ pub fn set_video_metadata(video_path: &Path, datetime: &chrono::DateTime<chrono:
             ])
             , 30).map(|output| output.status);
 
-        if status.is_ok_and(|status| status.success()) && temp_out.exists() {
-            let _ = std::fs::rename(&temp_out, video_path);
+        if status.is_ok_and(|status| status.success()) {
+            if let Err(error) = std::fs::rename(&temp_out, video_path) {
+                log::warn!("Could not replace video metadata: {error}");
+                let _ = std::fs::remove_file(&temp_out);
+            }
         } else {
             let _ = std::fs::remove_file(&temp_out);
         }
     }
-    Ok(())
+    // Renaming the remuxed file replaces the original filesystem timestamps.
+    let ts = filetime::FileTime::from_unix_time(datetime.timestamp(), datetime.timestamp_subsec_nanos());
+    filetime::set_file_times(video_path, ts, ts).context("Failed to set file timestamps")
 }
 
 /// Get the duration of a video file in seconds using FFprobe.
 pub fn get_video_duration(path: &Path) -> Result<f64> {
-    let output = bounded_output(silent_command("ffprobe")
+    let output = bounded_output(silent_command(media_tool("ffprobe"))
         .args([
             "-v", "quiet",
             "-print_format", "json",

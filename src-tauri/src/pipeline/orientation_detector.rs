@@ -189,7 +189,7 @@ impl OrientationDetector {
             .map_err(|_| anyhow::anyhow!("Orientation session unavailable"))?;
         match run(&mut session.0) {
             Err(e) if session.1 => {
-                log::warn!("DirectML inference failed: {e}");
+                log::warn!("ONNX accelerator inference failed, retrying on CPU: {e}");
                 *session = crate::ort_session::load(&self.path, None, 4)?;
                 run(&mut session.0)
             }

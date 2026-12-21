@@ -4,10 +4,7 @@ use fast_image_resize::{
     FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer,
 };
 use image::RgbImage;
-use ort::{
-    session::{builder::GraphOptimizationLevel, Session},
-    value::Tensor,
-};
+use ort::{session::Session, value::Tensor};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -99,14 +96,6 @@ impl ModelFile {
     }
 }
 
-fn load_session(path: &Path, threads: usize) -> Result<Session> {
-    Ok(Session::builder()?
-        .with_optimization_level(GraphOptimizationLevel::Level3)?
-        .with_intra_threads(threads)?
-        .with_intra_op_spinning(false)?
-        .commit_from_file(path)?)
-}
-
 pub struct TextEncoder {
     tokenizer: Tokenizer,
     model: Session,
@@ -122,7 +111,7 @@ impl TextEncoder {
                 ..Default::default()
             }))
             .map_err(anyhow::Error::msg)?;
-        let model = load_session(&dir.join(MODEL_FILES[1].name), 2)?;
+        let (model, _) = crate::ort_session::load(&dir.join(MODEL_FILES[1].name), None, 2)?;
         Ok(Self { tokenizer, model })
     }
 

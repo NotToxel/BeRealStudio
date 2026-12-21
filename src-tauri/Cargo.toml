@@ -1,6 +1,6 @@
 [package]
 name = "bereal-studio"
-version = "2.24.1"
+version = "2.25.0"
 description = "High-performance native backend for BeReal Studio — process and recap your BeReal GDPR data exports"
 authors = ["BeReal Studio"]
 edition = "2021"
@@ -71,6 +71,13 @@ tauri-plugin-updater = "2"
 minisign-verify = "0.2"
 tokio = { version = "1", features = ["macros", "sync"] }
 
+[features]
+# Opt in on Linux x86_64. CUDA needs provider shared libraries.
+linux-cuda = ["ort/cuda", "ort/copy-dylibs"]
+
+[target.'cfg(target_os = "macos")'.dependencies]
+ort = { version = "=2.0.0-rc.10", default-features = false, features = ["coreml"] }
+
 [target.'cfg(windows)'.dependencies]
 ort = { version = "=2.0.0-rc.10", default-features = false, features = ["directml"] }
 
@@ -83,6 +90,10 @@ rfd = { version = "0.16", default-features = false, features = ["gtk3"] }
 [profile.release]
 opt-level = 3
 lto = false
+
+# Avoid unresolved LLVM-generated symbols in Windows MSVC development links.
+[profile.dev]
+incremental = false
 
 # Optimized decoder/resizer/hash hot paths in `tauri dev`. Inference uses
 # optimized native kernels in both development and packaged builds.
