@@ -117,6 +117,7 @@
     return /\.zip$/i.test(path) ? 'BeReal ZIP' : 'BeReal folder';
   }
 
+  import Smile from 'lucide-svelte/icons/smile';
   import { friendDirectory } from '$lib/interactionStats';
   let demoSidecar = false;
   function setDemoSidecar(enabled: boolean) {
@@ -505,6 +506,16 @@
                     {/if}
                   </div>
 
+                  {#if !hasPeople && $explorerData.ownRealmojis?.length}
+                    <button type="button" class="archive-dropdown-item my-realmojis"
+                      on:click={() => { closeArchiveMenu(); profile.set(''); activeExplorerView.set('realmojis'); }}>
+                      <Smile size={18} />
+                      <div class="item-text">
+                        <span class="item-title">My RealMojis</span>
+                        <span class="item-sub">{$explorerData.ownRealmojis.length.toLocaleString()} in this export</span>
+                      </div>
+                    </button>
+                  {/if}
                   {#if $explorerData.demo}
                     <div class="demo-switch">
                       <Toggle label="Morphe sidecar" checked={!!library} onChange={setDemoSidecar} accentColor="cyan" />
@@ -585,7 +596,7 @@
 
     {/if}
     <!-- Search & Filters Bar (Sticky with header) -->
-    {#if $explorerData && !$isLoadingMemories && $activeExplorerView!=='people'}
+    {#if $explorerData && !$isLoadingMemories && $activeExplorerView!=='people' && $activeExplorerView!=='realmojis'}
       <div id="explorer-filters"  class:calendar-filters-open={calendarFiltersOpen}>
         <MemoryFilterBar calendarLayout={$activeExplorerView === 'calendar'} />
       </div>
@@ -653,7 +664,9 @@
         <div class="explorer-view-stage" class:is-active={$activeExplorerView === 'calendar'} aria-hidden={$activeExplorerView !== 'calendar'}>
           {#if calendarVisited}<CalendarGrid />{/if}
         </div>
-        {#if $activeExplorerView==='people' && hasPeople}
+        {#if $activeExplorerView === 'realmojis'}
+          <div class="explorer-view-stage is-active">{#key $explorerData}<People standalone/>{/key}</div>
+        {:else if $activeExplorerView==='people' && hasPeople}
           <div class="explorer-view-stage is-active">{#key $explorerData}<People/>{/key}</div>
         {/if}
         {#if $activeExplorerView === 'map'}
@@ -672,7 +685,7 @@
       </div>
 
       <!-- Floating Bottom-Left Perspective Toggle Pill -->
-      {#if $activeExplorerView !== 'map' && $activeExplorerView !== 'people'}<PerspectiveSwitcher variant="floating-window" />{/if}
+      {#if $activeExplorerView !== 'map' && $activeExplorerView !== 'people' && $activeExplorerView !== 'realmojis'}<PerspectiveSwitcher variant="floating-window" />{/if}
     </div>
   {/if}
 </div>

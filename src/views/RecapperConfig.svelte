@@ -1549,6 +1549,14 @@
   }
 
   .pace-summary {
+    box-sizing: border-box;
+    height: 232px;
+    overflow-y: auto;
+    scrollbar-gutter: stable;
+    padding: 12px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    background: var(--bg-input);
     display: grid;
     align-content: start;
     gap: 8px;

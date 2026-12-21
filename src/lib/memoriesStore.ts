@@ -66,7 +66,7 @@ export function leaveMemoriesLoad() {
 }
 export const memoriesLoadError = writable<string | null>(null);
 
-export const activeExplorerView = navigation.store<'grid' | 'calendar' | 'map' | 'people'>('explorer-view', 'grid');
+export const activeExplorerView = navigation.store<'grid' | 'calendar' | 'map' | 'people' | 'realmojis'>('explorer-view', 'grid');
 export const mapFocusMemory = navigation.store<ExplorerMemory | null>('map-focus', null);
 export const activeFeedMemory = navigation.store<ExplorerMemory | null>('feed', null, true, undefined, 'feed');
 export const activeFeedIndex = navigation.store<number | null>('feed-index', null, false, undefined, 'feed');
@@ -708,6 +708,7 @@ export async function loadMemories(path?: string, recordImport = false): Promise
     lastScannedArchivePath.set(targetPath);
     timezoneArchive = { path: targetPath, mediaBasePath: data.mediaBasePath, userName: data.userName };
     profile.set(''); details.set(null); socialFilter.set({});
+    if (get(activeExplorerView) === 'realmojis') activeExplorerView.set('grid');
     if (!data.enhanced && get(activeExplorerView)==='people') activeExplorerView.set('grid');
     restoreOwner(targetPath,data.userName);
     if (data.enhanced) {

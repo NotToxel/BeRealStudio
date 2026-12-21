@@ -5,6 +5,7 @@
   import { avatarColor, initials } from '$lib/avatars';
   import { avatarProfiles, explorerData, getSafeImageSrc } from '$lib/memoriesStore';
   export let user: string;
+  export let localImage: string | null = null;
   export let showReactionMark = true;
   export let reaction: Reaction | undefined = undefined;
   export let size: number | string = 36;
@@ -45,8 +46,8 @@
     }
   }
   $: demoPhoto = $explorerData?.demo ? demoPortraitUrl(user, reaction?.url) : undefined;
-  $: path = archiveOwner || $explorerData?.demo ? undefined : $cache[reaction?.url || '@' + user];
-  $: src = demoPhoto || fallback || (photo?.startsWith('http') && path ? getSafeImageSrc(path) : photo) || getSafeImageSrc(typeof size === 'number' && size < 100 ? path?.replace(/\.webp$/, '.thumb.webp') : path);
+  $: path = localImage || (archiveOwner || $explorerData?.demo ? undefined : $cache[reaction?.url || '@' + user]);
+  $: src = demoPhoto || fallback || (photo?.startsWith('http') && path ? getSafeImageSrc(path) : photo) || getSafeImageSrc(!localImage && typeof size === 'number' && size < 100 ? path?.replace(/\.webp$/, '.thumb.webp') : path);
 </script>
 
 <span class="portrait" class:missing={!reaction && (!src || broken === src)} style:--color={color} style:--size={typeof size === 'number' ? size + 'px' : size} title={user}>

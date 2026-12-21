@@ -6,6 +6,7 @@
 
 - **AI Search** finds scenes and colors in either camera, even without captions. Try suggestions from your library and filter by place, weekday, hour, lateness or retakes.
 - **Memories** has a customizable feed, clearer photo groups on busy maps and offline place labels. Extra posts after midnight stay with their original BeReal day.
+- **My RealMojis** lets you browse your own reactions by date directly from a standard BeReal export.
 - **People and Insights** connect comments and RealMojis to the original posts. Explore a friend’s reaction collection, response times and monthly activity with an experimental Morphe import.
 - **Saved libraries** let you switch archives, preview changes before importing and download reactions and profile photos for offline use.
 - **Faster scans** reuse earlier results and can use hardware acceleration. Search indexed photos while the rest of the archive is processing.

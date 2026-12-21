@@ -75,6 +75,8 @@ pub struct ExplorerData {
     pub profile_picture_data_url: Option<String>,
     #[serde(default)]
     pub friends: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub own_realmojis: Vec<serde_json::Value>,
     #[serde(default,skip_serializing_if="Option::is_none")]
     pub enhanced: Option<serde_json::Value>,
     pub media_base_path: String,
@@ -172,7 +174,7 @@ pub(super) fn load_explorer_memories_inner(
         }
 
         // Keep extracted media reusable when the index schema or location data changes.
-        const INDEX_VERSION: u32 = 5; // Re-read mixed-case archive metadata.
+        const INDEX_VERSION: u32 = 6; // Include exported RealMojis.
         let geodata = app
             .and_then(|app| geocoder::get_geodata_path(app).ok())
             .and_then(|path| path.metadata().ok())
@@ -483,7 +485,10 @@ pub(super) fn load_explorer_memories_inner(
         };
         read_friends(&path)
     } else { vec![] };
+    let base = enhanced.as_ref().and_then(|info| info["base"].as_str()).map(Path::new)
+        .unwrap_or(&working_dir);
     let data = ExplorerData {
+        own_realmojis: read_realmojis(base, media_index.as_ref()),
         friends,
         memories,
         total_count,
@@ -516,6 +521,36 @@ pub(super) fn load_explorer_memories_inner(
     }
 
     Ok(data)
+}
+
+fn read_realmojis(base: &Path, index: Option<&OnceLock<HashMap<String, PathBuf>>>) -> Vec<serde_json::Value> {
+    let mut file = parser::archive_metadata_file(base, "realmojis.json");
+    if !file.is_file() {
+        if let Ok(posts) = parser::find_posts_json(base) {
+            file = parser::archive_metadata_file(posts.parent().unwrap_or(base), "realmojis.json");
+        }
+    }
+    let Ok(bytes) = fs::read(file) else { return vec![] };
+    let Ok(mut data) = serde_json::from_slice::<serde_json::Value>(
+        bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes)
+    ) else { return vec![] };
+    if data.is_object() { data = data["realmojis"].take(); }
+    let fallback = OnceLock::new();
+    let root = base.canonicalize().ok();
+    data.as_array().into_iter().flatten().filter_map(|row| {
+        let created = row["createdAt"].as_str()?;
+        chrono::DateTime::parse_from_rfc3339(created).ok()?;
+        let path = serde_json::from_value::<crate::pipeline::types::MediaAsset>(row["media"].clone()).ok()
+            .and_then(|asset| {
+                let relative = asset.path.trim_start_matches('/').replace('\\', "/");
+                if !Path::new(&relative).components().all(|c| matches!(c, std::path::Component::Normal(_))) {
+                    return None;
+                }
+                let path = resolve_indexed_media_path(&asset, base, Some(index.unwrap_or(&fallback)))?;
+                (path.is_file() && path.canonicalize().ok()?.starts_with(root.as_ref()?)).then_some(path)
+            });
+        Some(serde_json::json!({"emoji": row["emoji"].as_str().unwrap_or("\u{26a1}"), "createdAt": created, "path": path}))
+    }).collect()
 }
 
 pub(super) fn read_friends(path: &Path) -> Vec<serde_json::Value> {
@@ -1595,6 +1630,24 @@ pub(super) fn cache_key(data: impl std::hash::Hash) -> u64 {
 
 #[cfg(test)]
 mod explorer_cache_tests {
+    #[test]
+    fn own_realmojis_resolve_nested_media() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        fs::create_dir(root.join("nested"))?;
+        fs::write(root.join("nested").join("self.jpg"), b"photo")?;
+        fs::write(root.join("RealMojis.json"), r#"[
+            {"createdAt":"2023-02-10T09:45:52.971Z","emoji":"x","media":{"path":"Photos/self.jpg","mediaType":"image"}},
+            {"createdAt":"2023-02-11T09:45:52Z","media":{"path":"../self.jpg","mediaType":"image"}},
+            {}
+        ]"#)?;
+        let items = read_realmojis(root, None);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0]["path"], serde_json::json!(root.join("nested").join("self.jpg")));
+        assert!(items[1]["path"].is_null());
+        Ok(())
+    }
+
     #[test]
     fn optional_friends_file() -> anyhow::Result<()> {
         let dir = tempfile::tempdir()?;

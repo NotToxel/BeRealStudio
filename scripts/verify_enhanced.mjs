@@ -66,12 +66,14 @@ try {
     });
     await page.click('[title="Memories Explorer"]');
     await page.waitForSelector('.archive-info-badge');
-    await page.evaluate(async () => {
+    const retakeCounts = await page.evaluate(async () => {
       const module = async (name) =>
         import(
           performance.getEntriesByType('resource').find((e) => e.name.includes('/src/lib/' + name + '.ts')).name
         );
       const { explorerData } = await module('memoriesStore');
+      // Exercise the archive controls instead of the demo sidecar switch.
+      explorerData.update(data => ({ ...data, demo: false }));
       window.testExplorerData = explorerData;
       let fixture;
       explorerData.subscribe((data) => {
@@ -95,6 +97,18 @@ try {
             { username: 'person1', postedAt, text: 'Nice day' },
           ],
         };
+        // Demo photos are sorted by date. The importer joins events by archive index.
+        const events = [];
+        data.memories.forEach((memory, position) => {
+          const event = { ...social, id: memory.id };
+          if (position === 0) event.comments = [...social.comments, ...social.comments];
+          if (position === 1) event.comments = [];
+          if (position === 2) {
+            event.comments = social.comments.slice(0, 1);
+            event.realmojis = social.realmojis.slice(0, 1);
+          }
+          events[memory.index] = event;
+        });
         fixture = {
           ...data,
           userName: 'owner',
@@ -103,7 +117,7 @@ try {
             ...m, caption:'A long caption that should wrap without hiding the comments button or reactions', timezoneOverride:'Asia/Tokyo', timezone:undefined, location:undefined,
             monthKey:'2023-12', year:2023, month:12, city:'', locationName:'', country:'',
           } : i === 3 ? {...m, timezoneOverride:'Asia/Singapore', timezone:undefined, location:undefined} : {...m}),
-          enhanced: { original: 'original.zip', matched: data.memories.length - 1, added: 1, retained: 0, events: data.memories.map((_, i) => i === 0 ? {...social,comments:[...social.comments,...social.comments]} : i === 1 ? {...social,comments:[]} : i === 2 ? {...social,comments:social.comments.slice(0,1),realmojis:social.realmojis.slice(0,1)} : social), friends: [null, {friendUsername:'friendOnly', friendFullname:'Friend with a very long name that should never push the rest of the directory off screen',createdAt:'2022-01-01T00:00:00Z'}, {friendUsername:'Person1',friendFullname:'Alex Example',createdAt:'invalid'}], folder: 'phone', folderStamp: 'snapshot' },
+          enhanced: { original: 'original.zip', matched: data.memories.length - 1, added: 1, retained: 0, events, friends: [null, {friendUsername:'friendOnly', friendFullname:'Friend with a very long name that should never push the rest of the directory off screen',createdAt:'2022-01-01T00:00:00Z'}, {friendUsername:'Person1',friendFullname:'Alex Example',createdAt:'invalid'}], folder: 'phone', folderStamp: 'snapshot' },
         };
       });
       // Keep gallery previews available with remote requests blocked.
@@ -190,6 +204,7 @@ try {
           return null;
         },
       };
+      return fixture.memories.map(m => m.retakeCounter);
     });
     await page.click('.archive-info-badge');
     await page.click('.enhanced button');
@@ -274,11 +289,11 @@ try {
     const photoTop = () => page.$eval('.saved-photo', el => el.getBoundingClientRect().top);
     const beforePicker = await photoTop();
     await page.click('.saved-dialog .change-zone');
-    await page.waitForSelector('.saved-dialog .inline-popover');
+    await page.waitForSelector('.saved-dialog .tz-popover:popover-open');
     assert.equal(await photoTop(), beforePicker);
-    assert(await page.$eval('.saved-dialog .inline-popover', el => el.getBoundingClientRect().bottom <= innerHeight));
+    assert(await page.$eval('.saved-dialog .tz-popover:popover-open', el => el.getBoundingClientRect().bottom <= innerHeight));
     await page.keyboard.press('Escape');
-    await page.waitForSelector('.saved-dialog .inline-popover', {hidden:true});
+    await page.waitForSelector('.saved-dialog .tz-popover:popover-open', {hidden:true});
     await page.setViewport({width:1280,height:900});
     await page.click('.saved-dialog .restore');
     await page.waitForSelector('.saved-list .pending');
@@ -537,6 +552,8 @@ try {
     await page.waitForSelector('.feed-modal-backdrop',{hidden:true});
     await page.click('.advanced-toggle');
     await page.click('[aria-label="Clear Month filter"]');
+    const expectedRetakes = [...new Set(retakeCounts)].sort((a,b) => a - b)
+      .map(n => n === 1 ? '1 retake' : n + ' retakes');
     for (const width of [1024, 1920]) {
       await page.setViewport({ width, height: 900 });
       for (const label of ['Country', 'City', 'Year', 'Month', 'Retakes', 'Activity', 'Audience']) {
@@ -546,7 +563,7 @@ try {
         assert(box.right <= edge, label + ' overflows the filter bar');
         if (label === 'Retakes') {
           const items = await page.$$eval('.custom-popover-menu .popover-item-title', els => els.map(el => el.textContent.trim()));
-          assert.deepEqual(items, ['0 retakes', '1 retake', '2 retakes', '4 retakes']);
+          assert.deepEqual(items, expectedRetakes);
           await page.click('.custom-popover-menu .popover-item[aria-pressed]');
           assert.equal(await page.$eval('.custom-popover-menu [aria-pressed=true]', el => el.innerText.includes('0 retakes')), true);
           await page.click('.custom-popover-menu .popover-item');
@@ -775,11 +792,17 @@ try {
     assert(await page.$$eval('.collection article', els => els.length > 1));
     assert.equal(await page.$('.collection .post-link'), null);
     await page.click('.collection button');
+    await page.waitForSelector('.gallery button');
+    await page.keyboard.press('ArrowRight');
+    await page.click('.gallery button');
     await page.waitForSelector('dialog .view-post');
     await page.click('dialog .view-post');
     await page.waitForSelector('dialog .layout');
     await page.click('dialog [aria-label="Close"]');
     await page.click('.collection button');
+    await page.waitForSelector('.gallery button');
+    await page.keyboard.press('ArrowRight');
+    await page.click('.gallery button');
     await page.waitForSelector('dialog .large');
     await page.click('dialog .portrait-link');
     await page.waitForSelector('dialog .large', {hidden:true});
@@ -802,11 +825,11 @@ try {
     await snap('directory');
     await page.click('.directory button.row');
     await page.waitForSelector('.people .back');
-    await page.click('[aria-label="Go back"]');
+    await page.click('[aria-label="Go back" i]');
     await page.waitForSelector('.people .directory', {timeout:4000});
-    await page.click('[aria-label="Go forward"]');
+    await page.click('[aria-label="Go forward" i]');
     await page.waitForSelector('.people .back', {timeout:4000});
-    await page.click('[aria-label="Go back"]');
+    await page.click('[aria-label="Go back" i]');
     await page.waitForSelector('.people .directory', {timeout:4000});
     await page.setViewport({width:720,height:720});
     assert(await page.$eval('.directory', el=>el.scrollWidth<=el.clientWidth));
@@ -837,22 +860,17 @@ try {
     await page.waitForSelector('.clear-activity:enabled');
     assert.deepEqual(await searchBounds(),beforeSearch);
     await page.click('.clear-activity');
-    await page.click('.people nav button:nth-child(3)');
     await page.waitForSelector('.coverage');
-    await page.waitForSelector('.bars.horizontal');
-    await page.click('.bars button');
-    await page.waitForSelector('.bars button[aria-pressed=true]');
-    await page.click('.selection');
-    await page.waitForSelector('.selection', {hidden:true});
-    await page.click('.modes button:last-child');
-    await page.waitForSelector('.bars:not(.horizontal)');
-    await page.click('[aria-label="Zoom in"]');
-    assert.match(await page.$eval('.zoom',el=>el.innerText),/125%/);
-    await page.click('.modes button:first-child');
-    for (let i=2;i<=10;i++) {
-      await page.click('.breakdown .sections button:nth-child('+i+')');
-      await page.waitForSelector('.breakdown .calendar button:enabled,.breakdown .cards button,.breakdown .strip button,.breakdown .ranking button');
-      if (i === 6) {
+    const breakdownButtons = '.breakdown .sections button';
+    const sections = await page.$$eval(breakdownButtons, buttons => buttons.map(b => b.textContent.trim()));
+    assert.deepEqual(sections, ['Month', 'Year', 'Hour', 'Weekday', 'Reaction', 'Place',
+      'Most active memories', 'Visibility', 'Post type', 'Timing', 'Music']);
+    const option = ['.matrix button:enabled', 'button.annual', '.calendar button:enabled',
+      '.cards button', '.strip .filter-post', '.ranking button'].map(sel => '.breakdown ' + sel).join(',');
+    for (const [index, section] of sections.entries()) {
+      await page.click(breakdownButtons + ':nth-child(' + (index + 1) + ')');
+      await page.waitForSelector(option);
+      if (section === 'Most active memories') {
         await page.setViewport({width:720,height:720});
         assert(await page.$eval('.strip', el => {
           el.scrollLeft = el.scrollWidth;
@@ -876,12 +894,13 @@ try {
         await page.waitForSelector('.previews', {hidden:true});
         await page.setViewport({width:1280,height:900});
       }
-      await page.click('.breakdown .calendar button:enabled,.breakdown .cards button,.breakdown .strip .filter-post,.breakdown .ranking button');
+      await page.click(option);
+      await page.waitForSelector('.breakdown button[aria-pressed=true]:not(.sections button)');
       await page.waitForSelector('.selection');
       await page.click('.selection');
     }
     await page.click('.breakdown .sections button:first-child');
-    await page.$eval('.bars', (el) => el.scrollIntoView({block:'center'}));
+    await page.$eval('.breakdown .overview', (el) => el.scrollIntoView({block:'center'}));
     await snap('insights');
     await page.setViewport({ width: 720, height: 820 });
     await snap('narrow');
@@ -904,8 +923,9 @@ try {
     for (const [index, unit] of [[2, 'Week'], [3, 'Month'], [4, 'Year'], [1, 'Day']]) {
       await page.click(`.interval button:nth-child(${index})`);
       assert.equal(await page.$eval('.interval button[aria-pressed=true]', b => b.textContent.trim()), unit);
-      assert(await page.$$eval('.timeline .summary-toggle', cards =>
-        cards.length > 0 && cards.every(card => card.getAttribute('aria-expanded') === 'true')));
+      const expanded = await page.$$eval('.timeline .summary-toggle', cards =>
+        cards.map(card => card.getAttribute('aria-expanded')));
+      assert(expanded.length > 0 && expanded.every(value => value === String(unit !== 'Year')), unit);
     }
     await page.click('.bulk button:first-child');
     assert.equal(await page.$('.timeline .event'), null);
@@ -970,15 +990,19 @@ try {
     await snap('dates-wide');
     await page.click('[aria-label="Filter by interaction date"] .btn-primary');
     await page.waitForSelector('.activity-months', {hidden:true});
-    await page.click('.people nav button:nth-child(3)');
+    await page.click('.people nav button:nth-child(2)');
     await page.setViewport({width:720,height:780});
-    for (const mode of ['first','last']) {
-      await page.click('.modes button:'+mode+'-child');
-      await page.waitForFunction(()=>document.querySelectorAll('.bars button').length===48);
-      assert(await page.$eval('.bars', e=>e.classList.contains('horizontal')
-        ? e.scrollHeight<=e.clientHeight+1 && e.clientHeight>330 : e.scrollWidth>e.clientWidth));
-      await page.$eval('.bars', e=>e.scrollTo(e.scrollWidth,e.scrollHeight));
-      await page.click('.bars button:last-child');
+    // Four complete years should be navigable in both calendar views.
+    for (const [section, selector, count, total] of [
+      [1, '.matrix button:enabled', 48, '1'], [2, 'button.annual', 4, '12'],
+    ]) {
+      await page.click(breakdownButtons + ':nth-child(' + section + ')');
+      const cells = await page.$$('.breakdown ' + selector);
+      assert.equal(cells.length, count);
+      assert(await page.$eval('.breakdown .overview', el => el.scrollWidth <= el.clientWidth));
+      const last = cells.at(-1);
+      assert.equal(await last.evaluate(el => (el.querySelector('b') ?? el).textContent.trim()), total);
+      await last.click();
       await page.waitForSelector('.selection');
       await page.click('.selection');
     }

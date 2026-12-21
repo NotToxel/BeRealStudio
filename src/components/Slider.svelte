@@ -106,7 +106,7 @@
     box-shadow: 0 1px 4px #0009;
   }
   .slider-track-container:has(input:active) .slider-fill { transition: none; }
-  .slider-track-container:focus-within {
+  :global(html[data-focus-modality="keyboard"]) .slider-track-container:focus-within {
     outline: 2px solid var(--accent-yellow); outline-offset: 5px;
   }
 

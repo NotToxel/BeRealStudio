@@ -40,6 +40,7 @@
   import ArrowDown from 'lucide-svelte/icons/arrow-down';
   import ArrowUpDown from 'lucide-svelte/icons/arrow-up-down';
   import { audienceLabel } from '$lib/morphe';
+  export let standalone = false;
   const data = $explorerData!;
   $: me = observed.get((data.userName || $libraryOwner).toLowerCase()) || data.userName || $libraryOwner;
   let mine = false,
@@ -147,7 +148,10 @@
     r.user = observed.get(key)!;
   }
   const roster = [...new Set([...observed.values(), ...Array.from(friends, ([key,f]) => observed.get(key) || f.username)])];
-  $: dateRows = all.filter(r => $profile ? r.user === $profile : mine || r.user !== me);
+  const exported = [...(data.ownRealmojis ?? [])].sort((a,b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  const personalTab = 'My RealMojis';
+  $: personal = tab === personalTab;
+  $: dateRows = personal ? exported.map(item => ({event: {postedAt:item.createdAt}})) : all.filter(r => $profile ? r.user === $profile : mine || r.user !== me);
   $: histogram = groupBy(dateRows, r => r.event.postedAt.slice(0,7))
     .map(([month, list]) => ({ month, count: list.length })).reverse();
   const options = (items: Record<string, string>) =>
@@ -166,7 +170,9 @@
   let tab = '',
     datesOpen = false,
     emoji = 'all';
-  $: tabs = !data.enhanced ? ['Directory'] : $profile ? ['Activity', 'Collection', 'Insights'] : ['Directory', 'Activity', 'Insights'];
+  $: tabs = standalone ? [personalTab] : $profile
+    ? data.enhanced ? ['Insights', $profile === me && exported.length ? personalTab : 'Collection'] : ['Directory']
+    : ['Directory', ...(data.enhanced ? ['Insights'] : []), ...(exported.length ? [personalTab] : [])];
   $: if (!tabs.includes(tab)) tab = tabs[0];
   $: lifetime = summary(all.filter((r) => r.user === $profile));
   const covered = data.memories.filter((m) => m.social);
@@ -228,7 +234,7 @@
     displayedProfile = user;
     // History restores the tab, filters and scroll position together with the profile.
     if (navigation.isRestoring()) return;
-    tab = user && data.enhanced ? 'Activity' : 'Directory';
+    tab = user && data.enhanced ? 'Insights' : 'Directory';
     kind = '';
     emoji = 'all';
     unique = true;
@@ -268,7 +274,7 @@
   $: groups = breakdown(group);
   $: if (bucket && !groups.some(([key]) => key === bucket)) bucket = '';
   $: filtered = bucket ? rows.filter((e) => groupKey(e, group) === bucket) : rows;
-  $: cards = tab === 'Activity' || tab === 'Insights' ? groupedActivity(filtered, interval) : [];
+  $: cards = tab === 'Insights' ? groupedActivity(filtered, interval) : [];
   $: if (cards) {
     collapsed = new Set(interval === 'Year' ? cards.map(card => card.key) : []);
     rowLimits = {};
@@ -307,12 +313,28 @@
       return (left - right) * (ascending ? 1 : -1) || tie;
     });
   // A saved RealMoji can appear on multiple posts with the same image URL.
-  $: collection = filtered.flatMap(row => 'emoji' in row.event ? [{ memory: row.memory, reaction: row.event }] : []);
+  type Entry = { memory?: Interaction['memory']; reaction: Reaction; path?: string | null };
+  let collection: Entry[];
+  $: collection = personal ? exported
+    .filter(item => (!from || item.createdAt.slice(0,10) >= from) && (!to || item.createdAt.slice(0,10) <= to))
+    .map(item => ({ path: item.path, reaction: { username: me || 'You', postedAt: item.createdAt, emoji: item.emoji, url: '' } }))
+    : filtered.flatMap(row => 'emoji' in row.event ? [{ memory: row.memory, reaction: row.event }] : []);
+  let gallery = false;
+  let position = 0;
+  $: current = shown[position];
+  function step(delta: number) {
+    position = (position + delta + shown.length) % shown.length;
+  }
+  function galleryKeys(event: KeyboardEvent) {
+    if (!gallery || !shown.length) return;
+    if (event.key === 'ArrowLeft') step(-1);
+    if (event.key === 'ArrowRight') step(1);
+  }
   $: uses = emoji === 'all' ? collection : collection.filter(({ reaction }) => reaction.emoji === emoji);
   $: distinct = groupBy(uses, ({reaction}) =>
     reaction.emoji + '|' + ($cache[reaction.url] || reaction.url || (reaction.emoji === '⚡' ? reaction.postedAt : ''))
   ).map(([, entries]) => ({ ...entries[0], count: entries.length }));
-  $: shown = unique ? distinct : uses.map(entry => ({ ...entry, count: 1 }));
+  $: shown = unique && !personal ? distinct : uses.map(entry => ({ ...entry, count: 1 }));
   function inspect(memory: Interaction['memory'], reaction: Reaction) {
     details.set({ memory, tab: 'reaction-' + memory.social!.realmojis.indexOf(reaction) });
   }
@@ -348,7 +370,10 @@
 <NavigationState name="people-mine" bind:value={mine} layer={false}/>
 <div class="people" id="people-scroll" data-navigation-scroll="people">
   <div class="page">
-    {#if $profile}
+    {#if standalone}
+      <button class="back btn btn-secondary btn-sm" on:click={() => activeExplorerView.set('grid')}><ArrowLeft size={16} /> Back to memories</button>
+      <h2>My RealMojis</h2>
+    {:else if $profile}
       <button class="back btn btn-secondary btn-sm" on:click={() => profile.set('')}><ArrowLeft size={16} /> Back to All People</button>
       <div class="person">
         <ProfilePhoto user={$profile} size={92} own={$profile === me ? data.profilePictureDataUrl : data.demo ? demoPortraitUrl($profile) : undefined} />
@@ -417,12 +442,14 @@
         </div>
       </div>
     {/if}
-    {#if data.enhanced}<nav aria-label="People sections">
-      {#each tabs as t}<button
+    {#if data.enhanced || standalone || exported.length && !$profile}<nav aria-label="People sections">
+      {#each standalone ? [] : tabs as t}<button
           class:active={tab === t}
           aria-pressed={tab === t}
           on:click={() => {
+            if (!data.enhanced) from = to = '';
             tab = t;
+            emoji = 'all';
             group = 'month';
             if (t === 'Collection' || t === 'Directory') kind = '';
             limit = 60;
@@ -430,12 +457,13 @@
             query = '';
           }}>{t}</button
         >{/each}
-      <button class="date" on:click={() => (datesOpen = true)}
+      {#if data.enhanced || personal}<button class="date" on:click={() => (datesOpen = true)}
         ><Calendar size={15} />{from || to ? (from || 'Start') + ' – ' + (to || 'Today') : 'All dates'}</button
       >
       {#if from || to}<button aria-label="Clear dates" on:click={() => (from = to = '')}>×</button>{/if}
+      {/if}
     </nav>{/if}
-    {#if !data.enhanced && $profile}
+    {#if !standalone && !data.enhanced && $profile}
       <p class="empty">This archive contains friendship details. Link Morphe metadata to explore interactions.</p>
     {:else if tab === 'Directory'}
       <div class="controls">
@@ -483,13 +511,14 @@
           </button>
         {:else}<p class="empty">No people match these filters.</p>{/each}
       </div>
-    {:else if tab === 'Collection'}
+    {:else if tab === 'Collection' || personal}
       <div class="controls">
-        <h3>RealMoji collection</h3>
+        {#if !standalone}<h3>{personal ? 'My RealMojis' : 'RealMoji collection'}</h3>{/if}
+        {#if personal}<small>{shown.length.toLocaleString()} in your BeReal export</small>{:else}
         <div class="modes">
           <button aria-pressed={unique} on:click={() => { unique = true; limit = 60; }}>Unique · {distinct.length}</button>
           <button aria-pressed={!unique} on:click={() => { unique = false; limit = 60; }}>Every use · {uses.length}</button>
-        </div>
+        </div>{/if}
         <div class="pick">
           <FilterSelect
             label="Reaction type"
@@ -505,11 +534,12 @@
         </div>
       </div>
       <div class="collection">
-        {#each shown.slice(0, limit) as { memory, reaction, count }}
+        {#each shown.slice(0, limit) as { path, reaction, count }, index}
           <article>
-            <button class="reaction-preview" title={reaction.postedAt} on:click={() => inspect(memory, reaction)}>
-              <SocialAvatar user={reaction.username} {reaction} size={94} />
-              {#if unique && count > 1}
+            <button class="reaction-preview" title={reaction.postedAt} on:click={() => { position = index; gallery = true; }}>
+              <SocialAvatar user={reaction.username} {reaction} localImage={path} size={94} />
+              {#if personal && !path}<strong>Image unavailable</strong><small>{format(Date.parse(reaction.postedAt))}</small>
+              {:else if unique && count > 1}
                 <strong>{count.toLocaleString() + ' uses'}</strong>
                 <small>Last used {format(Date.parse(reaction.postedAt))}</small>
               {:else}
@@ -535,7 +565,7 @@
         <button class="btn btn-secondary btn-sm clear-activity" disabled={!kind && !query && !bucket}
           on:click={() => (kind = query = bucket = '')}><RotateCcw size={14}/>Clear filters</button>
       </div>
-      {#if tab === 'Insights' || tab === 'Activity'}
+      {#if tab === 'Insights'}
         <dl class="stats">
           {#each [['RealMojis', stats.reactions.toLocaleString()], ['Comments', stats.comments.toLocaleString()], ['Memories', stats.posts.toLocaleString()], ['Median response', stats.median === undefined ? '—' : responseDelay(stats.median)]] as metric}
             <div>
@@ -782,17 +812,40 @@
   </div>
   {#if me}<button class="btn btn-secondary btn-sm" on:click={() => identify('')}>Clear my selection</button>{/if}
 </Modal>
-<Modal bind:open={datesOpen} title="Filter by interaction date" maxWidth={histogram.length > 24 ? '1440px' : '1000px'}>
+<svelte:window on:keydown={galleryKeys} />
+<Modal bind:open={gallery} title="RealMoji gallery" maxWidth="540px">
+  {#if current}
+    <div class="gallery">
+      <SocialAvatar user={current.reaction.username} reaction={current.reaction} localImage={current.path} size="min(320px, 55vw, 44vh)" />
+      {#if personal && !current.path}<small>Image unavailable in this export</small>{/if}
+      <strong>{new Date(current.reaction.postedAt).toLocaleString()}</strong>
+      {#if current.memory && $profile !== me}
+        <button class="btn btn-secondary btn-sm" on:click={() => {
+          if (current.memory) {
+            gallery = false;
+            inspect(current.memory, current.reaction);
+          }
+        }}>View post details</button>
+      {/if}
+    </div>
+  {/if}
+  <svelte:fragment slot="footer">
+    <button class="btn btn-secondary btn-sm" disabled={shown.length < 2} on:click={() => step(-1)}>Previous</button>
+    <span aria-live="polite">{position + 1} / {shown.length}</span>
+    <button class="btn btn-secondary btn-sm" disabled={shown.length < 2} on:click={() => step(1)}>Next</button>
+  </svelte:fragment>
+</Modal>
+<Modal bind:open={datesOpen} title={personal ? 'Filter by creation date' : 'Filter by interaction date'} maxWidth={histogram.length > 24 ? '1440px' : '1000px'}>
   {#if dateRows.length}
   <DateRangePicker activity
-    title="Interactions by month · UTC"
+    title="{personal ? 'RealMojis' : 'Interactions'} by month · UTC"
     {histogram}
     minDate={dateRows.at(-1)?.event.postedAt.slice(0, 10) || ''}
     maxDate={dateRows[0]?.event.postedAt.slice(0, 10) || ''}
     bind:startDate={from}
     bind:endDate={to}
   />
-  <p class="date-count">{dateRows.filter(r => (!from || r.event.postedAt.slice(0,10) >= from) && (!to || r.event.postedAt.slice(0,10) <= to)).length.toLocaleString()} interactions in this range</p>
+  <p class="date-count">{dateRows.filter(r => (!from || r.event.postedAt.slice(0,10) >= from) && (!to || r.event.postedAt.slice(0,10) <= to)).length.toLocaleString()} {personal ? 'RealMojis' : 'interactions'} in this range</p>
   {:else}<p>No interactions recorded.</p>{/if}
   <svelte:fragment slot="footer">
     <button class="btn btn-secondary" on:click={() => (from = to = '')}>All dates</button><button
@@ -1048,6 +1101,7 @@
     font-weight: 620;
     font-size: 22px;
   }
+  .gallery { display:grid; justify-items:center; gap:16px; text-align:center; }
   .collection {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));

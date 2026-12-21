@@ -446,11 +446,11 @@
   }
   .capture { padding: 5px 8px; font-size: var(--type-support); color: var(--text-secondary); font-variant-numeric: tabular-nums; }
   .capture div { display: flex; align-items: center; justify-content: space-between; gap: 8px; line-height: 1.65; }
-  .capture strong { font-size: 14px; margin-bottom: 2px; }
+  .capture strong { min-width: 0; overflow-wrap: anywhere; font-size: 14px; margin-bottom: 2px; }
   .capture strong, .capture time { color: var(--text-main); font-weight: 600; }
   .capture .zone { font-size: var(--type-caption); color: var(--text-muted); overflow-wrap: anywhere; }
   .zone span:last-child { white-space: nowrap; }
-  .state { color: var(--status-success); font-size: var(--type-caption); font-weight: 600; padding: 1px 7px; border-radius: var(--radius-full); background: color-mix(in srgb, currentColor 11%, transparent); }
+  .state { flex: none; white-space: nowrap; color: var(--status-success); font-size: var(--type-caption); font-weight: 600; padding: 1px 7px; border-radius: var(--radius-full); background: color-mix(in srgb, currentColor 11%, transparent); }
   .late { color: var(--status-warning); }
   .extra { color: var(--status-info); }
   .menu-divider { border-top: 1px solid var(--border-subtle); margin: 4px; }

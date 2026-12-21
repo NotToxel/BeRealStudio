@@ -76,7 +76,7 @@
     <input
       id={id ? `${id}-input` : 'path-input'}
       type="text"
-      class="input-text"
+      class="input-text file-path"
       class:input-missing={isMissing}
       bind:value
       {placeholder}

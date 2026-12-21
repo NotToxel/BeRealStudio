@@ -1671,7 +1671,7 @@
   }
 
   .format-choice-list[inert] { opacity: 0.48; }
-  .format-choice-card:focus-within {
+  :global(html[data-focus-modality="keyboard"]) .format-choice-card:focus-within {
     outline: 2px solid var(--accent-yellow);
     outline-offset: 2px;
   }
