@@ -1,0 +1,820 @@
+[
+  {
+    "path": "components/ActivityActions.svelte",
+    "name": "ActivityActions",
+    "section": "Components",
+    "id": "components-ActivityActions",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/ActivityJobDetails.svelte",
+    "name": "ActivityJobDetails",
+    "section": "Components",
+    "id": "components-ActivityJobDetails",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/ActivityStatus.svelte",
+    "name": "ActivityStatus",
+    "section": "Components",
+    "id": "components-ActivityStatus",
+    "variants": [
+      "Default",
+      "Warning"
+    ]
+  },
+  {
+    "path": "components/ArchiveGuide.svelte",
+    "name": "ArchiveGuide",
+    "section": "Components",
+    "id": "components-ArchiveGuide",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/BrowserLink.svelte",
+    "name": "BrowserLink",
+    "section": "Components",
+    "id": "components-BrowserLink",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/CaptionColorPicker.svelte",
+    "name": "CaptionColorPicker",
+    "section": "Components",
+    "id": "components-CaptionColorPicker",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/CountryCodePicker.svelte",
+    "name": "CountryCodePicker",
+    "section": "Components",
+    "id": "components-CountryCodePicker",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/DateRangePicker.svelte",
+    "name": "DateRangePicker",
+    "section": "Components",
+    "id": "components-DateRangePicker",
+    "variants": [
+      "Default",
+      "Loading"
+    ]
+  },
+  {
+    "path": "components/EditorHeader.svelte",
+    "name": "EditorHeader",
+    "section": "Components",
+    "id": "components-EditorHeader",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/ErrorModal.svelte",
+    "name": "ErrorModal",
+    "section": "Components",
+    "id": "components-ErrorModal",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/FilePicker.svelte",
+    "name": "FilePicker",
+    "section": "Components",
+    "id": "components-FilePicker",
+    "variants": [
+      "Default",
+      "Empty",
+      "Disabled"
+    ]
+  },
+  {
+    "path": "components/FilterSelect.svelte",
+    "name": "FilterSelect",
+    "section": "Components",
+    "id": "components-FilterSelect",
+    "variants": [
+      "Default",
+      "Disabled"
+    ]
+  },
+  {
+    "path": "components/FontPicker.svelte",
+    "name": "FontPicker",
+    "section": "Components",
+    "id": "components-FontPicker",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/FontSizePicker.svelte",
+    "name": "FontSizePicker",
+    "section": "Components",
+    "id": "components-FontSizePicker",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/JobWorkspace.svelte",
+    "name": "JobWorkspace",
+    "section": "Components",
+    "id": "components-JobWorkspace",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/LogConsole.svelte",
+    "name": "LogConsole",
+    "section": "Components",
+    "id": "components-LogConsole",
+    "variants": [
+      "Default",
+      "Empty"
+    ]
+  },
+  {
+    "path": "components/Modal.svelte",
+    "name": "Modal",
+    "section": "Components",
+    "id": "components-Modal",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/NavBar.svelte",
+    "name": "NavBar",
+    "section": "Components",
+    "id": "components-NavBar",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/NavigationScope.svelte",
+    "name": "NavigationScope",
+    "section": "Components",
+    "id": "components-NavigationScope",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/NavigationState.svelte",
+    "name": "NavigationState",
+    "section": "Components",
+    "id": "components-NavigationState",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/ProgressBar.svelte",
+    "name": "ProgressBar",
+    "section": "Components",
+    "id": "components-ProgressBar",
+    "variants": [
+      "Default",
+      "Complete"
+    ]
+  },
+  {
+    "path": "components/RecapPreview.svelte",
+    "name": "RecapPreview",
+    "section": "Components",
+    "id": "components-RecapPreview",
+    "variants": [
+      "Default",
+      "Empty"
+    ]
+  },
+  {
+    "path": "components/RecapTextPreview.svelte",
+    "name": "RecapTextPreview",
+    "section": "Components",
+    "id": "components-RecapTextPreview",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/ReleaseNotes.svelte",
+    "name": "ReleaseNotes",
+    "section": "Components",
+    "id": "components-ReleaseNotes",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/RuleEditor.svelte",
+    "name": "RuleEditor",
+    "section": "Components",
+    "id": "components-RuleEditor",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/Skeleton.svelte",
+    "name": "Skeleton",
+    "section": "Components",
+    "id": "components-Skeleton",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/Slider.svelte",
+    "name": "Slider",
+    "section": "Components",
+    "id": "components-Slider",
+    "variants": [
+      "Default",
+      "Disabled"
+    ]
+  },
+  {
+    "path": "components/SoundtrackWaveform.svelte",
+    "name": "SoundtrackWaveform",
+    "section": "Components",
+    "id": "components-SoundtrackWaveform",
+    "variants": [
+      "Default",
+      "Empty",
+      "Loading"
+    ]
+  },
+  {
+    "path": "components/SpeedCurvePreview.svelte",
+    "name": "SpeedCurvePreview",
+    "section": "Components",
+    "id": "components-SpeedCurvePreview",
+    "variants": [
+      "Default",
+      "Even"
+    ]
+  },
+  {
+    "path": "components/Stepper.svelte",
+    "name": "Stepper",
+    "section": "Components",
+    "id": "components-Stepper",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/TimezonePicker.svelte",
+    "name": "TimezonePicker",
+    "section": "Components",
+    "id": "components-TimezonePicker",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/TitleBar.svelte",
+    "name": "TitleBar",
+    "section": "Components",
+    "id": "components-TitleBar",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/Toggle.svelte",
+    "name": "Toggle",
+    "section": "Components",
+    "id": "components-Toggle",
+    "variants": [
+      "Default",
+      "Disabled"
+    ]
+  },
+  {
+    "path": "components/UpdateControls.svelte",
+    "name": "UpdateControls",
+    "section": "Components",
+    "id": "components-UpdateControls",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/UpdatePrompt.svelte",
+    "name": "UpdatePrompt",
+    "section": "Components",
+    "id": "components-UpdatePrompt",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/ViewLoading.svelte",
+    "name": "ViewLoading",
+    "section": "Components",
+    "id": "components-ViewLoading",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/ViewRecovery.svelte",
+    "name": "ViewRecovery",
+    "section": "Components",
+    "id": "components-ViewRecovery",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/common/CountryFlag.svelte",
+    "name": "CountryFlag",
+    "section": "Icons",
+    "id": "components-common-CountryFlag",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/common/VolumeIcon.svelte",
+    "name": "VolumeIcon",
+    "section": "Icons",
+    "id": "components-common-VolumeIcon",
+    "variants": [
+      "Default",
+      "Muted"
+    ]
+  },
+  {
+    "path": "components/memories/ActivityBreakdown.svelte",
+    "name": "ActivityBreakdown",
+    "section": "Memories",
+    "id": "components-memories-ActivityBreakdown",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/memories/ActivityCalendar.svelte",
+    "name": "ActivityCalendar",
+    "section": "Memories",
+    "id": "components-memories-ActivityCalendar",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/memories/ActivityIcon.svelte",
+    "name": "ActivityIcon",
+    "section": "Memories",
+    "id": "components-memories-ActivityIcon",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/memories/BatchExportModal.svelte",
+    "name": "BatchExportModal",
+    "section": "Memories",
+    "id": "components-memories-BatchExportModal",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/memories/BatchTimezoneModal.svelte",
+    "name": "BatchTimezoneModal",
+    "section": "Memories",
+    "id": "components-memories-BatchTimezoneModal",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/memories/CalendarGrid.svelte",
+    "name": "CalendarGrid",
+    "section": "Memories",
+    "id": "components-memories-CalendarGrid",
+    "variants": [
+      "Default",
+      "No results"
+    ]
+  },
+  {
+    "path": "components/memories/DualCameraFrame.svelte",
+    "name": "DualCameraFrame",
+    "section": "Memories",
+    "id": "components-memories-DualCameraFrame",
+    "variants": [
+      "Default",
+      "Late"
+    ]
+  },
+  {
+    "path": "components/memories/EnhancedImport.svelte",
+    "name": "EnhancedImport",
+    "section": "Memories",
+    "id": "components-memories-EnhancedImport",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/memories/ExportCaptureTimezone.svelte",
+    "name": "ExportCaptureTimezone",
+    "section": "Memories",
+    "id": "components-memories-ExportCaptureTimezone",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/memories/ExportImageFormat.svelte",
+    "name": "ExportImageFormat",
+    "section": "Memories",
+    "id": "components-memories-ExportImageFormat",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/memories/ExportMemoryModal.svelte",
+    "name": "ExportMemoryModal",
+    "section": "Memories",
+    "id": "components-memories-ExportMemoryModal",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/memories/ExportMetadata.svelte",
+    "name": "ExportMetadata",
+    "section": "Memories",
+    "id": "components-memories-ExportMetadata",
+    "variants": [
+      "Default",
+      "Disabled"
+    ]
+  },
+  {
+    "path": "components/memories/FeedDisplay.svelte",
+    "name": "FeedDisplay",
+    "section": "Memories",
+    "id": "components-memories-FeedDisplay",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/memories/FeedSubtitle.svelte",
+    "name": "FeedSubtitle",
+    "section": "Memories",
+    "id": "components-memories-FeedSubtitle",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/memories/ImportProgress.svelte",
+    "name": "ImportProgress",
+    "section": "Memories",
+    "id": "components-memories-ImportProgress",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/memories/InsetCycleIcon.svelte",
+    "name": "InsetCycleIcon",
+    "section": "Memories",
+    "id": "components-memories-InsetCycleIcon",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/memories/MapLoadStatus.svelte",
+    "name": "MapLoadStatus",
+    "section": "Memories",
+    "id": "components-memories-MapLoadStatus",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/memories/MapZone.svelte",
+    "name": "MapZone",
+    "section": "Memories",
+    "id": "components-memories-MapZone",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/memories/MemoriesGrid.svelte",
+    "name": "MemoriesGrid",
+    "section": "Memories",
+    "id": "components-memories-MemoriesGrid",
+    "variants": [
+      "Default",
+      "No results"
+    ]
+  },
+  {
+    "path": "components/memories/MemoriesMap.svelte",
+    "name": "MemoriesMap",
+    "section": "Memories",
+    "id": "components-memories-MemoriesMap",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/memories/MemoryActionMenu.svelte",
+    "name": "MemoryActionMenu",
+    "section": "Memories",
+    "id": "components-memories-MemoryActionMenu",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/memories/MemoryContextMenu.svelte",
+    "name": "MemoryContextMenu",
+    "section": "Memories",
+    "id": "components-memories-MemoryContextMenu",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/memories/MemoryFeedModal.svelte",
+    "name": "MemoryFeedModal",
+    "section": "Memories",
+    "id": "components-memories-MemoryFeedModal",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/memories/MemoryFilterBar.svelte",
+    "name": "MemoryFilterBar",
+    "section": "Memories",
+    "id": "components-memories-MemoryFilterBar",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/memories/MemoryMapThumbnail.svelte",
+    "name": "MemoryMapThumbnail",
+    "section": "Memories",
+    "id": "components-memories-MemoryMapThumbnail",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/memories/MemorySelectionDock.svelte",
+    "name": "MemorySelectionDock",
+    "section": "Memories",
+    "id": "components-memories-MemorySelectionDock",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/memories/MemoryTools.svelte",
+    "name": "MemoryTools",
+    "section": "Memories",
+    "id": "components-memories-MemoryTools",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/memories/MusicLine.svelte",
+    "name": "MusicLine",
+    "section": "Memories",
+    "id": "components-memories-MusicLine",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/memories/OfflineImages.svelte",
+    "name": "OfflineImages",
+    "section": "Memories",
+    "id": "components-memories-OfflineImages",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/memories/OrientationReview.svelte",
+    "name": "OrientationReview",
+    "section": "Memories",
+    "id": "components-memories-OrientationReview",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/memories/People.svelte",
+    "name": "People",
+    "section": "Memories",
+    "id": "components-memories-People",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/memories/PerspectiveSwitcher.svelte",
+    "name": "PerspectiveSwitcher",
+    "section": "Memories",
+    "id": "components-memories-PerspectiveSwitcher",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/memories/PhotoContentSearch.svelte",
+    "name": "PhotoContentSearch",
+    "section": "Memories",
+    "id": "components-memories-PhotoContentSearch",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/memories/PhotoPreview.svelte",
+    "name": "PhotoPreview",
+    "section": "Memories",
+    "id": "components-memories-PhotoPreview",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/memories/ProfilePhoto.svelte",
+    "name": "ProfilePhoto",
+    "section": "Memories",
+    "id": "components-memories-ProfilePhoto",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/memories/ReactionStack.svelte",
+    "name": "ReactionStack",
+    "section": "Memories",
+    "id": "components-memories-ReactionStack",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/memories/SocialAvatar.svelte",
+    "name": "SocialAvatar",
+    "section": "Memories",
+    "id": "components-memories-SocialAvatar",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/memories/SocialDetail.svelte",
+    "name": "SocialDetail",
+    "section": "Memories",
+    "id": "components-memories-SocialDetail",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/memories/TravelTimezoneReview.svelte",
+    "name": "TravelTimezoneReview",
+    "section": "Memories",
+    "id": "components-memories-TravelTimezoneReview",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "components/memories/WorkProgress.svelte",
+    "name": "WorkProgress",
+    "section": "Memories",
+    "id": "components-memories-WorkProgress",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "views/About.svelte",
+    "name": "About",
+    "section": "Screens",
+    "id": "views-About",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "views/Activity.svelte",
+    "name": "Activity",
+    "section": "Screens",
+    "id": "views-Activity",
+    "variants": [
+      "Default",
+      "Empty"
+    ]
+  },
+  {
+    "path": "views/Complete.svelte",
+    "name": "Complete",
+    "section": "Screens",
+    "id": "views-Complete",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "views/Home.svelte",
+    "name": "Home",
+    "section": "Screens",
+    "id": "views-Home",
+    "variants": [
+      "Default",
+      "Empty"
+    ]
+  },
+  {
+    "path": "views/MemoriesView.svelte",
+    "name": "MemoriesView",
+    "section": "Screens",
+    "id": "views-MemoriesView",
+    "variants": [
+      "Default",
+      "Calendar",
+      "Map",
+      "People",
+      "Empty",
+      "No results",
+      "Loading"
+    ]
+  },
+  {
+    "path": "views/Processing.svelte",
+    "name": "Processing",
+    "section": "Screens",
+    "id": "views-Processing",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "views/RecapperConfig.svelte",
+    "name": "RecapperConfig",
+    "section": "Screens",
+    "id": "views-RecapperConfig",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "views/Settings.svelte",
+    "name": "Settings",
+    "section": "Screens",
+    "id": "views-Settings",
+    "variants": [
+      "Default"
+    ]
+  },
+  {
+    "path": "views/ToolkitConfig.svelte",
+    "name": "ToolkitConfig",
+    "section": "Screens",
+    "id": "views-ToolkitConfig",
+    "variants": [
+      "Default"
+    ]
+  }
+]

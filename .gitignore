@@ -49,3 +49,6 @@ combined_reversed/
 
 # Archive directory
 /archive/
+
+# Histoire build output
+/.histoire/dist/
