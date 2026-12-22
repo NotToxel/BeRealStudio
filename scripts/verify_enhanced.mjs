@@ -50,18 +50,60 @@ try {
       explorerData.update(data => {
         window.restoreDemo = () => { activeExplorerView.set('grid'); explorerData.set(data); };
         return { ...data, demo: false, friends: [{ friendUsername: 'friend' }],
+          ownComments:Array.from({length:90}, (_,i)=>({text:'Hello world '+i, postId:'one', postedAt:null})),
           ownRealmojis: [
             { createdAt: '2025-03-02T12:00:00Z', emoji: '👍', path: '/demo/front1.webp' },
-            { createdAt: null, emoji: '', path: '/demo/front2.webp' },
+            ...Array.from({length:139},()=>({ createdAt: null, emoji: '', path: '/demo/front2.webp' })),
           ] };
       });
       activeExplorerView.set('people');
     });
     await page.waitForSelector('.people .directory');
-    assert.deepEqual(await page.$$eval('.people nav button', buttons => buttons.map(b => b.innerText)), ['Directory', 'My RealMojis']);
+    assert.deepEqual(await page.$$eval('.people nav button', buttons => buttons.map(b => b.innerText)), ['Directory', 'My interactions']);
+    assert(await page.$('.directory button.row:disabled'));
+    const selectAll = async () => {
+      await page.keyboard.down('Control');
+      await page.keyboard.press('a');
+      await page.keyboard.up('Control');
+    };
+    await selectAll();
+    const selectedMemories = () => page.evaluate(async () => {
+      const {selectedMemoryIds} = await import('/src/lib/memoriesStore.ts');
+      let size;
+      selectedMemoryIds.subscribe(value => size = value.size)();
+      return size;
+    });
+    assert.equal(await selectedMemories(), 0);
     await page.click('.people nav button:nth-child(2)');
     await page.waitForSelector('.reaction-preview');
-    assert.equal(await page.$$eval('.reaction-preview', buttons => buttons.length), 2);
+    const loadNext = async selector => {
+      const count = await page.$$eval(selector, els => els.length);
+      await page.$eval('#people-scroll', el => el.scrollTop = el.scrollHeight);
+      await page.waitForFunction((sel, n) => document.querySelectorAll(sel).length > n, {timeout:6000}, selector, count);
+      await page.$eval('#people-scroll', el => el.scrollTop = 0);
+    };
+    const filterDates = async label => {
+      await page.click('[aria-label="RealMoji date availability"]');
+      await page.waitForSelector('.filter-select-option');
+      const index = await page.$$eval('.filter-select-option', (els, label) =>
+        els.findIndex(el => el.innerText.trim() === label), label);
+      await (await page.$$('.filter-select-option'))[index].click();
+      await page.waitForSelector('.filter-select-option', {hidden:true, timeout:4000});
+    };
+    await filterDates('Dated');
+    assert.equal(await page.$$eval('.reaction-preview', els=>els.length), 1);
+    await filterDates('Undated');
+    assert.match(await page.$eval('.reaction-preview', el=>el.innerText), /Date unavailable/);
+    await page.click('.reaction-preview');
+    await page.waitForSelector('.gallery');
+    assert.equal(await page.$eval('.modal-footer [aria-live]', el=>el.innerText.trim()), '1 / 139');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.gallery', {hidden:true});
+    await selectAll();
+    assert.match(await page.$eval('.selection-tools .status', el=>el.innerText), /139 selected/);
+    await page.keyboard.press('Escape');
+    await filterDates('All photos');
+    await loadNext('.reaction-preview');
     await page.click('.reaction-preview');
     await page.waitForSelector('.gallery [aria-label="Download RealMoji"]');
     assert.equal(await page.$('.gallery .post-details'), null);
@@ -69,9 +111,44 @@ try {
     await page.waitForFunction(() => document.querySelector('.gallery')?.innerText.includes('Download original'));
     await page.keyboard.press('Escape');
     await page.waitForSelector('.gallery', {hidden:true});
-    await page.click('[aria-label="My RealMojis view"] button:last-child');
-    await page.waitForSelector('.personal-overview .matrix button:enabled');
-    assert.equal(await page.$$eval('.reaction-preview', buttons => buttons.length), 1);
+    const collectionTop = () => page.$eval('.collection', grid => grid.offsetTop);
+    const topBeforeSelection = await collectionTop();
+    await page.click('.select-entry');
+    assert.equal(await collectionTop(),topBeforeSelection);
+    assert.equal(await page.$$eval('.collection .chosen', els=>els.length),1);
+    await selectAll();
+    assert.match(await page.$eval('.selection-tools .status', el=>el.innerText), /140 selected/);
+    await page.evaluate(() => {
+      window.saved = [];
+      window.__TAURI_INTERNALS__ = { invoke: async (cmd,args) => {
+        if (cmd === 'plugin:dialog|open') return 'folder';
+        if (cmd === 'plugin:path|join') return args.paths.join('/');
+        if (cmd === 'export_realmoji') window.saved.push(args);
+      }};
+    });
+    await page.click('.selection-tools .export');
+    await page.waitForFunction(()=>document.querySelector('.selection-tools .status').innerText.includes('exported'),{timeout:5000});
+    const saved = await page.evaluate(()=>window.saved);
+    assert.equal(saved.length,140);
+    assert(saved.every(s=>s.batch));
+    assert.match(saved[0].output,/\.jpg$/);
+    assert.equal(saved[0].posted,'2025-03-02T12:00:00Z');
+    assert.match(saved[1].output,/\.webp$/);
+    await page.evaluate(()=>delete window.__TAURI_INTERNALS__);
+    await page.click('.selection-tools [aria-expanded]');
+    await page.type('.selection-tools input','front1');
+    await page.click('.selection-tools .bar:last-child .btn');
+    assert.match(await page.$eval('.selection-tools .status', el=>el.innerText), /1 selected/);
+    await page.keyboard.press('Escape');
+    assert.equal(await selectedMemories(),0);
+    await page.keyboard.press('Escape');
+    await page.click('[aria-label="My interactions view"] button:last-child');
+    await page.waitForSelector('.own-comments article');
+    await loadNext('.own-comments article');
+    assert.match(await page.$eval('.own-comments', el=>el.innerText), /Hello world/);
+    await page.click('[aria-label="My interactions view"] button:first-child');
+    await page.waitForSelector('.people .matrix button:enabled');
+    assert.equal(await page.$$eval('.people .item', buttons => buttons.length), 1);
     await page.evaluate(() => window.restoreDemo());
     await page.waitForSelector('.grid-card-wrap');
     await page.click('[title="Settings"]');
@@ -143,6 +220,8 @@ try {
         fixture = {
           ...data,
           userName: 'owner',
+          ownComments: [{text:'Personal comment',postedAt:null}],
+          ownRealmojis: [{createdAt:'2025-03-02T12:00:00Z',emoji:'',path:'/demo/front1.webp'}],
           uniqueMonths: [...data.uniqueMonths, '2023-12'],
           memories: data.memories.map((m,i) => i === 2 ? {
             ...m, caption:'A long caption that should wrap without hiding the comments button or reactions', timezoneOverride:'Asia/Tokyo', timezone:undefined, location:undefined,
@@ -224,7 +303,8 @@ try {
             };
           if (cmd === 'download_morphe_image') {
             const n = window.testRequests.filter((k) => k === cmd).length;
-            await new Promise((r) => setTimeout(r, 950));
+            if (n <= 4) await window.downloadGate;
+            else await new Promise((r) => setTimeout(r, 950));
             if (n === 1) throw { kind: 'missing', stage: 'reaction', status: 404 };
             if (n === 2) throw { kind: 'denied', stage: 'reaction', status: 403 };
           }
@@ -263,6 +343,10 @@ try {
     assert.equal(record.inputPath, 'phone');
     assert.equal(record.status, 'success');
     assert.match(record.details, /5 RealMojis/);
+    // Hold the mocked transfers until the progress panel has been minimized.
+    await page.evaluate(() => {
+      window.downloadGate = new Promise(resolve => window.finishDownloads = resolve);
+    });
     await snap('download');
     await page.click('[aria-label="Offline images"] [role="switch"]');
     await page.waitForFunction(
@@ -277,6 +361,7 @@ try {
     await snap('saving');
     await page.click('[aria-label="Offline images"] .btn-primary');
     await page.waitForSelector('.dock');
+    await page.evaluate(() => window.finishDownloads());
     await page.waitForFunction(() => document.querySelector('.dock')?.textContent.includes('1 saved'), {
       timeout: 5000,
     });
@@ -289,9 +374,13 @@ try {
     await page.click('[aria-label=\"Offline images\"] summary');
     assert.equal(await page.$$eval('.issues button', (els) => els.length), 1);
     assert.match(await page.$eval('.issues', (el) => el.innerText), /HTTP 403/);
+    await page.evaluate(() => {
+      window.downloadGate = new Promise(resolve => window.finishDownloads = resolve);
+    });
     await page.click('.issues button');
     await page.waitForSelector('[aria-label="Offline images"] [role="progressbar"]');
     assert.equal(await page.$eval('[aria-label="Offline images"] details', (el) => el.open), true);
+    await page.evaluate(() => window.finishDownloads());
     await page.waitForFunction(() =>
       document.querySelector('.hero')?.innerText.includes('2 saved · 1 unavailable'),
     );
@@ -825,6 +914,13 @@ try {
     await page.click('.collection button');
     await page.waitForSelector('.gallery .post-details');
     await page.keyboard.press('ArrowRight');
+    await page.click('.gallery .view-post');
+    await page.waitForSelector('.feed-post-card');
+    assert.equal(await page.$('dialog[open] .large'),null);
+    await page.click('[aria-label="Close feed"]');
+    await page.waitForSelector('.feed-modal-backdrop',{hidden:true});
+    await page.click('.reaction-preview');
+    await page.waitForSelector('.gallery .post-details');
     await page.click('.gallery .post-details');
     await page.waitForSelector('dialog .view-post');
     await page.click('dialog .view-post');
@@ -854,7 +950,13 @@ try {
     assert.match(await page.$eval('.directory', e=>e.innerText), /friendOnly/);
     assert.equal(await page.$$eval('.directory button.row', els=>els.length), 7);
     await snap('directory');
-    await page.click('.directory button.row');
+    assert.match(await page.$eval('.directory .owner-row', el=>el.innerText), /you/i);
+    await page.click('.directory .owner-row');
+    await page.waitForFunction(()=>document.querySelector('.people nav')?.innerText.includes('RealMojis'));
+    assert.deepEqual(await page.$$eval('.people nav button', els=>els.map(b=>b.innerText)), ['Insights','RealMojis','Comments','All dates']);
+    await page.click('.people .back');
+    await page.waitForSelector('.directory');
+    await page.click('.directory button.row:not(.owner-row)');
     await page.waitForSelector('.people .back');
     await page.click('[aria-label="Go back" i]');
     await page.waitForSelector('.people .directory', {timeout:4000});

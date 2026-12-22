@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { activeExplorerView } from '$lib/memoriesStore';
   import { currentView } from '$lib/stores';
   import MemoryContextMenu from './MemoryContextMenu.svelte';
   import ExportMemoryModal from './ExportMemoryModal.svelte';
@@ -9,6 +10,6 @@
 <MemoryContextMenu />
 <ExportMemoryModal />
 <MemoryFeedModal />
-{#if $currentView === 'memories'}
+{#if $currentView === 'memories' && $activeExplorerView !== 'people' && $activeExplorerView !== 'realmojis'}
   <MemorySelectionDock />
 {/if}

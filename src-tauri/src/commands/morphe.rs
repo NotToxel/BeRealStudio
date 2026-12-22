@@ -883,8 +883,17 @@ fn save_reaction(
     posted: &str,
     user: &str,
     emoji: &str,
+    batch: bool,
 ) -> Result<()> {
     ensure!(output.is_absolute(), "Choose an absolute destination");
+    let persist = |tmp: tempfile::NamedTempFile| -> Result<()> {
+        if batch {
+            tmp.persist_noclobber(output)?;
+        } else {
+            tmp.persist(output)?;
+        }
+        Ok(())
+    };
     if let Ok(existing) = output.canonicalize() {
         ensure!(source.canonicalize()? != existing, "Choose a destination outside the source file");
     }
@@ -897,7 +906,7 @@ fn save_reaction(
         image::image_dimensions(source)?;
         let mut tmp = tempfile::NamedTempFile::new_in(output.parent().context("Missing destination")?)?;
         std::io::copy(&mut fs::File::open(source)?, &mut tmp)?;
-        tmp.persist(output)?;
+        persist(tmp)?;
         return Ok(());
     }
     ensure!(
@@ -922,7 +931,7 @@ fn save_reaction(
         false,
         None,
     )?;
-    tmp.persist(output)?;
+    persist(tmp)?;
     Ok(())
 }
 
@@ -934,11 +943,12 @@ pub async fn export_realmoji(
     posted: String,
     username: String,
     emoji: String,
+    batch: Option<bool>,
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || -> Result<()> {
         if let Some(source) = local_image {
             ensure!(key.is_empty() && source.is_absolute() && source.is_file(), "Missing local RealMoji");
-            return save_reaction(&source, Path::new(&output), &posted, &username, &emoji);
+            return save_reaction(&source, Path::new(&output), &posted, &username, &emoji, batch.unwrap_or_default());
         }
         let (d, db) = cache()?;
         let file: String = db
@@ -954,7 +964,7 @@ pub async fn export_realmoji(
             .map(|ext| d.join(format!("{stem}.original.{ext}")))
             .find(|p| p.is_file())
             .unwrap_or_else(|| d.join(file));
-        save_reaction(&source, Path::new(&output), &posted, &username, &emoji)
+        save_reaction(&source, Path::new(&output), &posted, &username, &emoji, batch.unwrap_or_default())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1437,7 +1447,7 @@ mod tests {
         let src = dir.path().join("source.webp");
         image::RgbImage::new(16, 16).save(&src)?;
         let out = dir.path().join("export.jpg");
-        save_reaction(&src, &out, "2026-01-01T21:50:40Z", "alex", "👍")?;
+        save_reaction(&src, &out, "2026-01-01T21:50:40Z", "alex", "👍", false)?;
         let data = fs::read(out)?;
         assert!(data.windows(4).any(|w| w == b"Exif"));
         assert!(data.windows(19).any(|w| w == b"2026:01:01 21:50:40"));
@@ -1450,10 +1460,11 @@ mod tests {
         let src = dir.path().join("source.webp");
         let out = dir.path().join("copy.webp");
         image::RgbImage::new(16, 16).save(&src)?;
-        save_reaction(&src, &out, "", "alex", "")?;
+        save_reaction(&src, &out, "", "alex", "", false)?;
+        assert!(save_reaction(&src, &out, "", "alex", "", true).is_err());
         assert_eq!(fs::read(&src)?, fs::read(&out)?);
-        assert!(save_reaction(&src, &src, "", "alex", "").is_err());
-        assert!(save_reaction(&src, &out.with_extension("jpg"), "", "alex", "").is_err());
+        assert!(save_reaction(&src, &src, "", "alex", "", false).is_err());
+        assert!(save_reaction(&src, &out.with_extension("jpg"), "", "alex", "", false).is_err());
         Ok(())
     }
 

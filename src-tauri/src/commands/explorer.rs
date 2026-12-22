@@ -76,6 +76,8 @@ pub struct ExplorerData {
     #[serde(default)]
     pub friends: Vec<serde_json::Value>,
     #[serde(default)]
+    pub own_comments: Vec<serde_json::Value>,
+    #[serde(default)]
     pub own_realmojis: Vec<serde_json::Value>,
     #[serde(default,skip_serializing_if="Option::is_none")]
     pub enhanced: Option<serde_json::Value>,
@@ -174,7 +176,7 @@ pub(super) fn load_explorer_memories_inner(
         }
 
         // Keep extracted media reusable when the index schema or location data changes.
-        const INDEX_VERSION: u32 = 7; // Reindex postedAt records and images missing from realmojis.json.
+        const INDEX_VERSION: u32 = 8; // Include the account owner’s comments and reaction post IDs.
         let geodata = app
             .and_then(|app| geocoder::get_geodata_path(app).ok())
             .and_then(|path| path.metadata().ok())
@@ -488,6 +490,7 @@ pub(super) fn load_explorer_memories_inner(
     let base = enhanced.as_ref().and_then(|info| info["base"].as_str()).map(Path::new)
         .unwrap_or(&working_dir);
     let data = ExplorerData {
+        own_comments: read_comments(base),
         own_realmojis: read_realmojis(base, media_index.as_ref()),
         friends,
         memories,
@@ -523,11 +526,11 @@ pub(super) fn load_explorer_memories_inner(
     Ok(data)
 }
 
-fn read_realmojis(base: &Path, index: Option<&OnceLock<HashMap<String, PathBuf>>>) -> Vec<serde_json::Value> {
-    let mut file = parser::archive_metadata_file(base, "realmojis.json");
+fn interaction_export(base: &Path, name: &str, key: &str) -> serde_json::Value {
+    let mut file = parser::archive_metadata_file(base, name);
     if !file.is_file() {
         if let Ok(posts) = parser::find_posts_json(base) {
-            file = parser::archive_metadata_file(posts.parent().unwrap_or(base), "realmojis.json");
+            file = parser::archive_metadata_file(posts.parent().unwrap_or(base), name);
         }
     }
     let mut data = fs::read(&file).ok().and_then(|bytes| {
@@ -535,17 +538,37 @@ fn read_realmojis(base: &Path, index: Option<&OnceLock<HashMap<String, PathBuf>>
             bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes)
         ).ok()
     }).unwrap_or_default();
-    if data.is_object() { data = data["realmojis"].take(); }
+    if data.is_object() { data = data[key].take(); }
 
+    data
+}
+
+fn interaction_date(row: &serde_json::Value) -> Option<&str> {
+    ["postedAt", "createdAt"].into_iter()
+        .filter_map(|key| row[key].as_str())
+        .find(|stamp| chrono::DateTime::parse_from_rfc3339(stamp).is_ok())
+}
+
+fn read_comments(base: &Path) -> Vec<serde_json::Value> {
+    let data = interaction_export(base, "comments.json", "comments");
+    data.as_array().into_iter().flatten().filter_map(|row| {
+        let text = row["content"].as_str().or_else(|| row["text"].as_str())?;
+        if text.trim().is_empty() { return None; }
+        Some(serde_json::json!({
+            "text": text, "postId": row["postId"].as_str(), "postedAt": interaction_date(row)
+        }))
+    }).collect()
+}
+
+fn read_realmojis(base: &Path, index: Option<&OnceLock<HashMap<String, PathBuf>>>) -> Vec<serde_json::Value> {
+    let data = interaction_export(base, "realmojis.json", "realmojis");
     let fallback = OnceLock::new();
     let index = index.unwrap_or(&fallback);
     let root = base.canonicalize().ok();
     let mut linked = HashSet::new();
     let mut items = Vec::new();
     for row in data.as_array().into_iter().flatten() {
-        let created = ["postedAt", "createdAt"].into_iter()
-            .filter_map(|key| row[key].as_str())
-            .find(|stamp| chrono::DateTime::parse_from_rfc3339(stamp).is_ok());
+        let created = interaction_date(row);
         let path = row["media"]["path"].as_str().and_then(|raw| {
             let relative = raw.trim_start_matches('/').replace('\\', "/");
             if !Path::new(&relative).components().all(|c| matches!(c, std::path::Component::Normal(_))) {
@@ -563,7 +586,7 @@ fn read_realmojis(base: &Path, index: Option<&OnceLock<HashMap<String, PathBuf>>
         let emoji = row["emoji"].as_str().unwrap_or_else(|| {
             if row["isInstant"] == true { "\u{26a1}" } else { "" }
         });
-        items.push(serde_json::json!({"emoji": emoji, "createdAt": created, "path": path}));
+        items.push(serde_json::json!({"emoji": emoji, "createdAt": created, "postId": row["postId"].as_str(), "path": path}));
     }
 
     // The export can include many more photos than the JSON activity history.
@@ -1698,6 +1721,23 @@ mod explorer_cache_tests {
         assert_eq!(items[1]["path"], items[0]["path"]);
         assert_eq!(items[2]["path"], serde_json::json!(photos.join("extra.jpg")));
         assert!(items[2]["createdAt"].is_null());
+        Ok(())
+    }
+
+    #[test]
+    fn owner_comments_preserve_undated_content() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        fs::write(dir.path().join("Comments.json"), r#"[
+            {"postId":"abc","content":"hello"},
+            {"content":"second","postedAt":"2025-10-02T15:00:00Z"},
+            {"content":""}
+        ]"#)?;
+        let entries = read_comments(dir.path());
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0]["text"], "hello");
+        assert_eq!(entries[0]["postId"], "abc");
+        assert!(entries[0]["postedAt"].is_null());
+        assert_eq!(entries[1]["postedAt"], "2025-10-02T15:00:00Z");
         Ok(())
     }
 

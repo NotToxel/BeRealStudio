@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { loadMore } from '$lib/loadMore';
   import ActivityIcon from './ActivityIcon.svelte';
   import { details, delay } from '$lib/morphe';
   import { summary, type Interaction } from '$lib/interactionStats';
@@ -102,7 +103,7 @@
         </article>
       {/each}
       {#if postGroups.length < groups.length}
-        <button class="more" on:click={() => postLimit=postGroups.length+12}>Show more</button>
+        {#key postGroups.length}<span class="more" use:loadMore={() => postLimit = postGroups.length + 12}></span>{/key}
       {/if}
     </div>
   {:else if group === 'music' || group === 'place'}
@@ -171,7 +172,7 @@
   .selection,.no-music { margin-top:12px; max-width:100%; overflow-wrap:anywhere; }
   .strip,.ranking { overflow:auto; scrollbar-color:#80afd0 var(--bg-input); overscroll-behavior-x:contain; padding:3px 2px 10px; }
   .strip { display:flex; gap:8px; }
-  .strip .more { align-self:center; flex:none; }
+  .strip .more { flex:0 0 1px; }
   .calendar,.cards { display:grid; gap:8px; grid-template-columns:repeat(12,minmax(0,1fr)); }
   .calendar button,.cards button,.strip button { display:grid; gap:7px; justify-items:start; text-align:left; min-width:0; overflow-wrap:anywhere; }
   .calendar button { background:rgb(89 184 245 / var(--intensity)); padding:10px 7px; font-size:12px; }

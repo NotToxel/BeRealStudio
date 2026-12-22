@@ -506,13 +506,13 @@
                     {/if}
                   </div>
 
-                  {#if !hasPeople && $explorerData.ownRealmojis?.length}
+                  {#if !hasPeople && ($explorerData.ownRealmojis?.length || $explorerData.ownComments?.length)}
                     <button type="button" class="archive-dropdown-item my-realmojis"
                       on:click={() => { closeArchiveMenu(); profile.set(''); activeExplorerView.set('realmojis'); }}>
                       <Smile size={18} />
                       <div class="item-text">
-                        <span class="item-title">My RealMojis</span>
-                        <span class="item-sub">{$explorerData.ownRealmojis.length.toLocaleString()} in this export</span>
+                        <span class="item-title">My interactions</span>
+                        <span class="item-sub">RealMojis and comments from your export</span>
                       </div>
                     </button>
                   {/if}
