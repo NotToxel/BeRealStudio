@@ -1,5 +1,7 @@
 <script lang="ts">
   import type { ImportPreview } from '$lib/tauri';
+  import { memoryGridLayout, metadataHeight } from '$lib/memoryGrid';
+  import EditorLoading from './EditorLoading.svelte';
   import Skeleton from './Skeleton.svelte';
   import LoaderCircle from 'lucide-svelte/icons/loader-circle';
   export let immediate = false;
@@ -9,14 +11,21 @@
   export let leave: (() => void) | undefined = undefined;
   $: memories = name === 'Memories';
   $: editor = name === 'Photos' || name === 'Recap';
+  let viewportWidth = 0;
+  let gridWidth = 0;
+  let gridHeight = 0;
+  $: layout = memoryGridLayout(gridWidth, viewportWidth);
+  $: rows = Math.ceil(gridHeight / (layout.rowHeight + layout.gap));
 </script>
+
+<svelte:window bind:innerWidth={viewportWidth} />
 
 <div class="loading-view" class:memories class:editor class:immediate>
   {#if memories}
     <div class="explorer-header" aria-hidden="true">
       <div class="explorer-actions">
         <div class="views">
-          {#each [110, 104, 74] as width}<Skeleton width={width + 'px'} height="30px" />{/each}
+          {#each [110, 104, 74, 90] as width}<Skeleton width={width + 'px'} height="30px" />{/each}
         </div>
         <div class="archive-actions"><Skeleton width="110px" height="40px" /><Skeleton width="146px" height="40px" /></div>
       </div>
@@ -29,38 +38,15 @@
       </div>
     </div>
   {:else if editor}
-    <div class="editor-header" aria-hidden="true">
-      <Skeleton width={name === 'Photos' ? '32%' : '24%'} height="var(--type-page)" />
-      <Skeleton width="55%" height="clamp(19.5px, 1.8vw, 24px)" />
-      <div class="shortcut"><Skeleton width="160px" height="40px" /></div>
-    </div>
-    <div class="editor-layout" aria-hidden="true">
-      <div class="form">
-        <div class="card">
-          <Skeleton width="175px" height="23px" />
-          {#each Array(name === 'Photos' ? 2 : 3) as _}
-            <Skeleton width="110px" height="15px" />
-            <div class="field"><Skeleton height="40px" /><Skeleton height="40px" /></div>
-          {/each}
-        </div>
-        <div class="card">
-          <Skeleton width="40%" height="23px" />
-          {#each Array(5) as _}
-            <div class="field"><Skeleton width="70%" height="15px" /><Skeleton width="44px" height="24px" /></div>
-          {/each}
-        </div>
-      </div>
-      <div class="card preview-panel">
-        <Skeleton width="45%" height="23px" />
-        <div class="preview-photo"><Skeleton height="100%" /><span class="bereal-preview-inset"></span></div>
-        <Skeleton height="42px" />
-      </div>
-    </div>
+    <EditorLoading photos={name === 'Photos'} />
   {/if}
   <div class="loading-content">
     {#if memories || previews.length}
-      <div class="preview-strip" aria-label="Archive previews">
-        {#each Array(memories ? 24 : 4) as _, index}
+      <div class="preview-strip" bind:clientWidth={gridWidth} bind:clientHeight={gridHeight}
+        style:grid-template-columns={memories ? 'repeat(' + layout.columns + ', minmax(0, 1fr))' : undefined}
+        style:gap={memories ? layout.gap + 'px' : undefined}
+        style:--metadata-height={metadataHeight + 'px'} aria-label="Archive previews">
+        {#each Array(memories ? layout.columns * rows : 4) as _, index}
           {@const item = previews[index]}
           <figure>
             <div class="preview-photo">
@@ -117,7 +103,7 @@
     --skeleton-color: var(--border-subtle);
     background: var(--bg-main);
   }
-  .explorer-header { display: grid; gap: 9px; padding: 6px 0 14px; flex:none; }
+  .explorer-header { display: grid; grid-template-columns:minmax(0, 1fr); gap: 9px; padding: 6px 0 14px; flex:none; }
   .explorer-actions, .archive-actions, .views, .filter-chips { display: flex; align-items: center; gap: 8px; }
   .explorer-actions { justify-content: space-between; }
   .views, .filters { background: var(--bg-card); border: 1px solid var(--border-subtle); }
@@ -135,7 +121,13 @@
     .filters { grid-template-columns: minmax(0, 1fr) auto; }
     .filter-chips { grid-area: 2 / 1 / auto / -1; justify-content: flex-end; }
   }
-  @media (max-width: 680px), (max-height: 585px) {
+  .views, .archive-actions { max-width:100%; }
+  .filter-chips { flex-wrap:wrap; gap:6px; }
+  @media (max-width: 760px) {
+    .explorer-actions { flex-direction:column; align-items:start; }
+    .archive-actions { align-self:end; }
+  }
+  @media (max-height: 500px) {
     .explorer-header { display: none; }
   }
   .memories, .editor { overflow: hidden; }
@@ -143,11 +135,8 @@
     display:flex; flex-direction:column; justify-content:flex-start; gap:14px;
     padding:0 42px 0 0; min-height:0; overflow:hidden;
   }
-  .memories .preview-strip {
-    width:100%; gap:clamp(8px, 1.2vw, 16px);
-    grid-template-columns:repeat(auto-fill, minmax(min(100%, clamp(134px, 17vw, 205px)), 1fr));
-  }
-  .memories figcaption { margin:0; height:26px; }
+  .memories .preview-strip { flex:1; min-height:0; width:100%; align-content:start; overflow:hidden; }
+  .memories figcaption { margin:0; height:var(--metadata-height); }
   .memories .progress { order:-1; height:32px; flex:none; display:flex; align-items:center; gap:14px; }
   .divider { flex:1; height:1px; background:var(--border-subtle); }
   .memories [role=status] { display:flex; position:static; padding:0; align-items:center; gap:10px; }
@@ -155,17 +144,7 @@
   .loading-view.memories p { font-size:var(--type-control); }
   @media(max-width:850px) { .memories .detail, .memories .progress :global(.skeleton) { display:none; } }
   .editor { max-width:1760px; margin-inline:auto; gap:14px; position:relative; }
-  .editor-header { display:grid; gap:9px; padding:clamp(18px, 3.2vw, 48px); background:var(--bg-card); border-radius:16px; }
-  .editor-layout { display:grid; grid-template-columns:minmax(0, 1fr) minmax(280px, min(34%, 400px)); gap:var(--workspace-gap); align-items:start; }
-  .form, .editor .card { display:grid; gap:16px; }
-  .editor .card { padding:clamp(15px, 2vw, 30px); gap:14px; }
-  .field { display:grid; grid-template-columns:1fr 80px; gap:8px; align-items:center; }
   .editor .loading-content { position:absolute; width:1px; height:1px; padding:0; overflow:hidden; clip-path:inset(50%); }
-  .shortcut { display:none; }
-  @media (max-width:860px), (max-height:700px) {
-    .shortcut { display:block; }
-    .editor-layout { grid-template-columns:minmax(0, 1fr); }
-  }
   .memories p { display: flex; align-items: center; justify-content: center; gap: 8px; }
   .spinner { display: grid; color: var(--status-info); }
   @media (prefers-reduced-motion: no-preference) { .spinner { animation: spin 1.2s linear infinite; } }

@@ -23,11 +23,10 @@ try {
     return [x, y, width, height].map(Math.round);
   });
   await page.setCacheEnabled(false);
-  await page.setRequestInterception(true);
   let holdModule = false;
   page.on('request', request => {
     if (holdModule && request.url().includes('/memories/MemoriesMap.svelte')) holdModule = false;
-    else void request.continue();
+    else if (request.interceptResolutionState().action !== 'disabled') void request.continue();
   });
 
   for (const [width, height] of [[960, 720], [1440, 940]]) {
@@ -45,7 +44,21 @@ try {
     const placeholder = await rect('.preview-strip figure');
     assert(placeholder.every((value, axis) => Math.abs(value - card[axis]) <= 2),
       `Photo grid moved at ${width}px: ${placeholder} vs ${card}`);
-    assert((await page.$$('.preview-strip .bereal-preview-inset')).length >= 12);
+    // Size the placeholders to the visible area, including a partially visible final row.
+    for (const [w, h] of [[2560, 1600], [760, 640], [width, height]]) {
+      await page.setViewport({ width: w, height: h });
+      await page.waitForFunction(() => {
+        const strip = document.querySelector('.preview-strip');
+        const bounds = strip.getBoundingClientRect();
+        const last = strip.lastElementChild?.getBoundingClientRect();
+        const gap = parseFloat(getComputedStyle(strip).gap);
+        return last && Math.abs(last.right - bounds.right) < 1 &&
+          last.top < bounds.bottom + 1 && last.bottom + gap >= bounds.bottom - 1 &&
+          strip.querySelectorAll('.bereal-preview-inset').length === strip.childElementCount;
+      });
+    }
+    // Let ResizeObserver and the responsive grid settle after the last viewport change.
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     const previews = await rect('.preview-strip');
     await snapshot('archive-empty-' + width);
     await page.evaluate(async () => {
@@ -58,6 +71,7 @@ try {
     await snapshot('archive-' + width);
     await page.click('.loading-view button');
     await page.waitForSelector('.grid-card-wrap');
+    await page.setRequestInterception(true);
     holdModule = true;
     const moduleRequest = page.waitForRequest(request => request.url().includes('/memories/MemoriesMap.svelte'));
     await page.evaluate(() => Array.from(document.querySelectorAll('.segment-btn')).find(el => el.textContent.trim() === 'Map').click());
@@ -77,6 +91,7 @@ try {
       });
     }
     await pending.continue();
+    await page.setRequestInterception(false);
     if (width === 1440) {
       await page.waitForSelector('.map-status [role=alert]');
       assert.equal(await page.$('.map-status .placeholder'), null);

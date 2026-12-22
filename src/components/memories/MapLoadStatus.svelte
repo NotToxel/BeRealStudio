@@ -7,6 +7,8 @@
   export let detail: string;
   export let onRetry: (() => void) | undefined = undefined;
   export let onBrowse: () => void;
+  let listHeight = 0;
+  const lineWidths = [70, 54, 82, 62, 74, 52, 75];
 </script>
 
 <div class="map-status">
@@ -40,17 +42,20 @@
           <Skeleton width="26px" height="26px" />
         </div>
         <div class="tabs"><Skeleton height="30px" /><Skeleton height="30px" /></div>
-        {#each [70, 54, 82, 62, 74, 52, 75] as width}
-          <div class="result">
-            <div class="portrait"><Skeleton height="100%" /><span class="bereal-preview-inset"></span></div>
-            <div class="lines">
-              <Skeleton width="72%" height="12px" />
-              <Skeleton width="42%" height="10px" />
-              <Skeleton width={width + '%'} height="12px" />
+        <div class="result-list" bind:clientHeight={listHeight}>
+          {#each Array(Math.ceil(listHeight / (94 * 4 / 3 + 16))) as _, index}
+            {@const width = lineWidths[index % lineWidths.length]}
+            <div class="result">
+              <div class="portrait"><Skeleton height="100%" /><span class="bereal-preview-inset"></span></div>
+              <div class="lines">
+                <Skeleton width="72%" height="12px" />
+                <Skeleton width="42%" height="10px" />
+                <Skeleton width={width + '%'} height="12px" />
+              </div>
+              <Skeleton width="14px" height="14px" />
             </div>
-            <Skeleton width="14px" height="14px" />
-          </div>
-        {/each}
+          {/each}
+        </div>
       </div>
     </div>
   {/if}
@@ -110,7 +115,9 @@
   .results {
     inset: 16px 16px 16px auto;
     width: var(--map-panel-width, clamp(300px, 36%, 420px));
-    display: block;
+    display: grid;
+    grid-template-rows: auto auto minmax(0, 1fr);
+    align-items: stretch;
     overflow: hidden;
     padding: 0 12px;
     border-radius: var(--radius-lg);

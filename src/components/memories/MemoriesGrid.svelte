@@ -1,8 +1,11 @@
 <script lang="ts">
+  import { memoryGridLayout, metadataHeight } from '$lib/memoryGrid';
   import { createViewerLayout } from '$lib/viewerLayout';
   import ReactionStack from './ReactionStack.svelte';
   import { onMount, onDestroy, tick } from 'svelte';
   import {
+    activeExplorerView,
+    activeFeedMemory,
     filteredMemories,
     photoContentRanks,
     explorerData,
@@ -22,6 +25,7 @@
     selectAllFiltered,
     clearSelection,
   } from '$lib/memoriesStore';
+  import { currentView } from '$lib/stores';
   import type { ExplorerMemory } from '$lib/types';
   import DualCameraFrame from './DualCameraFrame.svelte';
   import Images from 'lucide-svelte/icons/images';
@@ -61,12 +65,7 @@
   let visibleChunks = new Set<HTMLElement>();
   let chunkObserver: IntersectionObserver | undefined;
   let observerRoot: HTMLElement | null = null;
-  $: gap = Math.min(16, Math.max(8, viewportWidth * 0.012));
-  $: minColumn = Math.min(205, Math.max(134, viewportWidth * 0.17));
-  $: columns = Math.max(1, Math.floor((gridWidth + gap) / (minColumn + gap)));
-  // The virtual row reserves space for both the photo and its metadata strip.
-  const metadataHeight = 26;
-  $: rowHeight = Math.max(0, (gridWidth - gap * (columns - 1)) / columns * 4 / 3) + metadataHeight;
+  $: ({ gap, columns, rowHeight } = memoryGridLayout(gridWidth, viewportWidth));
 
   function observeChunk(node: HTMLElement) {
     const root = node.closest<HTMLElement>('.memories-scroll-viewport');
@@ -232,6 +231,7 @@
   }
 
   function handleKeydown(e: KeyboardEvent) {
+    if ($currentView !== 'memories' || $activeExplorerView !== 'grid' || $activeFeedMemory || e.defaultPrevented) return;
     if (e.key === 'Shift') {
       isShiftHeld = true;
     }

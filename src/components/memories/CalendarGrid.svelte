@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { currentView } from '$lib/stores';
   import { mainPost } from '../../lib/memoryDays';
   import NavigationState from '$components/NavigationState.svelte';
   import { DropdownMenu } from 'bits-ui';
@@ -407,7 +408,7 @@
     if (e.key === 'Shift') {
       isShiftHeld = true;
     }
-    if ($activeExplorerView !== 'calendar' || $details || $activeFeedMemory || isSelectionMenuOpen || e.defaultPrevented) return;
+    if ($currentView !== 'memories' || $activeExplorerView !== 'calendar' || $details || $activeFeedMemory || isSelectionMenuOpen || e.defaultPrevented) return;
     if (e.key === 'Escape' && cardDate) {
       cardDate = null;
       lateTooltip = null;
