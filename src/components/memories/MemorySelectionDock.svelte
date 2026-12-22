@@ -15,7 +15,7 @@
     openBatchTimezone,
     closeBatchTimezone,
   } from '$lib/memoriesStore';
-  import { currentView, recapPhotos, recapSwapCameras } from '$lib/stores';
+  import { currentView, startNewRecap, recapPhotos, recapSwapCameras } from '$lib/stores';
   import { getPhotoEdits } from '$lib/photoEdits';
   import BatchExportModal from '$components/memories/BatchExportModal.svelte';
   import BatchTimezoneModal from '$components/memories/BatchTimezoneModal.svelte';
@@ -54,6 +54,7 @@
 
   function handleCreateRecap() {
     if (!selectedPhotos.length) return;
+    startNewRecap();
     recapSwapCameras.set(false);
     recapPhotos.set(selectedPhotos.map((memory) => ({
       path: memory.primaryPath!,

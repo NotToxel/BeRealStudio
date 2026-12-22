@@ -1,10 +1,12 @@
 <script lang="ts">
+  import BeatProgress from "./BeatProgress.svelte";
   import LoaderCircle from 'lucide-svelte/icons/loader-circle';
   import Skeleton from './Skeleton.svelte';
   import { formatRecapDuration } from '$lib/recapPacing';
   import type { AudioAnalysis, AudioWaveformBin } from '$lib/types';
 
   export let analysis: AudioAnalysis | undefined = undefined;
+  export let progress: number | undefined = undefined;
   export let loading = false;
 
   function band(bins: AudioWaveformBin[], top: (bin: AudioWaveformBin) => number, bottom: (bin: AudioWaveformBin) => number) {
@@ -26,7 +28,9 @@
   <figcaption class="waveform-caption">
     <strong>Soundtrack waveform</strong>
     {#if analysis}
-      <span>{analysis.bpm ? `≈ ${analysis.bpm} BPM` : 'Tempo unavailable'}</span>
+      <span title={analysis.beats?.length ? `Estimated from ${analysis.beats.length} beats across the main musical section` : undefined}>
+        {analysis.bpm ? `≈ ${analysis.bpm} BPM` : progress !== undefined ? 'Tempo unavailable' : formatRecapDuration(analysis.duration)}
+      </span>
     {:else if loading}
       <Skeleton width="56px" />
     {/if}
@@ -40,7 +44,9 @@
     </svg>
   {:else}
     <div class="waveform-plot waveform-state">
-      {#if loading}
+      {#if loading && progress !== undefined}
+        <BeatProgress value={progress} />
+      {:else if loading}
         <div class="waveform-skeleton" aria-hidden="true">
           {#each [18, 27, 16, 35, 22, 38, 28, 19, 32, 21, 26, 14] as height}
             <Skeleton height={`${height}px`} />

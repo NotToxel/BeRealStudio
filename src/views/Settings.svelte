@@ -25,6 +25,7 @@
     ffmpegInfo,
     defaultToolkitConfig,
     defaultRecapperConfig,
+    restoredRecapMode,
     offlineGeoDbStatus,
     isDownloadingGeoDb,
     downloadGeoDbProgress,
@@ -316,7 +317,7 @@
       throw new Error('Choose a BeReal Studio settings backup.');
     }
     if (toolkit) toolkitConfig.update((current) => ({ ...current, ...toolkit }));
-    if (recapper) recapperConfig.update((current) => ({ ...current, ...recapper }));
+    if (recapper) recapperConfig.update((current) => ({ ...current, ...recapper, speedMode: restoredRecapMode(recapper.speedMode ?? current.speedMode) }));
     showToast('Backup applied.');
   }
 

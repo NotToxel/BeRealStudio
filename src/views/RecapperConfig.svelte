@@ -5,7 +5,7 @@
   const folderScan = writable<{ path: string; pending: boolean; metadata?: RecapSourceInfo; error?: 'empty' | 'unreadable'; retried?: boolean }>({
     path: '', pending: false,
   });
-  const audioScan = writable<{ path: string; pending: boolean; analysis?: AudioAnalysis; failed?: boolean }>({
+  const audioScan = writable<{ path: string; beat?: boolean; progress?: number; pending: boolean; analysis?: AudioAnalysis; failed?: boolean }>({
     path: '', pending: false,
   });
   let folderRequest = 0;
@@ -23,7 +23,7 @@
   import { onDestroy, onMount } from 'svelte';
   import { normalizeRecapFontSize } from '$lib/recapFontSize';
   import { animateJobResults } from '$lib/viewLoaders';
-  import { countRecapFolderPhotos, formatRecapDuration, getRecapPacing } from '$lib/recapPacing';
+  import { countRecapFolderPhotos, formatRecapDuration, getRecapPacing, soundtrackTarget } from '$lib/recapPacing';
   import { JOB_CANCELLED } from '$lib/jobCancellation';
   import { get } from 'svelte/store';
   import { demoRecapInputFolder, isDemoExplicitlyRequested } from '$lib/devMode';
@@ -66,7 +66,7 @@
     scanRecapFolder,
     scanRecapSelection,
     renderPhotoPreview,
-    startRecapper,
+    startRecapper, suggestRecapPhotos,
     onRecapperProgress,
     onRecapperLog,
     onJobProgress,
@@ -75,14 +75,15 @@
     checkOfflineGeoDb,
     downloadOfflineGeoDb,
     onDownloadProgress,
-    analyzeAudio,
+    analyzeAudio, previewBeatPlan,
   } from '$lib/tauri';
-  import type { RecapPhoto, SpeedMode } from '$lib/types';
+  import type { BeatPreview, RecapPhoto, SpeedMode } from '$lib/types';
   import { defaultPhotoEdits } from '$lib/photoEdits';
   import { getSafeImageSrc } from '$lib/memoriesStore';
   import FolderSearch from 'lucide-svelte/icons/folder-search';
   import Images from 'lucide-svelte/icons/images';
   import RefreshCw from 'lucide-svelte/icons/refresh-cw';
+  import ChevronDown from 'lucide-svelte/icons/chevron-down';
   import Music from 'lucide-svelte/icons/music';
   import Type from 'lucide-svelte/icons/type';
   import Activity from 'lucide-svelte/icons/activity';
@@ -107,6 +108,10 @@
   import Toggle from '$components/Toggle.svelte';
   import FontPicker from '$components/FontPicker.svelte';
   import CaptionColorPicker from '$components/CaptionColorPicker.svelte';
+  import PhotoPace from '$components/PhotoPace.svelte';
+  import BeatPhotoReview from '$components/BeatPhotoReview.svelte';
+  import BeatProgress from "$components/BeatProgress.svelte";
+  import BeatGuideLoading from '$components/BeatGuideLoading.svelte';
   import SoundtrackWaveform from '$components/SoundtrackWaveform.svelte';
   import Skeleton from '$components/Skeleton.svelte';
   import PerspectiveSwitcher from '$components/memories/PerspectiveSwitcher.svelte';
@@ -126,16 +131,112 @@
   $: folderStatus = $folderScan.path === inputFolder ? $folderScan : undefined;
   $: recapperArchiveMeta = folderStatus?.metadata;
   $: soundtrackPath = $recapperConfig.musicPath.trim();
-  $: audioStatus = $audioScan.path === soundtrackPath ? $audioScan : undefined;
+  $: beatMode = $recapperConfig.speedMode === 'Beat';
+  $: audioStatus = $audioScan.path === soundtrackPath && Boolean($audioScan.beat) === beatMode ? $audioScan : undefined;
   $: soundtrackLoading = Boolean(soundtrackPath) && (!audioStatus || audioStatus.pending);
   $: hasPacingSource = Boolean($recapPhotos.length || $recapperConfig.inputFolder.trim());
-  $: folderLoading = Boolean(inputFolder.trim()) && (!folderStatus || folderStatus.pending);
-  $: pacingPhotoCount = selectedRecapPhotos.length
+  $: folderLoading = !$recapPhotos.length && Boolean(inputFolder.trim()) && (!folderStatus || folderStatus.pending);
+  $: availableCount = selectedRecapPhotos.length
     ? (verifiedMemoryCount?.selection === $recapPhotos ? verifiedMemoryCount.count : selectedRecapPhotos.length)
     : countRecapFolderPhotos(recapperArchiveMeta, $recapperConfig.dateRangeStart, $recapperConfig.dateRangeEnd, selectedMemoriesCount);
+  let choice: { key: string; selection: RecapPhoto[]; photos: RecapPhoto[]; candidates: RecapPhoto[]; picked: number[] } | undefined;
+  let reviewing = false;
+  let preparing = false;
+  let reviewError = '';
+  let candidates: RecapPhoto[] = [];
+  let picked: number[] = [];
+  async function reviewPhotos(limit: number) {
+    if (choice && limit === choice.photos.length) {
+      candidates = choice.candidates;
+      picked = choice.picked;
+      reviewing = true;
+      return;
+    }
+    const key = selectionKey;
+    const source = $recapPhotos;
+    preparing = true;
+    reviewError = '';
+    try {
+      const result = await suggestRecapPhotos(selectedRecapPhotos, $recapperConfig, limit);
+      if (key !== selectionKey || source !== $recapPhotos) return;
+      [candidates, picked] = result;
+      reviewing = true;
+    } catch {
+      reviewError = 'Could not prepare the photo selection. Check the source and try again.';
+    } finally {
+      preparing = false;
+    }
+  }
+  $: selectionKey = JSON.stringify([beatMode, soundtrackPath, inputFolder, availableCount, $recapSwapCameras,
+    $recapperConfig.dateRangeStart, $recapperConfig.dateRangeEnd]);
+  $: if (choice && (choice.key !== selectionKey || choice.selection !== $recapPhotos)) choice = undefined;
+  $: pacingPhotoCount = choice?.photos.length ?? availableCount;
   $: pacing = audioStatus?.analysis && pacingPhotoCount > 0
     ? getRecapPacing(audioStatus.analysis.duration, pacingPhotoCount, $recapperConfig)
     : undefined;
+  $: trackTarget = soundtrackTarget(pacingPhotoCount, $recapperConfig, audioStatus?.analysis?.bpm);
+  let showPhotoLimits = false;
+  let beatPlan: BeatPreview | undefined;
+  let planPending = false;
+  let planFailed = false;
+  let planRequest = 0;
+  $: soundtrackLevels = audioStatus?.analysis?.waveform.map(bin => bin.rms);
+  $: planDuration = pacing?.videoSeconds ?? audioStatus?.analysis?.duration;
+  $: planStart = $recapperConfig.startPadding;
+  $: planEnd = $recapperConfig.endPadding;
+  $: limits = { fps: $recapperConfig.fps, min: $recapperConfig.minPhotoSecs ?? 0, max: $recapperConfig.maxPhotoSecs ?? 0 };
+  $: beatBlocked = beatMode && (planPending || !!beatPlan?.conflict || soundtrackLoading ||
+    (!!audioStatus?.analysis && pacingPhotoCount > 0 && !beatPlan && !planFailed));
+  $: void refreshBeatPlan(beatMode ? audioStatus?.analysis : undefined, planDuration, pacingPhotoCount, planStart, planEnd, limits);
+
+  async function refreshBeatPlan(analysis: AudioAnalysis | undefined, total: number | undefined, count: number, start: number, end: number, bounds: typeof limits) {
+    const request = ++planRequest;
+    planFailed = false;
+    planPending = Boolean(analysis && total);
+    // Keep the current guide mounted while filters change on the same soundtrack.
+    if (!analysis || !total) {
+      beatPlan = undefined;
+      return;
+    }
+    await new Promise(resolve => setTimeout(resolve, 80));
+    if (request !== planRequest) return;
+    try {
+      const plan = await previewBeatPlan(analysis, total, count, start, end, bounds);
+      if (request === planRequest) beatPlan = plan;
+    } catch {
+      if (request === planRequest) {
+        beatPlan = undefined;
+        planFailed = true;
+      }
+    } finally {
+      if (request === planRequest) planPending = false;
+    }
+  }
+
+  function suggestions(plan: BeatPreview, bpm: number, count: number, start: number, end: number) {
+    const held = Number(start > 0) + Number(end > 0);
+    return [
+      { label: 'Cinematic', beats: 4 },
+      { label: 'Balanced', beats: 2 },
+      { label: 'Energetic', beats: 1 },
+      { label: 'Half beat', beats: 0.5 },
+    ].map(item => ({
+      ...item,
+      interval: item.beats * 60 / bpm,
+      music: start + end + Math.max(0, count - held) * item.beats * 60 / bpm,
+      count: item.beats === 0.5 ? plan.halfCapacity
+        : held + Math.max(1, Math.round((plan.capacity - held) / item.beats)),
+    }));
+  }
+
+  $: paceOptions = beatPlan?.capacity && audioStatus?.analysis?.bpm
+    ? suggestions(beatPlan, audioStatus.analysis.bpm, availableCount, planStart, planEnd) : [];
+
+  function showPacing() {
+    const current = document.querySelector<HTMLButtonElement>('#recap-pacing .speed-mode-card.active');
+    current?.focus({ preventScroll: true });
+    document.getElementById('recap-pacing')?.scrollIntoView({ block: 'center' });
+  }
 
   async function handleFolderScan(path: string, force = false) {
     const request = ++folderRequest;
@@ -299,22 +400,24 @@
     folderPreviewRevision++;
   });
 
-  $: void loadWaveform(soundtrackPath);
+  $: void loadWaveform(soundtrackPath, beatMode);
 
-  async function loadWaveform(path: string, retry = false) {
-    if (!retry && path === get(audioScan).path) return;
+  async function loadWaveform(path: string, beat: boolean, retry = false) {
+    if (!retry && path === get(audioScan).path && beat === get(audioScan).beat && get(audioScan).pending) return;
     const request = ++audioRequest;
-    audioScan.set({ path, pending: Boolean(path) });
+    audioScan.set({ path, beat, pending: Boolean(path) });
     if (!path) return;
     // Wait for manual path entry to settle before decoding. The request survives view changes.
     if (!retry) await new Promise(resolve => setTimeout(resolve, 200));
     if (request !== audioRequest) return;
     try {
-      const analysis = await withDeadline(analyzeAudio(path, 500), 30000, "Audio analysis is taking longer than expected.");
+      const analysis = beat ? await analyzeAudio(path, 500, true, progress => {
+        if (request === audioRequest) audioScan.update(scan => scan.pending ? { ...scan, progress } : scan);
+      }) : await withDeadline(analyzeAudio(path, 500), 30000, "Audio analysis is taking longer than expected.");
       if (!Number.isFinite(analysis.duration) || analysis.duration <= 0) throw new Error('Invalid soundtrack duration');
-      if (request === audioRequest) audioScan.set({ path, pending: false, analysis });
+      if (request === audioRequest) audioScan.set({ path, beat, pending: false, analysis });
     } catch {
-      if (request === audioRequest) audioScan.set({ path, pending: false, failed: true });
+      if (request === audioRequest) audioScan.set({ path, beat, pending: false, failed: true });
     }
   }
 
@@ -397,6 +500,7 @@
     { id: 'Accelerate', name: 'Accelerate', desc: 'Cinematic slow buildup speeding to finale' },
     { id: 'Decelerate', name: 'Decelerate', desc: 'High-energy start slowing to emotional finale' },
     { id: 'Wave', name: 'Rhythm Wave', desc: 'Pulsating rhythmic speed wave' },
+    { id: 'Beat', name: 'Beat Sync', desc: 'Follows beats and half beats within your timing limits' },
   ];
 
   onMount(async () => {
@@ -508,7 +612,7 @@
   }
 
   function handleStartRecapper() {
-    if (waitingForName || sourceUnavailable) return;
+    if (waitingForName || sourceUnavailable || beatBlocked) return;
     missingInputFolder = !$recapPhotos.length && !$recapperConfig.inputFolder.trim();
     missingMusicPath = !$recapperConfig.musicPath || $recapperConfig.musicPath.trim() === '';
     missingOutputPath = !$recapperConfig.outputPath || $recapperConfig.outputPath.trim() === '';
@@ -537,7 +641,7 @@
     const finalOutputPath = videoPath;
     config.outputPath = finalOutputPath;
     const useAutomaticName = automaticName;
-    const photos = selectedRecapPhotos.length ? selectedRecapPhotos : undefined;
+    const photos = choice?.photos ?? (selectedRecapPhotos.length ? selectedRecapPhotos : undefined);
     if (photos) config.inputFolder = "";
     const jobDateRange = photos ? undefined : dateRangeLabel;
     const recap = {
@@ -874,72 +978,76 @@
           bind:value={$recapperConfig.musicPath}
         />
 
+        {#if trackTarget && !folderLoading && !memoryScanPending && !soundtrackLoading && (!soundtrackPath || (beatMode && !beatPlan?.capacity && (beatPlan || planFailed || !audioStatus?.analysis)))}
+          <p class="track-target text-secondary text-sm" role="status">
+            {#if trackTarget.exceedsLimit}
+              At this pace, {pacingPhotoCount.toLocaleString()} photos need more than two hours. Try fewer photos or a faster pace.
+            {:else}
+              For {pacingPhotoCount.toLocaleString()} {pacingPhotoCount === 1 ? 'photo' : 'photos'}, aim for
+              <strong>about {formatRecapDuration(trackTarget.seconds)} of music</strong>
+              {#if trackTarget.tempo}
+                at {trackTarget.tempo} BPM ({trackTarget.beats} {trackTarget.beats === 1 ? 'beat' : 'beats'} per photo).
+              {:else}
+                at one second per photo.
+              {/if}
+              {#if trackTarget.outsideRange}Adjust the video length limits to use this target.{/if}
+            {/if}
+          </p>
+        {/if}
+
         {#if soundtrackPath}
           <div class="soundtrack-info text-sm">
-            <SoundtrackWaveform analysis={audioStatus?.analysis} loading={soundtrackLoading}>
+            <SoundtrackWaveform analysis={audioStatus?.analysis} loading={soundtrackLoading} progress={beatMode ? audioStatus?.progress ?? 0 : undefined}>
               <div slot="error" class="soundtrack-error">
                 <span role="status">Could not read this soundtrack.</span>
-                <button type="button" class="btn btn-secondary btn-sm" on:click={() => loadWaveform(soundtrackPath, true)}>Retry audio</button>
+                <button type="button" class="btn btn-secondary btn-sm" on:click={() => loadWaveform(soundtrackPath, beatMode, true)}>Retry audio</button>
               </div>
             </SoundtrackWaveform>
-            {#if hasPacingSource}
-              <section class="pace-summary" aria-labelledby="pace-summary-title">
-                <h3 id="pace-summary-title">Photo pace</h3>
-                {#if pacing}
-                  <dl class="pace-stats">
-                    <div><dt>Selected photos</dt><dd>{pacingPhotoCount.toLocaleString()}</dd></div>
-                    <div><dt>Video length</dt><dd>{formatRecapDuration(pacing.videoSeconds)}</dd></div>
-                    <div title={pacing.holdSeconds > 0 ? 'Excludes opening and closing holds' : undefined}>
-                      <dt>Time per photo</dt>
-                      <dd>{pacing.secondsPerPhoto.toFixed(2)} s <span>average</span></dd>
-                    </div>
-                  </dl>
-                  {#if pacing.warning}
-                    <p class="pacing-warning text-amber-300" role="status">
-                      <AlertTriangle size={15} />
-                      <span>{pacing.warning === 'frames' ? 'Some photos will be skipped at this frame rate.'
-                        : pacing.warning === 'fast' ? 'Photos may go by too quickly.'
-                        : 'Photos may stay on screen too long.'}</span>
-                    </p>
-                    <div class="pace-recommendations">
-                      <p class="text-secondary">Aim for 0.5–2 s per photo</p>
-                      <dl>
-                        {#if pacing.recommendedPhotoCount}
-                          {@const { min, max } = pacing.recommendedPhotoCount}
-                          <div>
-                            <dt>Keep this video length</dt>
-                            <dd>{min.toLocaleString()}{#if min !== max}–{max.toLocaleString()}{/if} {max === 1 ? 'photo' : 'photos'}</dd>
-                          </div>
-                        {/if}
-                        {#if pacing.recommendedVideoLength}
-                          {@const { min, max } = pacing.recommendedVideoLength}
-                          <div>
-                            <dt>Keep these photos</dt>
-                            <dd>{formatRecapDuration(min)}{#if formatRecapDuration(min) !== formatRecapDuration(max)}–{formatRecapDuration(max)}{/if} video</dd>
-                            {#if min > Math.max(maxMinimumVideoLength, audioStatus?.analysis?.duration ?? 0)}
-                              <dd class="pace-note">Use a longer soundtrack</dd>
-                            {/if}
-                          </div>
-                        {/if}
-                      </dl>
-                    </div>
-                  {:else}
-                    <p class="pacing-warning pace-ok" role="status">
-                      <CheckCircle size={15} />
-                      <span>Within the suggested pace of 0.5–2 s per photo.</span>
-                    </p>
+            {#if beatMode && beatPlan && audioStatus?.analysis}
+              {@const analysis = audioStatus.analysis}
+              <section class="beat-guide" aria-busy={planPending} aria-label="Beat Sync photo suggestions">
+                <div class="beat-summary">
+                  <strong>{analysis.beatDetector ?? 'Beat Sync'}{analysis.bpm ? ' · ' + analysis.bpm + ' BPM' : ''}</strong>
+                  {#if choice}
+                    <button type="button" class="btn btn-secondary btn-sm" on:click={() => choice = undefined}>Use all {availableCount.toLocaleString()}</button>
                   {/if}
-                {:else if soundtrackLoading || folderLoading || memoryScanPending}
-                  <div class="pace-stats" aria-hidden="true">
-                    {#each ['Selected photos', 'Video length', 'Time per photo'] as label}
-                      <div><span class="pace-stat-label">{label}</span><Skeleton width="4ch" height="1.1em" /></div>
+                </div>
+                {#if beatPlan.capacity && analysis.bpm}
+                  <p>{pacingPhotoCount.toLocaleString()} photos selected · {formatRecapDuration(planDuration ?? analysis.duration)} video</p>
+                  <div class="beat-options">
+                    {#each paceOptions as option}
+                      <button type="button" class="btn btn-secondary btn-sm"
+                        aria-pressed={pacingPhotoCount === option.count}
+                        disabled={preparing || planPending || availableCount < option.count || option.count === pacingPhotoCount}
+                        on:click={() => reviewPhotos(option.count)}>
+                        <strong>{option.label} · {option.count.toLocaleString()} photos</strong>
+                        <span>{option.beats === 0.5 ? '½' : option.beats} {option.beats > 1 ? 'beats' : 'beat'} · {option.interval.toFixed(2)} s/photo</span>
+                        {#if availableCount > 2}<span>≈ {formatRecapDuration(option.music)} of music for all {availableCount.toLocaleString()}</span>{/if}
+                      </button>
                     {/each}
                   </div>
-                  <Skeleton width="min(100%, 260px)" height="1lh" />
-                {:else}
-                  <p class="text-secondary">Photo pace is available once the photos and soundtrack are ready.</p>
+                  <p>Estimates include both holds. Choose a smaller set to review it, or keep all photos with flexible cuts.</p>
                 {/if}
+                {#if availableCount >= 2}
+                  <div class="beat-summary">
+                    <button type="button" class="btn btn-secondary btn-sm" disabled={preparing}
+                      on:click={() => reviewPhotos(pacingPhotoCount)}>{preparing ? 'Preparing photos…' : 'Review photos'}</button>
+                    <span>{pacingPhotoCount.toLocaleString()} of {availableCount.toLocaleString()} selected</span>
+                  </div>
+                {/if}
+                {#if reviewError}<p role="alert" class="beat-sync-warn">{reviewError}</p>{/if}
+                {#if beatPlan.conflict || beatPlan.fallbackReason}<p class="beat-sync-warn">{beatPlan.conflict ?? beatPlan.fallbackReason}</p>{/if}
+                <div class="beat-summary">
+                  <span>Prefer a different pace for all photos?</span>
+                  <button type="button" class="btn btn-secondary btn-sm" on:click={showPacing}>View pacing options ↓</button>
+                </div>
               </section>
+            {:else if beatMode && (soundtrackLoading || (audioStatus?.analysis && planDuration && !planFailed))}
+              <BeatGuideLoading />
+            {:else if hasPacingSource && !beatMode}
+              <PhotoPace {pacing} count={pacingPhotoCount}
+                loading={soundtrackLoading || folderLoading || memoryScanPending}
+                longestTrack={Math.max(maxMinimumVideoLength, audioStatus?.analysis?.duration ?? 0)} />
             {/if}
           </div>
         {/if}
@@ -1358,7 +1466,10 @@
               </div>
               <span class="mode-desc text-secondary">{m.desc}</span>
               <div class="mode-sparkline-wrap">
-                <SpeedCurvePreview mode={m.id} />
+                <SpeedCurvePreview mode={m.id}
+                  waveform={m.id === 'Beat' ? soundtrackLevels : undefined}
+                  trackDuration={audioStatus?.analysis?.duration}
+                  videoDuration={planDuration} />
               </div>
             </button>
           {/each}
@@ -1369,10 +1480,27 @@
           <SpeedCurvePreview
             mode={$recapperConfig.speedMode}
             animated={true}
-            startPadding={$recapperConfig.startPadding}
-            endPadding={$recapperConfig.endPadding}
-            waveform={audioStatus?.analysis?.waveform.map((bin) => bin.rms)}
+            count={15}
+            startPadding={planStart}
+            endPadding={planEnd}
+            trackDuration={audioStatus?.analysis?.duration}
+            photoDurations={planPending ? undefined : beatPlan?.durations}
+            paceName={paceOptions.find(option => option.count === pacingPhotoCount)?.label}
+            bpm={beatPlan?.fallbackReason ? undefined : audioStatus?.analysis?.bpm}
+            waveform={soundtrackLevels}
+            videoDuration={planDuration}
           />
+          {#if beatMode && soundtrackLoading}
+            <BeatProgress value={audioStatus?.progress ?? 0} />
+          {:else if beatMode}
+            <p class="beat-sync-hint" class:beat-sync-warn={!!beatPlan?.fallbackReason || !!beatPlan?.conflict || planFailed} role="status">
+              <Music size={14} aria-hidden="true" />
+              <span>{planFailed ? 'Timing preview unavailable.'
+                : beatPlan?.conflict ?? beatPlan?.fallbackReason ?? (beatPlan?.durations.length && pacingPhotoCount > 1
+                  ? beatPlan.wholeCuts + ' on beat · ' + beatPlan.halfCuts + ' on half beats · ' + (pacingPhotoCount - 1 - beatPlan.wholeCuts - beatPlan.halfCuts) + ' other cuts'
+                  : audioStatus?.analysis && pacingPhotoCount > 1 ? 'Updating timing…' : 'Choose a soundtrack and at least two photos to preview Beat Sync.')}</span>
+            </p>
+          {/if}
         </div>
 
         <div class="pacing-controls">
@@ -1461,6 +1589,31 @@
             </div>
           </div>
         </div>
+
+        {#if beatMode}
+          <div class="photo-limits">
+            <button type="button" class="limit-toggle" aria-expanded={showPhotoLimits}
+              aria-controls="beat-photo-limits" on:click={() => showPhotoLimits = !showPhotoLimits}>
+              <span>Photo length limits</span>
+              <span class="limit-summary">
+                {#if limits.min && limits.max}{limits.min}–{limits.max} s
+                {:else if limits.min}Min {limits.min} s
+                {:else if limits.max}Max {limits.max} s
+                {:else}Off{/if}
+              </span>
+              <ChevronDown size={16} aria-hidden="true" />
+            </button>
+            <div id="beat-photo-limits" hidden={!showPhotoLimits}>
+              <p>Limits apply between holds. Set either limit to zero to turn it off.</p>
+              <div class="limit-fields">
+                <Stepper showSlider label="Minimum photo length" bind:value={$recapperConfig.minPhotoSecs}
+                  min={0} max={5} step={0.05} unit="s" presets={[{label:'Off', value:0}, {label:'0.25s', value:0.25}, {label:'0.5s', value:0.5}]} />
+                <Stepper showSlider label="Maximum photo length" bind:value={$recapperConfig.maxPhotoSecs}
+                  min={0} max={10} step={0.05} unit="s" presets={[{label:'Off', value:0}, {label:'1s', value:1}, {label:'2s', value:2}]} />
+              </div>
+            </div>
+          </div>
+        {/if}
       </section>
     </div>
 
@@ -1485,7 +1638,10 @@
                 <img in:fade={{ duration: prefersReducedMotion.current ? 0 : 160 }} class="recap-source-preview" class:fit-landscape={visiblePhotoPreview.fitLandscape}
                   src={visiblePhotoPreview.url} alt="Recap sample" />
                 {/key}
-              {:else if !previewPending}
+              {:else if previewPending}
+                <Skeleton height="100%" />
+                <span class="bereal-preview-inset pending-inset" aria-hidden="true"></span>
+              {:else}
               <!-- Primary Background Camera Badge (dynamically positioned to avoid text overlay clipping) -->
               <div
                 class="camera-badge badge-primary"
@@ -1523,7 +1679,7 @@
             type="button"
             class="btn btn-accent-violet btn-lg w-full"
             class:btn-disabled-look={!isConfigValid}
-            disabled={waitingForName || sourceUnavailable}
+            disabled={waitingForName || sourceUnavailable || beatBlocked}
             on:click={handleStartRecapper}
           >
             <Play size={16} fill="currentColor" />
@@ -1536,30 +1692,55 @@
 </div>
 
 
+<BeatPhotoReview bind:open={reviewing} photos={candidates} initial={picked}
+  apply={(photos) => {
+    const selected = new Set(photos);
+    picked = candidates.flatMap((photo, i) => selected.has(photo) ? [i] : []);
+    choice = photos.length === availableCount ? undefined : { key: selectionKey, selection: $recapPhotos, photos, candidates, picked };
+  }} />
+
 <style>
   .custom-pattern-active {
     border-color: var(--accent-recap);
   }
 
+  .beat-guide {
+    display: grid;
+    gap: 10px;
+    padding: 14px;
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    color: var(--text-secondary);
+    line-height: 1.5;
+    font-variant-numeric: tabular-nums;
+  }
+  .beat-guide strong { color: var(--text-main); font-weight: 600; }
+  .beat-summary { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+  .beat-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .beat-options button:disabled { opacity: 1 !important; background: transparent !important; cursor: default !important; }
+  .beat-options button:disabled:not([aria-pressed="true"]) strong { color: var(--text-secondary); }
+  .beat-options button { text-align: center; min-width: 0; height: auto; flex-direction: column; gap: 2px; padding: 10px 6px; white-space: normal; }
+  .beat-options button span { font-size: var(--text-xs); color: var(--text-secondary); font-weight: 400; }
+  .beat-options button[aria-pressed="true"] { opacity: 1; border-color: var(--status-success) !important; }
+  .beat-guide .beat-sync-warn { color: var(--status-warning); }
+
+  .track-target {
+    line-height: 1.5;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .track-target strong {
+    color: var(--text-main);
+    font-weight: 600;
+  }
+
   .soundtrack-info {
+    container-type: inline-size;
     display: grid;
     gap: 14px;
     font-variant-numeric: tabular-nums;
     min-width: 0;
-  }
-
-  .pace-summary {
-    box-sizing: border-box;
-    height: 232px;
-    overflow-y: auto;
-    scrollbar-gutter: stable;
-    padding: 12px;
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-lg);
-    background: var(--bg-input);
-    display: grid;
-    align-content: start;
-    gap: 8px;
   }
 
   .soundtrack-error, .scan-label {
@@ -1579,56 +1760,6 @@
 
   .memory-source-summary :global(.skeleton) { margin-top: 4px; }
 
-  .pace-stat-label {
-    display: block;
-    margin-bottom: 3px;
-    color: var(--text-secondary);
-    font-size: var(--text-xs);
-  }
-
-  .pace-summary h3 { font-size: var(--text-sm); }
-
-  .pace-stats, .pace-recommendations dl {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px 22px;
-    margin: 0;
-  }
-
-  .pace-stats dt, .pace-recommendations dt, .pace-note {
-    color: var(--text-secondary);
-    font-size: var(--text-xs);
-  }
-
-  .pace-stats dd, .pace-recommendations dd { margin: 0; }
-  .pace-stats dd, .pace-recommendations dd:not(.pace-note) { font-weight: 650; }
-
-  .pace-stats dd span {
-    color: var(--text-secondary);
-    font-size: var(--text-xs);
-    font-weight: 400;
-  }
-
-  .pace-recommendations {
-    display: grid;
-    gap: 6px;
-    padding-block: 8px 0;
-    border-top: 1px solid var(--border-subtle);
-  }
-
-  .pacing-warning {
-    display: flex;
-    align-items: baseline;
-    gap: 8px;
-  }
-
-  .pace-ok { color: var(--status-success); }
-
-  .pacing-warning :global(svg) {
-    flex: none;
-    align-self: start;
-    margin-top: 2px;
-  }
   .config-view {
     --editor-accent: #e1c7ff;
     display: flex;
@@ -1853,6 +1984,32 @@
     container-type: inline-size;
   }
 
+  .photo-limits {
+    border-top: 1px solid var(--border-subtle);
+    padding-top: 10px;
+  }
+
+  .limit-toggle {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 8px 6px;
+    border: none;
+    border-radius: var(--radius-sm);
+    color: var(--text-secondary);
+    font-size: var(--type-control);
+    font-weight: 500;
+    background: transparent;
+    cursor: pointer;
+  }
+
+  .limit-toggle:hover { background: var(--bg-input); color: var(--text-main); }
+  .limit-toggle:focus-visible { outline: 2px solid var(--accent-recap); }
+  .limit-toggle[aria-expanded="true"] :global(svg) { transform: rotate(180deg); }
+  .limit-summary { margin-left: auto; color: var(--text-main); font-variant-numeric: tabular-nums; }
+  #beat-photo-limits p { margin: 0 6px 14px; font-size: var(--type-caption); color: var(--text-secondary); }
+  .limit-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 16px 24px; }
   .pacing-controls {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
@@ -2183,6 +2340,10 @@
     gap: 10px;
   }
 
+  @container (min-width: 530px) and (max-width: 1069px) {
+    .speed-modes-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+
   .speed-mode-card {
     display: flex;
     flex-direction: column;
@@ -2245,6 +2406,31 @@
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-md);
     padding: 12px 14px;
+  }
+
+  .beat-sync-hint {
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+    margin: 10px 0 0;
+    padding-top: 10px;
+    border-top: 1px solid var(--border-subtle);
+    color: var(--text-secondary);
+    font-size: var(--type-caption);
+    line-height: 1.4;
+  }
+
+  .beat-sync-hint.beat-sync-warn {
+    color: #fbbf24;
+  }
+
+  .beat-sync-hint :global(svg) {
+    flex: none;
+    margin-top: 1px;
+  }
+
+  .beat-sync-hint span {
+    min-width: 0;
   }
 
   /* Framerate Pills */
@@ -2325,6 +2511,11 @@
     display: flex;
     align-items: center;
     gap: 8px;
+  }
+
+  .pending-inset {
+    background: var(--bg-card);
+    --bereal-preview-inset-fill: var(--border-medium);
   }
 
   .mockup-screen {

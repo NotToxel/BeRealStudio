@@ -41,6 +41,9 @@ pub fn run() {
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_store::Builder::default().build())
         .setup(|app| {
+            if let Ok(root) = app.path().resource_dir() {
+                let _ = recapper::beat_sync::MODELS.set(root.join("models/beat-this"));
+            }
             commands::morphe::setup(app.handle())?;
             Ok(())
         })
@@ -76,6 +79,8 @@ pub fn run() {
             commands::explorer::export_selected_memories_zip,
             commands::toolkit::start_toolkit,
             commands::toolkit::cancel_toolkit,
+            commands::recapper::suggest_recap_photos,
+            commands::recapper::preview_beat_plan,
             commands::recapper::start_recapper,
             commands::recapper::render_recap_overlays,
             commands::recapper::cancel_recapper,

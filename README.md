@@ -83,6 +83,14 @@ Studio suggests a filename from the photo dates and song title. If you’ve alre
 
 </details>
 
+## Beat Sync
+
+Choose photos or a folder in Recap to see a suggested soundtrack length. Select **Beat Sync** and add a track to see how many photos fit on whole beats. Cinematic, Balanced, Energetic and Half beat aim for four, two, one and half a beat per photo respectively. Each shows the approximate music length for the full selection. Scroll through **Review photos** to adjust the count for this recap. **Use all** restores the original selection.
+
+New recaps start on Ramp Curve. Only Beat Sync runs beat analysis. Studio runs [Beat This! Small](https://github.com/danigb/beat-this-rs) locally and keeps the last six analyses in memory. It falls back to Studio's built-in detector when the model cannot find a reliable pulse. The planner favors bar starts and adjusts pacing using average energy across four bars. Beat Sync reserves nonzero holds for the first and last photos. Optional minimum and maximum photo lengths apply to the remaining photos. Studio fits cuts to whole beats, half beats or intermediate frames as needed. With no usable beats it spaces photos evenly. If the timing cannot fit all photos, adjust the limits or selection before exporting. The gold marks below the waveform show planned photo changes. Taller marks group closely spaced cuts. The average beats per photo excludes opening and closing holds.
+
+The bundled [model files](src-tauri/models/beat-this) come from the Rust port's small model and mel spectrogram frontend. See the [license and credits](src-tauri/models/beat-this/LICENSE.txt).
+
 ## Installation
 
 Open the [latest release](https://github.com/NotToxel/BeRealStudio/releases/latest) and choose a file under **Assets**.

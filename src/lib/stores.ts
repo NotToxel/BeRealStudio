@@ -74,6 +74,8 @@ export const defaultRecapperConfig: RecapperConfig = {
     },
   ],
   geocodingMode: 'Offline',
+  minPhotoSecs: 0,
+  maxPhotoSecs: 0,
   minDurationSecs: 0,
   maxDurationSecs: 0,
 };
@@ -95,6 +97,15 @@ export const recapPhotos = writable<RecapPhoto[]>([]);
 export const recapSwapCameras = writable(false);
 export const recapFolderRefresh = writable(0);
 export const recapperConfig = writable<RecapperConfig>({ ...defaultRecapperConfig });
+
+// A restored setting must never opt a new session into model inference.
+export function restoredRecapMode(mode?: RecapperConfig['speedMode']) {
+  return !mode || mode === 'Beat' ? defaultRecapperConfig.speedMode : mode;
+}
+
+export function startNewRecap() {
+  recapperConfig.update(config => ({ ...config, speedMode: defaultRecapperConfig.speedMode }));
+}
 
 export function getPreferredRecapInputFolder(toolkitOutputPath: string, createCombined = true, createReversed = false): string {
   if (!toolkitOutputPath) return '';

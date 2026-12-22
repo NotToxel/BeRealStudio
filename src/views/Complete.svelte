@@ -8,6 +8,7 @@
     activeFeature,
     recapperConfig,
     recapPhotos,
+    startNewRecap,
     recapFolderRefresh,
     completion,
     getPreferredRecapInputFolder,
@@ -87,6 +88,7 @@
   }
 
   function handleOpenRecapper() {
+    startNewRecap();
     recapPhotos.set([]);
     if (outputPath && result) {
       $recapperConfig.inputFolder = getPreferredRecapInputFolder(outputPath, result.combinedCreated > 0, result.reversedCreated > 0);

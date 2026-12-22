@@ -108,9 +108,15 @@ pub async fn delete_offline_geodb(app: AppHandle) -> Result<OfflineGeoDbStatus, 
 }
 
 #[tauri::command]
-pub async fn analyze_audio(path: String, buckets: Option<usize>) -> Result<crate::recapper::audio::AudioAnalysis, String> {
+pub async fn analyze_audio(path: String, buckets: Option<usize>, beat_sync: Option<bool>, progress: tauri::ipc::Channel<u8>) -> Result<crate::recapper::audio::AudioAnalysis, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        crate::recapper::audio::analyze_audio(std::path::Path::new(&path), buckets.unwrap_or(120))
+        if beat_sync.unwrap_or(false) {
+            crate::recapper::beat_sync::analyze_with_progress(std::path::Path::new(&path), &|value| {
+                let _ = progress.send(value);
+            })
+        } else {
+            crate::recapper::audio::read_waveform(std::path::Path::new(&path), buckets.unwrap_or(120))
+        }
             .map_err(|error| error.to_string())
     }).await.map_err(|error| error.to_string())?
 }

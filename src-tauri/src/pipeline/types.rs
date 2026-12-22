@@ -211,6 +211,8 @@ pub struct RecapperConfig {
     pub location_offset: (i32, i32),
     pub location_rules: Vec<LocationRule>,
     pub geocoding_mode: GeocodingMode,
+    pub min_photo_secs: Option<f64>,
+    pub max_photo_secs: Option<f64>,
     pub min_duration_secs: Option<f64>,
     pub max_duration_secs: Option<f64>,
 }
@@ -261,6 +263,8 @@ impl Default for RecapperConfig {
                 },
             ],
             geocoding_mode: GeocodingMode::Offline,
+            min_photo_secs: None,
+            max_photo_secs: None,
             min_duration_secs: None,
             max_duration_secs: None,
         }
@@ -317,6 +321,7 @@ pub enum SpeedMode {
     Accelerate,
     Decelerate,
     Wave,
+    Beat,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]

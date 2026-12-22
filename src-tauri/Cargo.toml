@@ -70,6 +70,8 @@ anyhow = "1"
 tauri-plugin-updater = "2"
 minisign-verify = "0.2"
 tokio = { version = "1", features = ["macros", "sync"] }
+rustfft = "6.4"
+beat-this = { version = "=1.1.0", default-features = false }
 
 [features]
 # Opt in on Linux x86_64. CUDA needs provider shared libraries.
@@ -95,7 +97,7 @@ lto = false
 [profile.dev]
 incremental = false
 
-# Optimized decoder/resizer/hash hot paths in `tauri dev`. Inference uses
+# Optimized decoder/resizer/hash hot paths in `tauri dev`. ONNX Runtime uses
 # optimized native kernels in both development and packaged builds.
 [profile.dev.package.bereal-studio]
 opt-level = 2
@@ -108,4 +110,22 @@ opt-level = 3
 [profile.dev.package.fast_image_resize]
 opt-level = 3
 [profile.dev.package.image-webp]
+opt-level = 3
+
+# Beat Sync runs RTen inference and audio transforms in Rust, even in tauri dev.
+[profile.dev.package.beat-this]
+opt-level = 3
+[profile.dev.package.rten]
+opt-level = 3
+[profile.dev.package.rten-gemm]
+opt-level = 3
+[profile.dev.package.rten-simd]
+opt-level = 3
+[profile.dev.package.rten-tensor]
+opt-level = 3
+[profile.dev.package.rten-vecmath]
+opt-level = 3
+[profile.dev.package.rubato]
+opt-level = 3
+[profile.dev.package.rustfft]
 opt-level = 3

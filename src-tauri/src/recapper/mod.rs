@@ -1,4 +1,5 @@
 pub mod audio;
+pub mod beat_sync;
 pub mod font_resolver;
 pub mod frame_renderer;
 pub mod geocoder;

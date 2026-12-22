@@ -21,7 +21,7 @@ use crate::{
         parser::parse_taken_at,
     },
     recapper::{
-        audio,
+        audio, beat_sync,
         timing,
         geocoder,
         font_resolver,
@@ -93,7 +93,7 @@ pub async fn render_recap_overlays(
     .map_err(|error| error.to_string())?
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecapPhoto {
     path: PathBuf,
@@ -316,6 +316,48 @@ pub async fn scan_recap_selection(photos: Vec<RecapPhoto>) -> Result<RecapSource
         .await.map_err(|error| error.to_string())
 }
 
+/// Return the exact candidates for review. Export receives the approved rows
+/// through the existing selection path, so a rescan cannot silently change them.
+#[tauri::command]
+pub async fn suggest_recap_photos(
+    photos: Option<Vec<RecapPhoto>>, folder: PathBuf, start: Option<String>,
+    end: Option<String>, limit: usize,
+) -> Result<(Vec<RecapPhoto>, Vec<usize>), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let candidates = if let Some(ref rows) = photos {
+            selected_images(rows.clone())
+        } else {
+            folder_images(&folder, start.as_deref(), end.as_deref()).map_err(|e| e.to_string())?
+        };
+        let (images, _) = prepare_images(candidates);
+        if limit < 2 || images.len() < limit {
+            return Err("Too few readable photos. Refresh the source and try again.".to_string());
+        }
+        let times = images.iter().map(|p| p.captured.map(|t| t.timestamp())).collect::<Vec<_>>();
+        let indices = beat_sync::spread_indices(&times, limit);
+        let rows = images.into_iter().map(|p| match &photos {
+            Some(originals) => originals[p.source_index].clone(),
+            None => RecapPhoto {
+                path: p.path,
+                taken_at: p.captured.map(|t| t.to_rfc3339()).unwrap_or_default(),
+                secondary_path: None, photo_edits: None, timezone: None,
+                metadata_path: None, location: None,
+            },
+        }).collect();
+        Ok((rows, indices))
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn preview_beat_plan(
+    analysis: audio::AudioAnalysis, total: f64, count: usize, start: f64, end: f64, limits: beat_sync::Limits,
+) -> Result<beat_sync::Preview, String> {
+    if count > 1_000_000 || !total.is_finite() || total <= 0.0 {
+        return Err("Invalid preview length or photo count".into());
+    }
+    Ok(beat_sync::preview(Some(&analysis), total, count, start, end, limits))
+}
+
 /// Main Tauri command: run the Recapper video generation pipeline.
 #[tauri::command]
 pub async fn start_recapper(
@@ -421,7 +463,36 @@ fn run_recapper(
         current_file: None,
     });
     emitter.info("Analysing audio...");
-    let raw_audio_duration = audio::get_audio_duration(Path::new(&config.music_path))?;
+    let mut beat_analysis_failed = false;
+    let beat_analysis = if matches!(config.speed_mode, SpeedMode::Beat) {
+        emitter.info("Detecting beats across the soundtrack...");
+        match beat_sync::analyze(Path::new(&config.music_path)) {
+            Ok(analysis) => {
+                if let Some(bpm) = analysis.bpm {
+                    emitter.info(format!("Beat detector: {}", analysis.beat_detector.as_deref().unwrap_or("Studio")));
+                    emitter.info(format!(
+                        "Detected {} BPM with {} beats in the main section ({:.1}s–{:.1}s).",
+                        bpm,
+                        analysis.beats.len(),
+                        analysis.main_start.unwrap_or(0.0),
+                        analysis.main_end.unwrap_or(analysis.duration)
+                    ));
+                }
+                Some(analysis)
+            }
+            Err(error) => {
+                beat_analysis_failed = true;
+                emitter.warn(format!("Beat analysis failed ({error}); Beat Sync will use Even pace."));
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let raw_audio_duration = match &beat_analysis {
+        Some(analysis) => analysis.duration,
+        None => audio::get_audio_duration(Path::new(&config.music_path))?,
+    };
     if !raw_audio_duration.is_finite() || raw_audio_duration <= 0.0 {
         anyhow::bail!("Invalid or unreadable audio track duration ({:.2}s). Please verify the audio file is valid.", raw_audio_duration);
     }
@@ -444,13 +515,23 @@ fn run_recapper(
     emitter.info(format!("Slideshow target duration: {:.1}s (audio: {:.1}s)", audio_duration, raw_audio_duration));
 
     // ── Step 3: Calculate per-image durations ─────────────────────────────────
-    let durations = timing::calculate_durations(
-        audio_duration,
-        images.len(),
-        config.start_padding.max(0.0),
-        config.end_padding.max(0.0),
-        &config.speed_mode,
-    );
+    let durations = if matches!(config.speed_mode, SpeedMode::Beat) {
+        let plan = beat_sync::preview(beat_analysis.as_ref(), audio_duration, images.len(),
+            config.start_padding, config.end_padding, beat_sync::Limits {
+                fps: config.fps,
+                min: config.min_photo_secs.unwrap_or_default(),
+                max: config.max_photo_secs.unwrap_or_default(),
+            });
+        if let Some(error) = plan.conflict { anyhow::bail!(error); }
+        if let Some(reason) = plan.fallback_reason {
+            if !beat_analysis_failed { emitter.warn(reason); }
+        }
+        emitter.info(format!("Beat Sync: {} whole-beat cuts, {} half-beat cuts.", plan.whole_cuts, plan.half_cuts));
+        plan.durations
+    } else {
+        timing::plan_pacing(audio_duration, images.len(), config.start_padding,
+            config.end_padding, &config.speed_mode, None).durations
+    };
 
     if durations.is_empty() {
         anyhow::bail!("Failed to calculate slideshow frame durations for {} images over {:.1}s.", images.len(), audio_duration);

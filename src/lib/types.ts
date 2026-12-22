@@ -38,7 +38,7 @@ export interface CaptureDateRange {
 export type MediaFilter = 'All' | 'PhotosOnly' | 'VideosOnly';
 export type OutputFormat = 'Jpeg' | 'WebP' | 'Png';
 export type CombineMode = 'PictureInPicture' | 'SideBySide';
-export type SpeedMode = 'Ramp' | 'Even' | 'Accelerate' | 'Decelerate' | 'Wave';
+export type SpeedMode = 'Ramp' | 'Even' | 'Accelerate' | 'Decelerate' | 'Wave' | 'Beat';
 export type GeocodingMode = 'Nominatim' | 'Offline';
 export type TextPosition =
   | 'TopLeft'
@@ -142,6 +142,8 @@ export interface RecapperConfig {
   locationOffset: [number, number];
   locationRules: LocationRule[];
   geocodingMode: GeocodingMode;
+  minPhotoSecs: number;
+  maxPhotoSecs: number;
   minDurationSecs: number;
   maxDurationSecs: number;
 }
@@ -325,6 +327,23 @@ export interface AudioAnalysis {
   channels: number;
   waveform: AudioWaveformBin[];
   bpm?: number | null;
+  beatConfidence?: number | null;
+  mainStart?: number | null;
+  mainEnd?: number | null;
+  beats?: number[];
+  beatLevels?: number[];
+  downbeats?: number[];
+  beatDetector?: string | null;
+}
+
+export interface BeatPreview {
+  durations: number[];
+  capacity: number;
+  halfCapacity: number;
+  wholeCuts: number;
+  halfCuts: number;
+  conflict?: string | null;
+  fallbackReason?: string | null;
 }
 
 export interface RecapRenderPreview {
@@ -390,7 +409,8 @@ export interface ExplorerMemory {
 }
 
 export interface ExplorerData {
-  ownRealmojis?: { createdAt: string | null; emoji: string; path: string | null }[];
+  ownComments?: { text: string; postId?: string | null; postedAt: string | null }[];
+  ownRealmojis?: { postId?: string | null; createdAt: string | null; emoji: string; path: string | null }[];
   friends?: unknown[];
   demo?: boolean;
   enhanced?: import('./morphe').Library;

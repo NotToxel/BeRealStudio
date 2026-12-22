@@ -23,7 +23,7 @@ import type {
   LogEvent,
   OfflineGeoDbStatus,
   DownloadProgressEvent,
-  AudioAnalysis,
+  AudioAnalysis, BeatPreview,
   ActivityRecord,
   DestinationStatus,
   HardwareAccelerationInfo,
@@ -467,8 +467,21 @@ export async function deleteOfflineGeoDb(): Promise<OfflineGeoDbStatus> {
   return await safeInvoke<OfflineGeoDbStatus>('delete_offline_geodb');
 }
 
-export async function analyzeAudio(path: string, buckets: number = 120): Promise<AudioAnalysis> {
-  return await safeInvoke<AudioAnalysis>('analyze_audio', { path, buckets });
+export async function analyzeAudio(path: string, buckets: number = 120, beatSync = false, onProgress?: (value: number) => void): Promise<AudioAnalysis> {
+  return await safeInvoke<AudioAnalysis>('analyze_audio', { path, buckets, beatSync, progress: new Channel<number>(onProgress) });
+}
+
+export function suggestRecapPhotos(photos: RecapPhoto[], config: RecapperConfig, limit: number) {
+  return safeInvoke<[RecapPhoto[], number[]]>('suggest_recap_photos', {
+    photos: photos.length ? photos : undefined, folder: config.inputFolder,
+    start: config.dateRangeStart, end: config.dateRangeEnd, limit,
+  });
+}
+
+export function previewBeatPlan(analysis: AudioAnalysis, total: number, count: number, start: number, end: number, limits: { fps: number; min: number; max: number }) {
+  return safeInvoke<BeatPreview>('preview_beat_plan', {
+    analysis: { ...analysis, waveform: [] }, total, count, start, end, limits,
+  });
 }
 
 // Generic Typed Event Subscription Wrapper

@@ -7,7 +7,7 @@
   import { normalizeRecapFontSize } from '$lib/recapFontSize';
   import { onDestroy, onMount } from 'svelte';
   import { setting } from '$lib/morphe';
-  import { currentView, toolkitConfig, recapperConfig, activityHistory, processingSettingsSaveStatus, registerNativeActivitySync } from '$lib/stores';
+  import { currentView, toolkitConfig, recapperConfig, restoredRecapMode, activityHistory, processingSettingsSaveStatus, registerNativeActivitySync } from '$lib/stores';
   import { isTauri, loadSettings, saveSettings, detectFfmpeg, loadActivityHistory, saveActivityHistory, clearNativeActivityHistory, listInterruptedJobs } from '$lib/tauri';
   import NavigationScope from '$components/NavigationScope.svelte';
   import ViewLoading from '$components/ViewLoading.svelte';
@@ -104,6 +104,7 @@
         if (parsed.recapper) recapperConfig.update((c) => ({
           ...c,
           ...parsed.recapper,
+          speedMode: restoredRecapMode(parsed.recapper.speedMode),
           fontSize: normalizeRecapFontSize(parsed.recapper.fontSize ?? c.fontSize),
           geocodingMode: parsed.recapper.geocodingMode === 'Nominatim' ? 'Nominatim' : 'Offline',
         }));
@@ -129,7 +130,7 @@
           toolkitConfig.update((current) => ({ ...current, ...savedSettings.toolkit, fallbackTimezone: savedSettings.toolkit.fallbackTimezone || current.fallbackTimezone }));
         }
         if (savedSettings.recapper && initialRecap === JSON.stringify($recapperConfig)) {
-          recapperConfig.update((current) => ({ ...current, ...savedSettings.recapper, fontSize: normalizeRecapFontSize(savedSettings.recapper.fontSize ?? current.fontSize) }));
+          recapperConfig.update((current) => ({ ...current, ...savedSettings.recapper, speedMode: restoredRecapMode(savedSettings.recapper.speedMode), fontSize: normalizeRecapFontSize(savedSettings.recapper.fontSize ?? current.fontSize) }));
         }
       }
     } catch (e) {
