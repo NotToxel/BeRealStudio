@@ -4,18 +4,20 @@
 
 ## 3.0.0 — Rediscover your BeReals
 
-- **AI Search** finds scenes and colors in either camera, even without captions. Try suggestions from your library and filter by place, weekday, hour, lateness or retakes.
-- **Memories** has a customizable feed, clearer photo groups on busy maps and offline place labels. Extra posts after midnight stay with their original BeReal day.
-- **My RealMojis** lets you browse your own reactions by date directly from a standard BeReal export.
-- **People and Insights** connect comments and RealMojis to the original posts. Explore a friend’s reaction collection, response times and monthly activity with an experimental Morphe import.
-- **Saved libraries** let you switch archives, preview changes before importing and download reactions and profile photos for offline use.
-- **Faster scans** reuse earlier results and can use hardware acceleration. Search indexed photos while the rest of the archive is processing.
-- **Editing** lets you resume reviews, mirror either camera and undo individual changes. Review travel time zone suggestions for photos without GPS.
-- **Photos** previews layouts on your own pictures and lets you customize date and camera labels in filenames.
-- **Recap** starts from selected memories. Use the soundtrack waveform, pacing controls and text previews to shape the video.
-- **Repeat exports** skip identical photos and ask before replacing files. Recaps suggest names from photo dates and music, with numbered copies for new cuts.
-- **Activity** shows processing stages and lets you browse past jobs by month, inspect settings and open the results.
-- **Updates** can download in the background on supported installations. The Windows installer also offers repair and clean reinstall options.
+1. **AI Search** finds scenes and colors in either camera and combines visual matches with archive text. Search locally after a one-time model download.
+2. **Beat Sync** analyzes music locally, estimates how many photos fit at four different speeds and previews cuts on the waveform. Review the selection and set minimum and maximum photo lengths.
+3. **My interactions** brings your comments, RealMojis and personal insights into Studio from a standard export. Browse undated reactions and save selected images.
+4. **People and Insights** link friends’ comments and RealMojis to original posts. Explore reaction collections, response times and trends by month, place or song.
+5. **Experimental Morphe support** opens an Android backup on its own or links it to a BeReal export to restore conversations in Memories.
+6. **Feed and calendar** keep extra posts after midnight with their original BeReal day. Customize captions and choose which post details appear in the feed.
+7. **Maps** spread previews around nearby pins and keep them anchored while panning. Offline labels and the overview map remain available without street tiles.
+8. **Recap** accepts handpicked memories across dates. Preview the soundtrack waveform, pacing curves, camera choice, fonts, outlines and place labels before rendering.
+9. **Photo review** lets you resume work, rotate or mirror either camera and undo individual changes. Preview layouts and compare neighboring posts before correcting travel time zones.
+10. **Saved libraries** let you switch archives, preview duplicates and missing files, and inspect changes before refreshing an import.
+11. **Search filters** combine location, weekday, hour, lateness and retakes. Option counts reflect distinct posts, and Studio preserves retake counts and corrects late-post timing.
+12. **Background scans** reuse earlier results and support hardware acceleration on compatible computers. Resume interrupted reviews and search indexed photos while processing continues.
+13. **Offline profile photos and reactions** lets you download profile photos, standard reactions and Instant RealMojis separately. Pause downloads and keep previously saved profile pictures.
+14. **App updates** can download in the background on installed Windows, macOS and Linux AppImage builds. The Windows installer offers repair and clean reinstall options.
 
 [Full release notes](docs/releases/v3.0.0.md)
 
