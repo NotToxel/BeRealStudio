@@ -89,7 +89,7 @@ Choose photos or a folder in Recap to see a suggested soundtrack length. Select 
 
 New recaps start on Ramp Curve. Only Beat Sync runs beat analysis. Studio runs [Beat This! Small](https://github.com/danigb/beat-this-rs) locally and keeps the last six analyses in memory. It falls back to Studio's built-in detector when the model cannot find a reliable pulse. The planner favors bar starts and adjusts pacing using average energy across four bars. Beat Sync reserves nonzero holds for the first and last photos. Optional minimum and maximum photo lengths apply to the remaining photos. Studio fits cuts to whole beats, half beats or intermediate frames as needed. With no usable beats it spaces photos evenly. If the timing cannot fit all photos, adjust the limits or selection before exporting. The gold marks below the waveform show planned photo changes. Taller marks group closely spaced cuts. The average beats per photo excludes opening and closing holds.
 
-The bundled [model files](src-tauri/models/beat-this) come from the Rust port's small model and mel spectrogram frontend. See the [license and credits](src-tauri/models/beat-this/LICENSE.txt).
+The bundled [model files](src-tauri/models/beat-this) include the Small model and mel spectrogram frontend from the Rust port. The standalone Windows EXE uses Studio’s built-in detector when those files are absent. The [MIT notice](src-tauri/models/beat-this/LICENSE.txt) is also available offline under **About → Libraries and model licenses**.
 
 ## Installation
 
@@ -192,6 +192,8 @@ See [signed updates](docs/updater.md) for release configuration.
 ## Credits and license
 
 [NotToxel](https://github.com/NotToxel) maintains BeReal Studio under the [GNU General Public License](LICENSE).
+
+Beat Sync uses [Beat This!](https://github.com/CPJKU/beat_this) by Francesco Foscarin, Jan Schlüter and Gerhard Widmer at JKU Linz, via [danigb’s Rust port](https://github.com/danigb/beat-this-rs). The [MIT license and copyright notices](src-tauri/models/beat-this/LICENSE.txt) cover the original code, published model weights and Rust port.
 
 Thanks to [BeReel](https://github.com/theOneAndOnlyOne/BeReel) for the recap idea, [BeReal GDPR Photo Toolkit](https://github.com/hatobi/bereal-gdpr-photo-toolkit) for archive processing and [makelive](https://github.com/RhetTbull/makelive) for Live Photo pairing guidance.
 

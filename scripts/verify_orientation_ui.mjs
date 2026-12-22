@@ -381,6 +381,9 @@ try {
   assert.equal(await page.$eval('dialog .scan-button', el => el.textContent.trim()), 'Scan again');
   await page.goto(`${base}/?demo=1&view=about`, { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('.model-license');
+  const beatNotice = fs.readFileSync(path.join(root, 'src-tauri/models/beat-this/LICENSE.txt'), 'utf8');
+  const embedded = await page.$eval('[aria-label="Beat This! MIT license"]', element => element.textContent);
+  assert.equal(embedded.replaceAll('\r\n', '\n'), beatNotice.replaceAll('\r\n', '\n'));
   assert.match(await page.$eval('.model-license', element => element.textContent), /Copyright \(c\) 2025 Duarte Barbosa/);
   console.log('PASS: delayed skeleton loading keeps landscape/portrait layouts stable, reduced motion and gallery keyboard shortcuts work; dropdowns match the app font and fit inside the dialog; restore and rotation buttons preserve saved decisions; real review UI preserves drafts and manual edits, isolates batch undo, rescans safely, rotates cameras independently, renders landscape, saves corners, fits the minimum window, bounds a 10,000-memory list while searching all results, and displays the model license.');
 } catch (error) {

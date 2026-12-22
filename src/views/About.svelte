@@ -17,6 +17,7 @@
   import Bug from "lucide-svelte/icons/bug";
   import Scale from "lucide-svelte/icons/scale";
   import orientationModelLicense from '$lib/licenses/orientation-model.txt?raw';
+  import beatThisLicense from '../../src-tauri/models/beat-this/LICENSE.txt?raw';
 
   let showChanges = false;
   let copyStatus = '';
@@ -194,6 +195,14 @@
         </a>
       </div>
 
+      <h3 class="title-sm">Beat Sync</h3>
+      <p class="map-credits text-secondary text-body">
+        <a href="https://github.com/CPJKU/beat_this" target="_blank" rel="noreferrer">Beat This!</a>
+        was developed by Francesco Foscarin, Jan Schlüter and Gerhard Widmer at JKU Linz.
+        Studio uses <a href="https://github.com/danigb/beat-this-rs" target="_blank" rel="noreferrer">danigb’s Rust port</a>
+        to detect beats and downbeats locally when the Small model is available.
+      </p>
+
       <h3 class="title-sm">Maps &amp; location data</h3>
       <ul class="map-credits text-secondary text-body">
         <li><a href="https://www.naturalearthdata.com/about/" target="_blank" rel="noreferrer">Natural Earth</a> — Country outlines for the offline map.</li>
@@ -273,12 +282,18 @@
       </div>
       <p class="text-secondary text-body">BeReal Studio is free and open source under the GNU General Public License v3.0 or later.</p>
       <details>
-        <summary class="studio-disclosure">Libraries and model license</summary>
+        <summary class="studio-disclosure">Libraries and model licenses</summary>
         <div class="tech-item text-body">
           <p>Studio uses Tauri, Rust, Svelte, Tailwind CSS, Rayon, Symphonia, img-parts and FFmpeg.</p>
           <strong>Local photo orientation</strong>
           <span class="text-secondary"><a href="https://github.com/duartebarbosadev/deep-image-orientation-detection" target="_blank" rel="noreferrer">Duarte Barbosa’s EfficientNetV2 orientation model</a> (MIT), running locally with ONNX Runtime (MIT) and ort (MIT / Apache-2.0).</span>
-          <details><summary class="studio-disclosure">Model license</summary><pre class="model-license">{orientationModelLicense}</pre></details>
+          <details><summary class="studio-disclosure">Orientation model license</summary><pre class="model-license">{orientationModelLicense}</pre></details>
+          <strong>Local beat detection</strong>
+          <details>
+            <summary class="studio-disclosure">Beat This! model and Rust port license (MIT)</summary>
+            <!-- svelte-ignore a11y_no_noninteractive_tabindex (keyboard users need to scroll the full notice) -->
+            <pre class="model-license" tabindex="0" aria-label="Beat This! MIT license">{beatThisLicense}</pre>
+          </details>
         </div>
       </details>
       <div class="license-action-row">

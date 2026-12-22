@@ -5,7 +5,7 @@
 ## 3.0.0 — Rediscover your BeReals
 
 1. **AI Search** finds scenes and colors in either camera and combines visual matches with archive text. Search locally after a one-time model download.
-2. **Beat Sync** analyzes music locally, estimates how many photos fit at four different speeds and previews cuts on the waveform. Review the selection and set minimum and maximum photo lengths.
+2. **Beat Sync** analyzes music locally with [Beat This!](https://github.com/CPJKU/beat_this) via [danigb’s Rust port](https://github.com/danigb/beat-this-rs) when the model is available. Preview cuts at four speeds, review the selection and set photo duration limits. [MIT notice](src-tauri/models/beat-this/LICENSE.txt)
 3. **My interactions** brings your comments, RealMojis and personal insights into Studio from a standard export. Browse undated reactions and save selected images.
 4. **People and Insights** link friends’ comments and RealMojis to original posts. Explore reaction collections, response times and trends by month, place or song.
 5. **Experimental Morphe support** opens an Android backup on its own or links it to a BeReal export to restore conversations in Memories.
