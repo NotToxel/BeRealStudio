@@ -779,7 +779,7 @@
     flex: none;
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
   }
 
   .btn-delete {
@@ -935,7 +935,7 @@
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: 10px;
   }
 
   .active-jobs-grid {
@@ -1002,7 +1002,7 @@
   .job-title-row {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
     flex-wrap: wrap;
   }
 
@@ -1150,7 +1150,8 @@
   .recent-job-titles {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    align-items: flex-start;
+    gap: 6px;
     overflow-wrap: anywhere;
   }
 

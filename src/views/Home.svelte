@@ -323,12 +323,17 @@
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    margin-top: 3px;
-    gap: 3px 10px;
+    margin-top: 4px;
+    gap: 4px 10px;
     color: var(--text-secondary);
     font-size: 12px;
   }
-  .activity-meta :global(.activity-status) { font-size: inherit; gap: 4px; }
+  .activity-meta :global(.activity-status) {
+    font-size: inherit;
+    gap: 6px;
+    min-height: 24px;
+    padding: 3px 9px;
+  }
   .activity-meta time, .activity-date-unavailable {
     border-left: 1px solid var(--border-medium);
     padding-left: 10px;

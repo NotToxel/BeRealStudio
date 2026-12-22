@@ -29,7 +29,10 @@
   .activity-status {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    justify-content: center;
+    gap: 7px;
+    min-height: 26px;
+    padding: 4px 10px;
     color: var(--text-secondary);
     font-size: 13px;
     font-weight: 500;
